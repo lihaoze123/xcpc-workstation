@@ -5,7 +5,13 @@
 
 import { cleanup, computed, signal, Text, View } from "nsh";
 import { Button, Input, Switch } from "nsh/base";
-import type { JsonReportResultJs } from "xcpc-workstation/native";
+import type {
+  EditorSetupResultJs,
+  PracticeConfigJs,
+  PracticePathPreviewEntryJs,
+  PracticePathPreviewReportJs,
+  PracticeSettingsViewJs,
+} from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Btn, Chevron, FOCUS_RING, TruncText, tip } from "../kit";
 import { Section, SectionRow } from "../layout";
@@ -15,7 +21,6 @@ import { info, preview } from "../store";
 import { MONO } from "../theme";
 import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
-import { parseRes } from "./benchStore";
 import {
   companionStatus,
   loadPracticeSettings,
@@ -24,8 +29,6 @@ import {
   setCompanionEnabled,
   SWITCH_THUMB,
   SWITCH_TRACK,
-  type PracticeConfig,
-  type PracticeSettings,
 } from "./companionStore";
 
 const ACTIONS = ["notify", "open", "editor"] as const;
@@ -41,11 +44,11 @@ export interface LayoutPreset {
 
 /** Formats the active `template.cpp` scope & path for the Settings → Practice row subtitle. */
 export function formatPracticeTemplateSubtitle(
-  settings: PracticeSettings | undefined,
+  settings: PracticeSettingsViewJs | undefined,
   workspaceRoot?: string,
 ): string {
-  const scope = settings?.template_scope;
-  const rawPath = settings?.template_path?.trim();
+  const scope = settings?.templateScope;
+  const rawPath = settings?.templatePath?.trim();
   if (scope === "workspace" && rawPath) {
     const normRoot = (workspaceRoot ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
     const normPath = rawPath.replace(/\\/g, "/");
@@ -106,21 +109,6 @@ export function detectLayoutPreset(contest: string, single: string, vp: string):
   return "custom";
 }
 
-interface PathPreviewSlot {
-  ok: boolean;
-  path?: string;
-  file?: string;
-  error?: string;
-}
-
-interface PathPreviewReport {
-  contest: PathPreviewSlot;
-  single: PathPreviewSlot;
-  vp: PathPreviewSlot;
-  source_file: PathPreviewSlot;
-  valid: boolean;
-}
-
 type TemplateField = "contest" | "single" | "vp" | "source";
 
 function Label(props: { text: string; hint?: string }) {
@@ -168,22 +156,14 @@ export function parsePorts(raw: string): number[] | undefined {
 
 export interface PracticePaneProps {
   pickFolder?: (labels?: { title?: string }) => Promise<{ cancelled?: boolean; path?: string | null }>;
-  envSetup?: (targetDir?: string | null, editor?: string | null) => Promise<JsonReportResultJs>;
+  envSetup?: (targetDir?: string | null, editor?: string | null) => Promise<EditorSetupResultJs>;
   workspaceRoot?: () => string;
-}
-
-interface PracticeEditorFileReport {
-  status: "created" | "updated" | "unchanged";
-}
-
-interface PracticeEditorSetupReport {
-  files: PracticeEditorFileReport[];
 }
 
 export function PracticePane(props: PracticePaneProps = {}) {
   if (!practiceSettings()) loadPracticeSettings();
   const cfg = () => practiceSettings()?.config;
-  const save = (patch: Partial<PracticeConfig>): boolean => {
+  const save = (patch: Partial<PracticeConfigJs>): boolean => {
     const cur = cfg();
     if (!cur) return false;
     const err = savePracticeConfig({ ...cur, ...patch });
@@ -191,7 +171,7 @@ export function PracticePane(props: PracticePaneProps = {}) {
     return !err;
   };
 
-  const portsDraft = signal((cfg()?.companion_ports ?? [10043]).join(", "));
+  const portsDraft = signal((cfg()?.companionPorts ?? [10043]).join(", "));
   const portsInvalid = signal(false);
   const commitPorts = () => {
     const ports = parsePorts(portsDraft());
@@ -200,17 +180,17 @@ export function PracticePane(props: PracticePaneProps = {}) {
       return;
     }
     portsInvalid.set(false);
-    if (ports.join(", ") !== (cfg()?.companion_ports ?? []).join(", ")) save({ companion_ports: ports });
+    if (ports.join(", ") !== (cfg()?.companionPorts ?? []).join(", ")) save({ companionPorts: ports });
     portsDraft.set(ports.join(", "));
   };
-  const commandDraft = signal(cfg()?.editor_command ?? "");
+  const commandDraft = signal(cfg()?.editorCommand ?? "");
   const commitCommand = () => {
-    if (commandDraft().trim() !== (cfg()?.editor_command ?? "")) save({ editor_command: commandDraft().trim() });
+    if (commandDraft().trim() !== (cfg()?.editorCommand ?? "")) save({ editorCommand: commandDraft().trim() });
   };
 
-  const actionEntries = computed<MenuEntry[]>(() => ACTIONS.map((a) => ({ id: a, label: t(`settings.practice.action.${a}`), checked: cfg()?.companion_action === a })));
-  const editorEntries = computed<MenuEntry[]>(() => EDITORS.map((e) => ({ id: e, label: t(`settings.practice.editor.${e}`), checked: cfg()?.editor_preset === e })));
-  const portErrors = () => (cfg()?.companion_enabled ? companionStatus().ports.filter((p) => !p.ok) : []);
+  const actionEntries = computed<MenuEntry[]>(() => ACTIONS.map((a) => ({ id: a, label: t(`settings.practice.action.${a}`), checked: cfg()?.companionAction === a })));
+  const editorEntries = computed<MenuEntry[]>(() => EDITORS.map((e) => ({ id: e, label: t(`settings.practice.editor.${e}`), checked: cfg()?.editorPreset === e })));
+  const portErrors = () => (cfg()?.companionEnabled ? companionStatus().ports.filter((p) => !p.ok) : []);
 
   const editorBusy = signal(false);
   let alive = true;
@@ -232,9 +212,8 @@ export function PracticePane(props: PracticePaneProps = {}) {
     try {
       const res = await envSetupCall(targetDir, editor);
       if (!alive) return;
-      const parsed = parseRes<PracticeEditorSetupReport>(res);
-      if (parsed.ok) {
-        const files = parsed.data.files ?? [];
+      if (res.ok && res.report) {
+        const files = res.report.files;
         const created = files.filter((f) => f.status === "created").length;
         const updated = files.filter((f) => f.status === "updated").length;
         const unchanged = files.filter((f) => f.status === "unchanged").length;
@@ -247,7 +226,7 @@ export function PracticePane(props: PracticePaneProps = {}) {
           }),
         });
       } else {
-        showErrorToast(parsed, { context: t("settings.env.editorSetupContext") });
+        showErrorToast(res, { context: t("settings.env.editorSetupContext") });
       }
     } catch (err) {
       if (!alive) return;
@@ -260,22 +239,22 @@ export function PracticePane(props: PracticePaneProps = {}) {
   // Each problem's place: preset selector + live example; 「自定义」 expands all three
   // path templates, placeholder chips, default source filename, and platform aliases.
   const layoutEditing = signal(false);
-  const contestDraft = signal(cfg()?.path_template_contest ?? "{platform}/{contest}/{index}");
-  const singleDraft = signal(cfg()?.path_template_single ?? "{platform}/{id}");
-  const vpDraft = signal(cfg()?.path_template_vp ?? "vp/{contest}/{index}");
-  const sourceFileDraft = signal(cfg()?.source_file_template ?? "main.cpp");
-  const aliasesDraft = signal<Record<string, string>>({ ...(cfg()?.platform_aliases ?? DEFAULT_PLATFORM_ALIASES) });
+  const contestDraft = signal(cfg()?.pathTemplateContest ?? "{platform}/{contest}/{index}");
+  const singleDraft = signal(cfg()?.pathTemplateSingle ?? "{platform}/{id}");
+  const vpDraft = signal(cfg()?.pathTemplateVp ?? "vp/{contest}/{index}");
+  const sourceFileDraft = signal(cfg()?.sourceFileTemplate ?? "main.cpp");
+  const aliasesDraft = signal<Record<string, string>>({ ...(cfg()?.platformAliases ?? DEFAULT_PLATFORM_ALIASES) });
   const newAliasPlatform = signal("");
   const newAliasShort = signal("");
   const activeField = signal<TemplateField>("contest");
 
   const openLayoutEditor = () => {
     const cur = cfg();
-    contestDraft.set(cur?.path_template_contest ?? "{platform}/{contest}/{index}");
-    singleDraft.set(cur?.path_template_single ?? "{platform}/{id}");
-    vpDraft.set(cur?.path_template_vp ?? "vp/{contest}/{index}");
-    sourceFileDraft.set(cur?.source_file_template ?? "main.cpp");
-    aliasesDraft.set({ ...(cur?.platform_aliases ?? DEFAULT_PLATFORM_ALIASES) });
+    contestDraft.set(cur?.pathTemplateContest ?? "{platform}/{contest}/{index}");
+    singleDraft.set(cur?.pathTemplateSingle ?? "{platform}/{id}");
+    vpDraft.set(cur?.pathTemplateVp ?? "vp/{contest}/{index}");
+    sourceFileDraft.set(cur?.sourceFileTemplate ?? "main.cpp");
+    aliasesDraft.set({ ...(cur?.platformAliases ?? DEFAULT_PLATFORM_ALIASES) });
     newAliasPlatform.set("");
     newAliasShort.set("");
     activeField.set("contest");
@@ -283,9 +262,9 @@ export function PracticePane(props: PracticePaneProps = {}) {
   };
 
   const activePresetId = computed(() => {
-    const c = layoutEditing() ? contestDraft() : (cfg()?.path_template_contest ?? "{platform}/{contest}/{index}");
-    const s = layoutEditing() ? singleDraft() : (cfg()?.path_template_single ?? "{platform}/{id}");
-    const v = layoutEditing() ? vpDraft() : (cfg()?.path_template_vp ?? "vp/{contest}/{index}");
+    const c = layoutEditing() ? contestDraft() : (cfg()?.pathTemplateContest ?? "{platform}/{contest}/{index}");
+    const s = layoutEditing() ? singleDraft() : (cfg()?.pathTemplateSingle ?? "{platform}/{id}");
+    const v = layoutEditing() ? vpDraft() : (cfg()?.pathTemplateVp ?? "vp/{contest}/{index}");
     return detectLayoutPreset(c, s, v);
   });
 
@@ -318,14 +297,14 @@ export function PracticePane(props: PracticePaneProps = {}) {
       vpDraft.set(preset.vp);
     } else {
       save({
-        path_template_contest: preset.contest,
-        path_template_single: preset.single,
-        path_template_vp: preset.vp,
+        pathTemplateContest: preset.contest,
+        pathTemplateSingle: preset.single,
+        pathTemplateVp: preset.vp,
       });
     }
   };
 
-  const formatExamplePath = (fullPath?: string) => {
+  const formatExamplePath = (fullPath?: string | null) => {
     if (!fullPath) return "";
     const root = practiceSettings()?.root?.replace(/[\\/]+$/, "");
     if (root && (fullPath.startsWith(`${root}/`) || fullPath.startsWith(`${root}\\`))) {
@@ -334,21 +313,21 @@ export function PracticePane(props: PracticePaneProps = {}) {
     return abbreviateHome(fullPath);
   };
 
-  const layoutPreview = computed<PathPreviewReport>(() => {
+  const layoutPreview = computed<PracticePathPreviewReportJs>(() => {
     void practiceSettings();
     const editing = layoutEditing();
     const cur = cfg();
     const payload = {
-      path_template_contest: editing ? contestDraft() : (cur?.path_template_contest ?? "{platform}/{contest}/{index}"),
-      path_template_single: editing ? singleDraft() : (cur?.path_template_single ?? "{platform}/{id}"),
-      path_template_vp: editing ? vpDraft() : (cur?.path_template_vp ?? "vp/{contest}/{index}"),
-      source_file_template: editing ? sourceFileDraft() : (cur?.source_file_template ?? "main.cpp"),
-      platform_aliases: editing ? aliasesDraft() : (cur?.platform_aliases ?? DEFAULT_PLATFORM_ALIASES),
+      pathTemplateContest: editing ? contestDraft() : (cur?.pathTemplateContest ?? "{platform}/{contest}/{index}"),
+      pathTemplateSingle: editing ? singleDraft() : (cur?.pathTemplateSingle ?? "{platform}/{id}"),
+      pathTemplateVp: editing ? vpDraft() : (cur?.pathTemplateVp ?? "vp/{contest}/{index}"),
+      sourceFileTemplate: editing ? sourceFileDraft() : (cur?.sourceFileTemplate ?? "main.cpp"),
+      platformAliases: editing ? aliasesDraft() : (cur?.platformAliases ?? DEFAULT_PLATFORM_ALIASES),
     };
-    const res = parseRes<PathPreviewReport>(preview.practicePathPreview(JSON.stringify(payload)));
-    if (res.ok) return res.data;
-    const fallback: PathPreviewSlot = { ok: false, error: res.error };
-    return { contest: fallback, single: fallback, vp: fallback, source_file: fallback, valid: false };
+    const res = preview.practicePathPreview(payload);
+    if (res.ok && res.report) return res.report;
+    const fallback: PracticePathPreviewEntryJs = { ok: false, error: res.error ?? t("bench.failed") };
+    return { contest: fallback, single: fallback, vp: fallback, sourceFile: { ok: false, error: res.error ?? t("bench.failed") }, valid: false };
   });
 
   const insertPlaceholder = (chip: string) => {
@@ -392,11 +371,11 @@ export function PracticePane(props: PracticePaneProps = {}) {
       if (ck && cv) cleanedAliases[ck] = cv;
     }
     save({
-      path_template_contest: contestDraft().trim(),
-      path_template_single: singleDraft().trim(),
-      path_template_vp: vpDraft().trim(),
-      source_file_template: sourceFileDraft().trim() || "main.cpp",
-      platform_aliases: cleanedAliases,
+      pathTemplateContest: contestDraft().trim(),
+      pathTemplateSingle: singleDraft().trim(),
+      pathTemplateVp: vpDraft().trim(),
+      sourceFileTemplate: sourceFileDraft().trim() || "main.cpp",
+      platformAliases: cleanedAliases,
     });
     layoutEditing.set(false);
   };
@@ -404,7 +383,7 @@ export function PracticePane(props: PracticePaneProps = {}) {
   const pickRoot = async () => {
     const picker = props.pickFolder ?? ((labels?: { title?: string }) => preview.pickFolder(labels));
     const picked = await picker({ title: t("settings.practice.rootLabel") });
-    if (!picked.cancelled && picked.path) save({ root_dir: picked.path });
+    if (!picked.cancelled && picked.path) save({ rootDir: picked.path });
   };
   const editTemplate = () => {
     const res = preview.practiceTemplateEdit();
@@ -412,8 +391,8 @@ export function PracticePane(props: PracticePaneProps = {}) {
     else loadPracticeSettings();
   };
   const resetTemplate = () => {
-    const res = parseRes<PracticeSettings>(preview.practiceTemplateReset());
-    if (res.ok) practiceSettings.set(res.data);
+    const res = preview.practiceTemplateReset();
+    if (res.ok && res.settings) practiceSettings.set(res.settings);
     else showErrorToast(res, { fallbackKey: "bench.failed" });
   };
 
@@ -441,7 +420,7 @@ export function PracticePane(props: PracticePaneProps = {}) {
               />
               <Switch
                 testID="settings-companion-switch"
-                checked={Boolean(cfg()?.companion_enabled)}
+                checked={Boolean(cfg()?.companionEnabled)}
                 onChange={(e) => setCompanionEnabled(e.checked)}
                 trackClass={SWITCH_TRACK}
                 thumbClass={SWITCH_THUMB}
@@ -469,8 +448,8 @@ export function PracticePane(props: PracticePaneProps = {}) {
               entries={actionEntries()}
               align="end"
               minWidth={200}
-              onSelect={(id) => save({ companion_action: id })}
-              trigger={<MenuTrigger testID="settings-companion-action" label={t(`settings.practice.action.${(cfg()?.companion_action ?? "notify") as (typeof ACTIONS)[number]}`)} />}
+              onSelect={(id) => save({ companionAction: id })}
+              trigger={<MenuTrigger testID="settings-companion-action" label={t(`settings.practice.action.${(cfg()?.companionAction ?? "notify") as (typeof ACTIONS)[number]}`)} />}
             />
           }
         >
@@ -483,8 +462,8 @@ export function PracticePane(props: PracticePaneProps = {}) {
           first
           trailing={
             <View style={{ flexDirection: "row", gap: SPACE[8] }}>
-              <If when={cfg()?.root_dir}>
-                <Btn testID="settings-practice-root-reset" variant="ghost" label={t("settings.practice.rootReset")} onPress={() => save({ root_dir: null })} />
+              <If when={cfg()?.rootDir}>
+                <Btn testID="settings-practice-root-reset" variant="ghost" label={t("settings.practice.rootReset")} onPress={() => save({ rootDir: null })} />
               </If>
               <Btn testID="settings-practice-root-pick" icon="folderOpen" label={t("settings.practice.rootPick")} onPress={() => void pickRoot()} />
             </View>
@@ -685,11 +664,11 @@ export function PracticePane(props: PracticePaneProps = {}) {
                   <TruncText
                     testID="settings-practice-source-file-example"
                     style={{ flex: 1, numberOfLines: 1, textOverflow: "ellipsis", fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontFamily: MONO }}
-                    class={layoutPreview().source_file.ok ? "text-secondary-foreground" : "text-destructive"}
+                    class={layoutPreview().sourceFile.ok ? "text-secondary-foreground" : "text-destructive"}
                   >
-                    {layoutPreview().source_file.ok
-                      ? (layoutPreview().source_file.file ?? "")
-                      : (layoutPreview().source_file.error ?? "")}
+                    {layoutPreview().sourceFile.ok
+                      ? (layoutPreview().sourceFile.file ?? "")
+                      : (layoutPreview().sourceFile.error ?? "")}
                   </TruncText>
                 </View>
                 <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-secondary-foreground">
@@ -782,15 +761,15 @@ export function PracticePane(props: PracticePaneProps = {}) {
               entries={editorEntries()}
               align="end"
               minWidth={180}
-              onSelect={(id) => save({ editor_preset: id })}
-              trigger={<MenuTrigger testID="settings-practice-editor" label={t(`settings.practice.editor.${(cfg()?.editor_preset ?? "vscode") as (typeof EDITORS)[number]}`)} />}
+              onSelect={(id) => save({ editorPreset: id })}
+              trigger={<MenuTrigger testID="settings-practice-editor" label={t(`settings.practice.editor.${(cfg()?.editorPreset ?? "vscode") as (typeof EDITORS)[number]}`)} />}
             />
           }
         >
           <Label text={t("settings.practice.editorLabel")} />
         </SectionRow>
 
-        <If when={cfg()?.editor_preset === "custom"}>
+        <If when={cfg()?.editorPreset === "custom"}>
           <SectionRow>
             <View style={{ gap: SPACE[6] }}>
               <Label text={t("settings.practice.commandLabel")} hint={t("settings.practice.commandHint")} />
@@ -830,7 +809,7 @@ export function PracticePane(props: PracticePaneProps = {}) {
         <SectionRow
           trailing={
             <View style={{ flexDirection: "row", gap: SPACE[8] }}>
-              <If when={practiceSettings()?.custom_template}>
+              <If when={practiceSettings()?.customTemplate}>
                 <Btn testID="settings-practice-template-reset" variant="ghost" label={t("settings.practice.templateReset")} onPress={resetTemplate} />
               </If>
               <Btn testID="settings-practice-template-edit" icon="squareCode" label={t("settings.practice.templateEdit")} onPress={editTemplate} />

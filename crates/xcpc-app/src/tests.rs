@@ -4672,9 +4672,7 @@ fn env_assistant_works_without_and_with_workspace() {
     // Without workspace: env_doctor still succeeds.
     let doc = app.env_doctor(Some(standalone.0.display().to_string()), None);
     assert!(doc.ok, "env_doctor failed: {:?}", doc.error);
-    let parsed_doc: serde_json::Value =
-        serde_json::from_str(doc.report_json.as_deref().unwrap()).unwrap();
-    assert_eq!(parsed_doc["checks"].as_array().unwrap().len(), 10);
+    assert_eq!(doc.report.unwrap().checks.len(), 10);
 
     // Without workspace and without target_dir: env_setup returns clear invalid_config error.
     let missing_target = app.env_setup(None, Some("all".into()));
@@ -4689,9 +4687,7 @@ fn env_assistant_works_without_and_with_workspace() {
         "standalone env_setup failed: {:?}",
         setup_standalone.error
     );
-    let setup_val: serde_json::Value =
-        serde_json::from_str(setup_standalone.report_json.as_deref().unwrap()).unwrap();
-    assert!(setup_val.get("snippets_dir").is_none());
+    assert!(setup_standalone.report.unwrap().snippets_dir.is_none());
     assert!(standalone.0.join(".vscode/launch.json").is_file());
     assert!(standalone.0.join(".clangd").is_file());
 
@@ -4704,11 +4700,9 @@ fn env_assistant_works_without_and_with_workspace() {
         "workspace env_setup failed: {:?}",
         setup_ws.error
     );
-    let setup_ws_val: serde_json::Value =
-        serde_json::from_str(setup_ws.report_json.as_deref().unwrap()).unwrap();
     let expected_snippets = std::path::PathBuf::from(&ws_info.root).join("snippets");
     assert_eq!(
-        setup_ws_val["snippets_dir"].as_str(),
+        setup_ws.report.unwrap().snippets_dir.as_deref(),
         Some(expected_snippets.to_string_lossy().as_ref())
     );
 }
@@ -4792,45 +4786,69 @@ fn report(res: &crate::types::JsonReportResultJs) -> JsonValue {
 #[test]
 fn practice_workbench_open_edit_samples_meta_and_source() {
     let (_data, ws, app) = practice_app("bench");
-    let opened = report(&app.practice_open(
-        r#"{"target":"https://codeforces.com/contest/1999/problem/A","title":"Two Sums"}"#.into(),
-    ));
-    assert_eq!(opened["rel_path"], "cf/1999/A");
-    assert_eq!(opened["log_key"], "codeforces:1999a");
-    assert_eq!(opened["meta"]["title"], "Two Sums");
-    let dir = opened["dir"].as_str().unwrap().to_owned();
+    let opened = app.practice_open(crate::PracticeOpenRequestJs {
+        target: "https://codeforces.com/contest/1999/problem/A".into(),
+        title: Some("Two Sums".into()),
+        url: None,
+    });
+    assert!(opened.ok, "error: {:?} {:?}", opened.code, opened.error);
+    let opened = opened.detail.unwrap();
+    assert_eq!(opened.rel_path, "cf/1999/A");
+    assert_eq!(opened.log_key, "codeforces:1999a");
+    assert_eq!(opened.meta.title, "Two Sums");
+    let dir = opened.dir.clone();
     assert!(dir.starts_with(&ws.0.canonicalize().unwrap().display().to_string()));
 
     // New sample → 01; then overwrite it by name; then add another and delete it.
-    let d = report(&app.practice_save_sample(dir.clone(), None, "1 2".into(), "3".into()));
-    assert_eq!(d["samples"][0]["name"], "01");
-    assert_eq!(d["samples"][0]["input"], "1 2\n");
-    let d = report(&app.practice_save_sample(
-        dir.clone(),
-        Some("01".into()),
-        "2 2".into(),
-        "4\n".into(),
-    ));
-    assert_eq!(d["samples"][0]["expected"], "4\n");
-    let d = report(&app.practice_save_sample(dir.clone(), None, "5 5".into(), "".into()));
-    assert_eq!(d["samples"].as_array().unwrap().len(), 2);
-    let d = report(&app.practice_delete_sample(dir.clone(), "02".into()));
-    assert_eq!(d["samples"].as_array().unwrap().len(), 1);
+    let d = app
+        .practice_save_sample(dir.clone(), None, "1 2".into(), "3".into())
+        .detail
+        .unwrap();
+    assert_eq!(d.samples[0].name, "01");
+    assert_eq!(d.samples[0].input, "1 2\n");
+    let d = app
+        .practice_save_sample(dir.clone(), Some("01".into()), "2 2".into(), "4\n".into())
+        .detail
+        .unwrap();
+    assert_eq!(d.samples[0].expected.as_deref(), Some("4\n"));
+    let d = app
+        .practice_save_sample(dir.clone(), None, "5 5".into(), "".into())
+        .detail
+        .unwrap();
+    assert_eq!(d.samples.len(), 2);
+    let d = app
+        .practice_delete_sample(dir.clone(), "02".into())
+        .detail
+        .unwrap();
+    assert_eq!(d.samples.len(), 1);
     assert!(
         !app.practice_save_sample(dir.clone(), Some("../x".into()), "".into(), "".into())
             .ok
     );
 
     // Meta: checker validated, stopwatch total kept.
-    let m = report(&app.practice_update_meta(
-        dir.clone(),
-        r#"{"checker":"ncmp","elapsed_seconds":95}"#.into(),
-    ));
-    assert_eq!(m["checker"], "ncmp");
-    assert_eq!(m["elapsed_seconds"], 95);
+    let m = app
+        .practice_update_meta(
+            dir.clone(),
+            crate::PracticeMetaPatchJs {
+                checker: Some("ncmp".into()),
+                elapsed_seconds: Some(95.0),
+                ..Default::default()
+            },
+        )
+        .meta
+        .unwrap();
+    assert_eq!(m.checker, "ncmp");
+    assert_eq!(m.elapsed_seconds, 95.0);
     assert!(
-        !app.practice_update_meta(dir.clone(), r#"{"checker":"evil"}"#.into())
-            .ok
+        !app.practice_update_meta(
+            dir.clone(),
+            crate::PracticeMetaPatchJs {
+                checker: Some("evil".into()),
+                ..Default::default()
+            },
+        )
+        .ok
     );
 
     // Re-opening the same target keeps main.cpp.
@@ -4839,13 +4857,19 @@ fn practice_workbench_open_edit_samples_meta_and_source() {
         "int main(){}\n",
     )
     .unwrap();
-    let again = report(&app.practice_open(r#"{"target":"cf:1999A"}"#.into()));
-    assert_eq!(again["source"]["text"], "int main(){}\n");
+    let again = app
+        .practice_open(crate::PracticeOpenRequestJs {
+            target: "cf:1999A".into(),
+            ..Default::default()
+        })
+        .detail
+        .unwrap();
+    assert_eq!(again.source.unwrap().text, "int main(){}\n");
 
     // Listed under 本地.
-    let list = report(&app.practice_local_list());
-    assert_eq!(list["problems"].as_array().unwrap().len(), 1);
-    assert_eq!(list["problems"][0]["group"], "cf");
+    let list = app.practice_local_list().list.unwrap();
+    assert_eq!(list.problems.len(), 1);
+    assert_eq!(list.problems[0].group, "cf");
 }
 
 #[test]
@@ -4863,13 +4887,21 @@ fn practice_workbench_refuses_dirs_outside_the_root() {
 #[test]
 fn practice_mark_records_training_status() {
     let (_data, _ws, app) = practice_app("bench-mark");
-    let opened = report(&app.practice_open(r#"{"target":"luogu:P1001","title":"A+B"}"#.into()));
-    let dir = opened["dir"].as_str().unwrap().to_owned();
+    let opened = app
+        .practice_open(crate::PracticeOpenRequestJs {
+            target: "luogu:P1001".into(),
+            title: Some("A+B".into()),
+            url: None,
+        })
+        .detail
+        .unwrap();
+    let dir = opened.dir;
     let bad = app.practice_mark(dir.clone(), "upsolved".into());
     assert!(!bad.ok);
     assert_eq!(bad.code.as_deref(), Some("invalid_status"));
-    let marked = report(&app.practice_mark(dir, "ac".into()));
-    assert_eq!(marked["log_key"], "luogu:p1001");
+    let marked = app.practice_mark(dir, "ac".into());
+    assert!(marked.ok, "error: {:?} {:?}", marked.code, marked.error);
+    assert_eq!(marked.log_key.as_deref(), Some("luogu:p1001"));
     let view = app.training_practice();
     assert!(view.ok, "training_practice failed: {:?}", view.error);
     let view = view.view.unwrap();
@@ -4883,21 +4915,26 @@ fn practice_mark_records_training_status() {
 fn practice_new_takes_a_link_or_a_title_and_lists_it_as_todo() {
     let (_data, ws, app) = practice_app("bench-new");
     // A link: its contest path, its 做题 key.
-    let made = report(&app.practice_new("https://codeforces.com/contest/1999/problem/B".into()));
-    assert_eq!(made["log_key"], "codeforces:1999b");
-    assert!(
-        std::path::Path::new(made["dir"].as_str().unwrap())
-            .join("main.cpp")
-            .is_file()
-    );
+    let made = app
+        .practice_new("https://codeforces.com/contest/1999/problem/B".into())
+        .data
+        .unwrap();
+    assert_eq!(made.log_key, "codeforces:1999b");
+    assert!(std::path::Path::new(&made.dir).join("main.cpp").is_file());
     // A bare title, colon and slash included: one folder under `local/`, keyed by its title.
-    let made = report(&app.practice_new("Div 2: A/B".into()));
-    assert_eq!(made["log_key"], "local:title:div 2: a/b");
+    let made = app.practice_new("Div 2: A/B".into()).data.unwrap();
+    assert_eq!(made.log_key, "local:title:div 2: a/b");
     assert!(ws.0.join("practice/local/Div 2- A-B/meta.toml").is_file());
     assert!(!app.practice_new("  ".into()).ok);
     // Its 做题 row opens the same folder.
-    let row = report(&app.practice_open(r#"{"target":"local:Div 2: A/B"}"#.into()));
-    assert_eq!(row["rel_path"], "local/Div 2- A-B");
+    let row = app
+        .practice_open(crate::PracticeOpenRequestJs {
+            target: "local:Div 2: A/B".into(),
+            ..Default::default()
+        })
+        .detail
+        .unwrap();
+    assert_eq!(row.rel_path, "local/Div 2- A-B");
 
     let view = app.training_practice();
     assert!(view.ok, "training_practice failed: {:?}", view.error);
@@ -4910,17 +4947,40 @@ fn practice_new_takes_a_link_or_a_title_and_lists_it_as_todo() {
 #[test]
 fn practice_detail_lists_contest_siblings_by_index() {
     let (_data, _ws, app) = practice_app("bench-siblings");
-    let one = report(&app.practice_open(r#"{"target":"luogu:P1001"}"#.into()));
-    assert!(one["siblings"].as_array().unwrap().is_empty());
-    report(&app.practice_open(r#"{"target":"cf:1999B"}"#.into()));
-    let a = report(&app.practice_open(r#"{"target":"cf:1999A"}"#.into()));
-    report(&app.practice_open(r#"{"target":"cf:2000A"}"#.into()));
-    let sib = a["siblings"].as_array().unwrap();
-    let idx: Vec<&str> = sib.iter().map(|s| s["index"].as_str().unwrap()).collect();
+    let one = app
+        .practice_open(crate::PracticeOpenRequestJs {
+            target: "luogu:P1001".into(),
+            ..Default::default()
+        })
+        .detail
+        .unwrap();
+    assert!(one.siblings.is_empty());
+    assert!(
+        app.practice_open(crate::PracticeOpenRequestJs {
+            target: "cf:1999B".into(),
+            ..Default::default()
+        })
+        .ok
+    );
+    let a = app
+        .practice_open(crate::PracticeOpenRequestJs {
+            target: "cf:1999A".into(),
+            ..Default::default()
+        })
+        .detail
+        .unwrap();
+    assert!(
+        app.practice_open(crate::PracticeOpenRequestJs {
+            target: "cf:2000A".into(),
+            ..Default::default()
+        })
+        .ok
+    );
+    let idx: Vec<&str> = a.siblings.iter().map(|s| s.index.as_str()).collect();
     assert_eq!(idx, ["A", "B"]);
-    assert_eq!(sib[1]["log_key"], "codeforces:1999b");
+    assert_eq!(a.siblings[1].log_key, "codeforces:1999b");
     // Same platform and contest in `meta.toml` is enough: the folder layout does not matter.
-    let b = std::path::PathBuf::from(sib[1]["dir"].as_str().unwrap());
+    let b = std::path::PathBuf::from(&a.siblings[1].dir);
     let root = b
         .parent()
         .unwrap()
@@ -4931,66 +4991,64 @@ fn practice_detail_lists_contest_siblings_by_index() {
         .to_path_buf();
     std::fs::create_dir_all(root.join("moved")).unwrap();
     std::fs::rename(&b, root.join("moved").join("B")).unwrap();
-    let a = report(&app.practice_detail(a["dir"].as_str().unwrap().to_owned()));
-    let idx: Vec<&str> = a["siblings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s["index"].as_str().unwrap())
-        .collect();
+    let a = app.practice_detail(a.dir).detail.unwrap();
+    let idx: Vec<&str> = a.siblings.iter().map(|s| s.index.as_str()).collect();
     assert_eq!(idx, ["A", "B"]);
 }
 
 #[test]
 fn practice_path_preview_validates_all_templates_and_source_file() {
     let (_data, _ws, app) = practice_app("bench-preview");
-    let res = report(
-        &app.practice_path_preview(
-            serde_json::json!({
-                "path_template_contest": "{year}/{month}/{platform}/{contest}/{index}",
-                "path_template_single": "{date}/{platform}/{id}",
-                "path_template_vp": "vp/{contest}/{index_lower}",
-                "source_file_template": "{index}.cpp",
-                "platform_aliases": { "codeforces": "codeforces-cf", "luogu": "lg" }
-            })
-            .to_string(),
-        ),
-    );
-    assert_eq!(res["valid"], true);
+    let mut aliases = std::collections::BTreeMap::new();
+    aliases.insert("codeforces".to_owned(), "codeforces-cf".to_owned());
+    aliases.insert("luogu".to_owned(), "lg".to_owned());
+    let res = app
+        .practice_path_preview(crate::PracticePathPreviewRequestJs {
+            path_template_contest: Some("{year}/{month}/{platform}/{contest}/{index}".into()),
+            path_template_single: Some("{date}/{platform}/{id}".into()),
+            path_template_vp: Some("vp/{contest}/{index_lower}".into()),
+            source_file_template: Some("{index}.cpp".into()),
+            platform_aliases: Some(aliases),
+        })
+        .report
+        .unwrap();
+    assert!(res.valid);
     assert!(
-        res["contest"]["path"]
-            .as_str()
+        res.contest
+            .path
+            .as_deref()
             .unwrap()
             .ends_with("/codeforces-cf/1999/A/A.cpp")
     );
     assert!(
-        res["single"]["path"]
-            .as_str()
+        res.single
+            .path
+            .as_deref()
             .unwrap()
             .ends_with("/lg/P1001/P1001.cpp")
     );
     assert!(
-        res["vp"]["path"]
-            .as_str()
+        res.vp
+            .path
+            .as_deref()
             .unwrap()
             .ends_with("/vp/icpc-2025/a/A.cpp")
     );
-    assert_eq!(res["source_file"]["file"], "A.cpp");
+    assert_eq!(res.source_file.file.as_deref(), Some("A.cpp"));
 
-    let bad = report(
-        &app.practice_path_preview(
-            serde_json::json!({
-                "path_template_contest": "{platform}/{unknown}/{index}",
-                "path_template_single": "{platform}",
-                "source_file_template": "meta.toml"
-            })
-            .to_string(),
-        ),
-    );
-    assert_eq!(bad["valid"], false);
-    assert_eq!(bad["contest"]["ok"], false);
-    assert_eq!(bad["single"]["ok"], false);
-    assert_eq!(bad["source_file"]["ok"], false);
+    let bad = app
+        .practice_path_preview(crate::PracticePathPreviewRequestJs {
+            path_template_contest: Some("{platform}/{unknown}/{index}".into()),
+            path_template_single: Some("{platform}".into()),
+            source_file_template: Some("meta.toml".into()),
+            ..Default::default()
+        })
+        .report
+        .unwrap();
+    assert!(!bad.valid);
+    assert!(!bad.contest.ok);
+    assert!(!bad.single.ok);
+    assert!(!bad.source_file.ok);
 }
 
 #[test]
@@ -5107,8 +5165,11 @@ fn practice_view_reads_contests_off_loose_problem_keys() {
     );
 
     let (_data, _ws, app) = practice_app("bench-derived");
-    report(&app.practice_new("https://codeforces.com/contest/1999/problem/A".into()));
-    report(&app.practice_new("luogu:P1001".into()));
+    assert!(
+        app.practice_new("https://codeforces.com/contest/1999/problem/A".into())
+            .ok
+    );
+    assert!(app.practice_new("luogu:P1001".into()).ok);
     let view = app.training_practice().view.unwrap();
     let d = &view.derived_contests["codeforces:1999a"];
     assert_eq!(d.key, "contest:codeforces:1999");
@@ -5155,8 +5216,8 @@ fn practice_copy_expands_only_the_snippets_main_uses() {
         "pairio",
         "#pragma once\ninline std::ostream& operator<<(std::ostream& o, const std::pair<int, int>& p) { return o << p.first << ' ' << p.second; }\n",
     );
-    let made = report(&app.practice_new("cf:1999A".into()));
-    let dir = made["dir"].as_str().unwrap().to_owned();
+    let made = app.practice_new("cf:1999A".into()).data.unwrap();
+    let dir = made.dir;
     // The new main.cpp starts with the aggregate header, kept up to date with the snippets.
     let main = std::path::Path::new(&dir).join("main.cpp");
     assert!(
@@ -5170,10 +5231,10 @@ fn practice_copy_expands_only_the_snippets_main_uses() {
     }
 
     std::fs::write(&main, "#include \"snippets.h\"\nusing namespace std;\nint main() { DSU d(3); cout << d.n << '\\n'; }\n").unwrap();
-    let b = report(&app.practice_bundle(dir.clone()));
-    assert_eq!(b["all_snippets"], false);
-    assert_eq!(b["snippets"], serde_json::json!(["dsu"]));
-    let code = b["code"].as_str().unwrap();
+    let b = app.practice_bundle(dir.clone()).bundle.unwrap();
+    assert!(!b.all_snippets);
+    assert_eq!(b.snippets, vec!["dsu"]);
+    let code = &b.code;
     assert!(
         code.contains("struct DSU") && !code.contains("Fenwick") && !code.contains("snippets.h"),
         "{code}"
@@ -5182,9 +5243,9 @@ fn practice_copy_expands_only_the_snippets_main_uses() {
 
     // An operator the names miss: the trimmed file does not compile, so everything is expanded.
     std::fs::write(&main, "#include \"snippets.h\"\nusing namespace std;\nint main() { cout << pair<int, int>(1, 2) << '\\n'; }\n").unwrap();
-    let b = report(&app.practice_bundle(dir.clone()));
-    assert_eq!(b["all_snippets"], true);
-    assert!(b["code"].as_str().unwrap().contains("operator<<"));
+    let b = app.practice_bundle(dir.clone()).bundle.unwrap();
+    assert!(b.all_snippets);
+    assert!(b.code.contains("operator<<"));
 }
 
 #[test]
@@ -5197,10 +5258,10 @@ fn companion_receiver_ingests_posted_task_and_lists_it_as_todo() {
         .local_addr()
         .unwrap()
         .port();
-    let mut settings = report(&app.practice_settings())["config"].clone();
-    settings["companion_enabled"] = true.into();
-    settings["companion_ports"] = serde_json::json!([port]);
-    assert!(app.set_practice_settings(settings.to_string()).ok);
+    let mut settings = app.practice_settings().settings.unwrap().config;
+    settings.companion_enabled = true;
+    settings.companion_ports = vec![u32::from(port)];
+    assert!(app.set_practice_settings(settings.clone()).ok);
     let status = app.companion_sync();
     assert!(status.running, "{status:?}");
 
@@ -5247,8 +5308,8 @@ fn companion_receiver_ingests_posted_task_and_lists_it_as_todo() {
     );
 
     // Disabling stops it.
-    settings["companion_enabled"] = false.into();
-    assert!(app.set_practice_settings(settings.to_string()).ok);
+    settings.companion_enabled = false;
+    assert!(app.set_practice_settings(settings).ok);
     assert!(!app.companion_sync().running);
 }
 
@@ -5258,12 +5319,19 @@ fn practice_template_file_drives_new_main_cpp_and_resets() {
     let tpl = data.0.join("practice/template.cpp");
     std::fs::create_dir_all(tpl.parent().unwrap()).unwrap();
     std::fs::write(&tpl, "// {{title}} from my template\n").unwrap();
-    let settings = report(&app.practice_settings());
-    assert_eq!(settings["custom_template"], true);
-    let opened = report(&app.practice_open(r#"{"target":"luogu:P1001","title":"A+B"}"#.into()));
-    assert_eq!(opened["source"]["text"], "// A+B from my template\n");
-    let reset = report(&app.practice_template_reset());
-    assert_eq!(reset["custom_template"], false);
+    let settings = app.practice_settings().settings.unwrap();
+    assert!(settings.custom_template);
+    let opened = app
+        .practice_open(crate::PracticeOpenRequestJs {
+            target: "luogu:P1001".into(),
+            title: Some("A+B".into()),
+            url: None,
+        })
+        .detail
+        .unwrap();
+    assert_eq!(opened.source.unwrap().text, "// A+B from my template\n");
+    let reset = app.practice_template_reset().settings.unwrap();
+    assert!(!reset.custom_template);
     assert!(!tpl.exists());
 }
 
@@ -5444,13 +5512,13 @@ fn workspace_profile_theme_template_and_missing_extensions() {
             .error
             .is_none()
     );
-    let st0 = report(&app.workspace_profile_status());
-    assert_eq!(st0["active"], false);
+    let st0 = app.workspace_profile_status().status.unwrap();
+    assert!(!st0.active);
 
     // Enabling workspace profile writes `.xcpc/profile.toml` and activates write-back.
-    let st1 = report(&app.set_workspace_profile_enabled(true));
-    assert_eq!(st1["active"], true);
-    assert_eq!(st1["has_profile_file"], true);
+    let st1 = app.set_workspace_profile_enabled(true).status.unwrap();
+    assert!(st1.active);
+    assert!(st1.has_profile_file);
     assert!(ws_dir.0.join(".xcpc/profile.toml").is_file());
 
     // Layered theme: global -> profile.toml theme_preset -> workspace .xcpc/theme.toml.
@@ -5496,28 +5564,27 @@ enabled = true
 "#,
     )
     .unwrap();
-    let diff = report(&app.workspace_missing_extensions());
-    assert_eq!(diff["active"], true);
-    assert_eq!(diff["missing_repos"].as_array().unwrap().len(), 1);
-    let missing_plugins = diff["missing_plugins"].as_array().unwrap();
-    assert_eq!(missing_plugins.len(), 1);
-    assert_eq!(missing_plugins[0]["id"], "luogu");
+    let diff = app.workspace_missing_extensions().data.unwrap();
+    assert!(diff.active);
+    assert_eq!(diff.missing_repos.len(), 1);
+    assert_eq!(diff.missing_plugins.len(), 1);
+    assert_eq!(diff.missing_plugins[0].id, "luogu");
 
     // 3-tier practice/template.cpp resolution in practice_settings & reset.
     let ws_tpl = ws_dir.0.join("practice/template.cpp");
     std::fs::create_dir_all(ws_tpl.parent().unwrap()).unwrap();
     std::fs::write(&ws_tpl, "// ws cpp template\n").unwrap();
-    let ps = report(&app.practice_settings());
-    assert_eq!(ps["custom_template"], true);
-    assert_eq!(ps["template_scope"], "workspace");
-    assert_eq!(ps["config"]["skeleton_default"], "// ws cpp template\n");
-    let after_reset = report(&app.practice_template_reset());
-    assert_eq!(after_reset["template_scope"], "builtin");
+    let ps = app.practice_settings().settings.unwrap();
+    assert!(ps.custom_template);
+    assert_eq!(ps.template_scope, "workspace");
+    assert_eq!(ps.config.skeleton_default, "// ws cpp template\n");
+    let after_reset = app.practice_template_reset().settings.unwrap();
+    assert_eq!(after_reset.template_scope, "builtin");
     assert!(!ws_tpl.exists());
 
     // Disabling stops write-back without deleting `.xcpc/profile.toml`.
-    let st2 = report(&app.set_workspace_profile_enabled(false));
-    assert_eq!(st2["active"], false);
+    let st2 = app.set_workspace_profile_enabled(false).status.unwrap();
+    assert!(!st2.active);
     assert!(ws_dir.0.join(".xcpc/profile.toml").is_file());
 }
 
@@ -5533,32 +5600,32 @@ fn practice_read_source_sandbox_and_128kib_cap() {
             .is_none()
     );
 
-    let created = report(&app.practice_new("demo".into()));
-    let prob_dir = created["dir"].as_str().unwrap().to_owned();
+    let created = app.practice_new("demo".into()).data.unwrap();
+    let prob_dir = created.dir;
 
     // Normal small source file
-    let res = report(&app.practice_read_source(prob_dir.clone()));
-    assert_eq!(res["exists"], true);
-    assert_eq!(res["file_name"], "main.cpp");
-    assert_eq!(res["truncated"], false);
-    assert!(res["total_lines"].as_u64().unwrap() > 0);
+    let res = app.practice_read_source(prob_dir.clone()).preview.unwrap();
+    assert!(res.exists);
+    assert_eq!(res.file_name, "main.cpp");
+    assert!(!res.truncated);
+    assert!(res.total_lines > 0);
 
     // Oversized > 128 KiB UTF-8 file with multi-byte characters is safely truncated on char boundary.
     let big_line = "// 中文测试行 0123456789abcdef\n";
     let repeated = big_line.repeat(6000);
     assert!(repeated.len() > 128 * 1024);
     std::fs::write(std::path::Path::new(&prob_dir).join("main.cpp"), &repeated).unwrap();
-    let capped = report(&app.practice_read_source(prob_dir.clone()));
-    assert_eq!(capped["exists"], true);
-    assert_eq!(capped["truncated"], true);
-    assert_eq!(capped["total_lines"], 6000);
-    assert!(capped["code"].as_str().unwrap().len() <= 128 * 1024);
+    let capped = app.practice_read_source(prob_dir.clone()).preview.unwrap();
+    assert!(capped.exists);
+    assert!(capped.truncated);
+    assert_eq!(capped.total_lines, 6000);
+    assert!(capped.code.len() <= 128 * 1024);
 
     // Missing source file returns exists = false cleanly.
     std::fs::remove_file(std::path::Path::new(&prob_dir).join("main.cpp")).unwrap();
-    let missing = report(&app.practice_read_source(prob_dir));
-    assert_eq!(missing["exists"], false);
-    assert_eq!(missing["total_lines"], 0);
+    let missing = app.practice_read_source(prob_dir).preview.unwrap();
+    assert!(!missing.exists);
+    assert_eq!(missing.total_lines, 0);
 
     // Outside practice root is rejected.
     let outside = app.practice_read_source(ws_dir.0.display().to_string());
@@ -5981,27 +6048,45 @@ fn practice_meta_compile_overrides_and_env_setup_sync() {
     assert!(clangd.contains("-DGLOBAL_TEST"), "{clangd}");
 
     // Open a practice problem, set per-problem overrides, reject invalid flags, then clear cleanly.
-    let opened =
-        report(&app.practice_open(r#"{"target":"cf:1999C","title":"Override Test"}"#.into()));
-    let dir = opened["dir"].as_str().unwrap().to_owned();
+    let opened = app
+        .practice_open(crate::PracticeOpenRequestJs {
+            target: "cf:1999C".into(),
+            title: Some("Override Test".into()),
+            url: None,
+        })
+        .detail
+        .unwrap();
+    let dir = opened.dir;
 
     let bad_meta = app.practice_update_meta(
         dir.clone(),
-        r#"{"extra_flags_raw":"-Wall && echo bad"}"#.into(),
+        crate::PracticeMetaPatchJs {
+            extra_flags_raw: xcpc_domain::Patch::Set("-Wall && echo bad".into()),
+            ..Default::default()
+        },
     );
     assert!(!bad_meta.ok);
     assert_eq!(bad_meta.code.as_deref(), Some("invalid_compile_flags"));
 
-    let updated = report(&app.practice_update_meta(
-        dir.clone(),
-        r#"{"cpp_std":"c++17","define_local":true,"use_pch":false,"extra_flags_raw":"-O0 -DPROB_ONLY"}"#.into(),
-    ));
-    assert_eq!(updated["cpp_std"], "c++17");
-    assert_eq!(updated["define_local"], true);
-    assert_eq!(updated["use_pch"], false);
+    let updated = app
+        .practice_update_meta(
+            dir.clone(),
+            crate::PracticeMetaPatchJs {
+                cpp_std: xcpc_domain::Patch::Set("c++17".into()),
+                define_local: xcpc_domain::Patch::Set(true),
+                use_pch: xcpc_domain::Patch::Set(false),
+                extra_flags_raw: xcpc_domain::Patch::Set("-O0 -DPROB_ONLY".into()),
+                ..Default::default()
+            },
+        )
+        .meta
+        .unwrap();
+    assert_eq!(updated.cpp_std.as_deref(), Some("c++17"));
+    assert_eq!(updated.define_local, Some(true));
+    assert_eq!(updated.use_pch, Some(false));
     assert_eq!(
-        updated["extra_flags"],
-        serde_json::json!(["-O0", "-DPROB_ONLY"])
+        updated.extra_flags.as_deref(),
+        Some(&["-O0".to_owned(), "-DPROB_ONLY".to_owned()][..])
     );
 
     // Verify meta.toml on disk has the overrides.
@@ -6015,13 +6100,20 @@ fn practice_meta_compile_overrides_and_env_setup_sync() {
     );
 
     // Clear cleanly.
-    let cleared = report(
-        &app.practice_update_meta(dir.clone(), r#"{"clear_compile_overrides":true}"#.into()),
-    );
-    assert!(cleared.get("cpp_std").is_none());
-    assert!(cleared.get("define_local").is_none());
-    assert!(cleared.get("extra_flags").is_none());
-    assert!(cleared.get("use_pch").is_none());
+    let cleared = app
+        .practice_update_meta(
+            dir.clone(),
+            crate::PracticeMetaPatchJs {
+                clear_compile_overrides: Some(true),
+                ..Default::default()
+            },
+        )
+        .meta
+        .unwrap();
+    assert!(cleared.cpp_std.is_none());
+    assert!(cleared.define_local.is_none());
+    assert!(cleared.extra_flags.is_none());
+    assert!(cleared.use_pch.is_none());
 }
 
 #[test]

@@ -1,6 +1,7 @@
 // Headless test harness for SettingsView grouped navigation, quick search, and PracticePane editor config.
 
 import { mount, signal, Text, View } from "nsh";
+import type { EditorSetupResultJs } from "xcpc-workstation/native";
 import { languagePref } from "./i18n";
 import { PracticePane } from "./practice/PracticeSettings";
 import { SettingsView } from "./SettingsView";
@@ -17,21 +18,21 @@ export default function SettingsSearchHarness() {
   const mode = signal<"settings" | "practice">("settings");
   const lastAction = signal("none");
 
-  const envSetup = async (targetDir?: string | null, editor?: string | null) => {
+  const envSetup = async (targetDir?: string | null, editor?: string | null): Promise<EditorSetupResultJs> => {
     lastAction.set(`editor_setup:${editor ?? "all"}:${targetDir ?? ""}`);
     const dir = targetDir ?? "/tmp/my-xcpc-ws";
     return {
       ok: true,
-      reportJson: JSON.stringify({
-        target_dir: dir,
+      report: {
+        targetDir: dir,
         target: editor ?? "all",
         std: "cpp20",
         files: [
-          { path: `${dir}/.vscode/tasks.json`, relative_path: ".vscode/tasks.json", status: "created" },
-          { path: `${dir}/.clangd`, relative_path: ".clangd", status: "updated" },
-          { path: `${dir}/compile_flags.txt`, relative_path: "compile_flags.txt", status: "unchanged" },
+          { path: `${dir}/.vscode/tasks.json`, relativePath: ".vscode/tasks.json", status: "created" },
+          { path: `${dir}/.clangd`, relativePath: ".clangd", status: "updated" },
+          { path: `${dir}/compile_flags.txt`, relativePath: "compile_flags.txt", status: "unchanged" },
         ],
-      }),
+      },
     };
   };
 

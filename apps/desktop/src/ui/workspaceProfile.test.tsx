@@ -14,8 +14,6 @@ import {
   isWorkspaceProfileWatchPath,
   mergeCatalogPermissions,
   missingExtensionsModalOpen,
-  parseWorkspaceMissingExtensions,
-  parseWorkspaceProfileStatus,
   refreshWorkspaceMissingExtensions,
   refreshWorkspaceProfileStatus,
   resetMissingExtensionsNoticeKey,
@@ -44,52 +42,32 @@ function fakeEntry(id: string, overrides?: Partial<RepoPluginEntryJs>): RepoPlug
 }
 
 describe("workspaceProfile status & toggle logic (Phase 13 Batch 2)", () => {
-  test("parses workspace profile status payload and handles toggle success/failure", () => {
-    const parsed = parseWorkspaceProfileStatus({
-      ok: true,
-      reportJson: JSON.stringify({
-        active: true,
-        has_profile_file: true,
-        has_info_file: false,
-        has_theme_file: true,
-        gitignore_ignores_xcpc: true,
-        read_only: false,
-      }),
-    });
-    expect(parsed).toEqual({
-      active: true,
-      has_profile_file: true,
-      has_info_file: false,
-      has_theme_file: true,
-      gitignore_ignores_xcpc: true,
-      read_only: false,
-    });
-
+  test("reads workspace profile status payload and handles toggle success/failure", () => {
     let activeState = false;
     const bridge: WorkspaceProfileBridge = {
       workspaceProfileStatus: () => ({
         ok: true,
-        reportJson: JSON.stringify({
+        status: {
           active: activeState,
-          has_profile_file: activeState,
-          has_info_file: false,
-          has_theme_file: false,
-          gitignore_ignores_xcpc: activeState,
-          read_only: false,
-        }),
+          hasProfileFile: activeState,
+          hasInfoFile: false,
+          hasThemeFile: false,
+          gitignoreIgnoresXcpc: activeState,
+          readOnly: false,
+        },
       }),
       setWorkspaceProfileEnabled: (enabled) => {
         activeState = enabled;
         return {
           ok: true,
-          reportJson: JSON.stringify({
+          status: {
             active: enabled,
-            has_profile_file: true,
-            has_info_file: false,
-            has_theme_file: false,
-            gitignore_ignores_xcpc: true,
-            read_only: false,
-          }),
+            hasProfileFile: true,
+            hasInfoFile: false,
+            hasThemeFile: false,
+            gitignoreIgnoresXcpc: true,
+            readOnly: false,
+          },
         };
       },
     };
@@ -101,14 +79,14 @@ describe("workspaceProfile status & toggle logic (Phase 13 Batch 2)", () => {
     const enabledRes = setWorkspaceProfileEnabledWithBridge(bridge, true);
     expect(enabledRes.ok).toBe(true);
     expect(enabledRes.status.active).toBe(true);
-    expect(enabledRes.status.gitignore_ignores_xcpc).toBe(true);
+    expect(enabledRes.status.gitignoreIgnoresXcpc).toBe(true);
     expect(workspaceProfileStatus().active).toBe(true);
 
-    // Disabling keeps existing `.xcpc/profile.toml` (`has_profile_file: true`) while turning active off.
+    // Disabling keeps existing `.xcpc/profile.toml` (`hasProfileFile: true`) while turning active off.
     const disabledRes = setWorkspaceProfileEnabledWithBridge(bridge, false);
     expect(disabledRes.ok).toBe(true);
     expect(disabledRes.status.active).toBe(false);
-    expect(disabledRes.status.has_profile_file).toBe(true);
+    expect(disabledRes.status.hasProfileFile).toBe(true);
 
     const errBridge: WorkspaceProfileBridge = {
       setWorkspaceProfileEnabled: () => ({ ok: false, code: "read_only", error: "只读工作区" }),
@@ -137,19 +115,15 @@ describe("missing extensions detection, Toast, and batch install helpers", () =>
       closeMissingExtensionsModal();
       dismissToast();
 
-      const payload = {
+      const diff = {
         active: true,
-        missing_repos: [{ name: "Custom Repo", url: "https://example.com/index.json" }],
-        missing_plugins: [
+        missingRepos: [{ name: "Custom Repo", url: "https://example.com/index.json" }],
+        missingPlugins: [
           { id: "luogu", enabled: true },
           { id: "qoj", enabled: false },
         ],
       };
 
-      const diff = parseWorkspaceMissingExtensions({
-        ok: true,
-        reportJson: JSON.stringify(payload),
-      });
       expect(hasMissingExtensions(diff)).toBe(true);
       expect(formatMissingExtensionsSummary(diff)).toBe("当前工作区配置了 2 个本机尚未安装的扩展");
 
@@ -162,12 +136,12 @@ describe("missing extensions detection, Toast, and batch install helpers", () =>
       const bridge: WorkspaceProfileBridge = {
         workspaceMissingExtensions: () => ({
           ok: true,
-          reportJson: JSON.stringify(payload),
+          data: diff,
         }),
       };
 
       refreshWorkspaceMissingExtensions(bridge, { notify: true, workspaceRoot: "/tmp/ws-a" });
-      expect(workspaceMissingExtensions().missing_plugins.length).toBe(2);
+      expect(workspaceMissingExtensions().missingPlugins.length).toBe(2);
       const toast = currentToast();
       expect(toast).toBeDefined();
       expect(toast?.text).toBe("当前工作区配置了 2 个本机尚未安装的扩展");
@@ -245,18 +219,18 @@ describe("Settings → Practice code template subtitle", () => {
     try {
       resetLocale();
       const baseConfig = {
-        path_template_contest: "{platform}/{contest}/{index}",
-        path_template_single: "{platform}/{id}",
-        path_template_vp: "vp/{contest}/{index}",
-        source_file_template: "main.cpp",
-        platform_aliases: {},
-        skeleton_default: "",
-        skeleton_by_platform: {},
-        companion_enabled: false,
-        companion_ports: [10043],
-        companion_action: "notify",
-        editor_preset: "vscode",
-        editor_command: "",
+        pathTemplateContest: "{platform}/{contest}/{index}",
+        pathTemplateSingle: "{platform}/{id}",
+        pathTemplateVp: "vp/{contest}/{index}",
+        sourceFileTemplate: "main.cpp",
+        platformAliases: {},
+        skeletonDefault: "",
+        skeletonByPlatform: {},
+        companionEnabled: false,
+        companionPorts: [10043],
+        companionAction: "notify",
+        editorPreset: "vscode",
+        editorCommand: "",
       };
 
       expect(
@@ -264,9 +238,9 @@ describe("Settings → Practice code template subtitle", () => {
           {
             config: baseConfig,
             root: "/home/user/XCPC/practice",
-            custom_template: true,
-            template_path: "/home/user/XCPC/practice/template.cpp",
-            template_scope: "workspace",
+            customTemplate: true,
+            templatePath: "/home/user/XCPC/practice/template.cpp",
+            templateScope: "workspace",
           },
           "/home/user/XCPC",
         ),
@@ -276,10 +250,9 @@ describe("Settings → Practice code template subtitle", () => {
         formatPracticeTemplateSubtitle(
           {
             config: baseConfig,
-            root: null,
-            custom_template: true,
-            template_path: "/tmp/data/practice/template.cpp",
-            template_scope: "global",
+            customTemplate: true,
+            templatePath: "/tmp/data/practice/template.cpp",
+            templateScope: "global",
           },
           "/home/user/XCPC",
         ),
@@ -289,10 +262,8 @@ describe("Settings → Practice code template subtitle", () => {
         formatPracticeTemplateSubtitle(
           {
             config: baseConfig,
-            root: null,
-            custom_template: false,
-            template_path: null,
-            template_scope: "builtin",
+            customTemplate: false,
+            templateScope: "builtin",
           },
           "/home/user/XCPC",
         ),
@@ -304,9 +275,9 @@ describe("Settings → Practice code template subtitle", () => {
           {
             config: baseConfig,
             root: "/home/user/XCPC/practice",
-            custom_template: true,
-            template_path: "/home/user/XCPC/practice/template.cpp",
-            template_scope: "workspace",
+            customTemplate: true,
+            templatePath: "/home/user/XCPC/practice/template.cpp",
+            templateScope: "workspace",
           },
           "/home/user/XCPC",
         ),

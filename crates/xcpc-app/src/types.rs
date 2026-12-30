@@ -1112,7 +1112,7 @@ export interface OverridePatchJs {\n  \
 }
 
 #[cfg(feature = "nsh")]
-fn read_opt_field<T: JsValue>(obj: JsIn<'_>, key: &str) -> Result<Option<T>, PropError> {
+pub(crate) fn read_opt_field<T: JsValue>(obj: JsIn<'_>, key: &str) -> Result<Option<T>, PropError> {
     let field = obj.field(key)?;
     let v = field.get();
     if v.is_nullish() {
@@ -1125,7 +1125,10 @@ fn read_opt_field<T: JsValue>(obj: JsIn<'_>, key: &str) -> Result<Option<T>, Pro
 }
 
 #[cfg(feature = "nsh")]
-fn read_patch_field<T: JsValue>(obj: JsIn<'_>, key: &str) -> Result<Patch<T>, PropError> {
+pub(crate) fn read_patch_field<T: JsValue>(
+    obj: JsIn<'_>,
+    key: &str,
+) -> Result<Patch<T>, PropError> {
     let field = obj.field(key)?;
     let v = field.get();
     match v.kind() {
@@ -1138,7 +1141,7 @@ fn read_patch_field<T: JsValue>(obj: JsIn<'_>, key: &str) -> Result<Patch<T>, Pr
 }
 
 #[cfg(feature = "nsh")]
-fn write_opt_field<T: JsValue>(
+pub(crate) fn write_opt_field<T: JsValue>(
     host: &dyn JsHost,
     obj: nsh_core::element::JsRaw,
     key: &str,
@@ -1151,7 +1154,7 @@ fn write_opt_field<T: JsValue>(
 }
 
 #[cfg(feature = "nsh")]
-fn write_patch_field<T: JsValue>(
+pub(crate) fn write_patch_field<T: JsValue>(
     host: &dyn JsHost,
     obj: nsh_core::element::JsRaw,
     key: &str,

@@ -3,150 +3,39 @@
 
 import { batch, Clipboard, computed, signal, untracked } from "nsh";
 import { Window } from "nsh/desktop";
+import type {
+  BenchDetailJs,
+  BenchDetailResultJs,
+  BenchSampleJs,
+  BenchSiblingJs,
+  PracticeBundleDataJs,
+  PracticeCaseResultJs,
+  PracticeCounterexampleJs,
+  PracticeDiffLineJs,
+  PracticeMetaJs,
+  PracticeMetaPatchJs,
+  PracticeRunReportJs,
+  PracticeStressOptionsJs,
+  PracticeStressReportJs,
+} from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { bumpPracticeRevision, openNotes, preview } from "../store";
 import type { PracticeStatus } from "../training/types";
-import { showErrorToast, showToast } from "../Toast";
+import { showErrorToast } from "../Toast";
 
-// ── Core DTOs ─────────────────────────────────────────────────────────────────
+// ── Core DTO aliases ──────────────────────────────────────────────────────────
 
-export interface PracticeMeta {
-  title: string;
-  url?: string | null;
-  platform: string;
-  contest?: string | null;
-  index?: string | null;
-  problem_key: string;
-  time_limit_ms: number;
-  memory_limit_mb: number;
-  checker: string;
-  cpp_std?: string | null;
-  define_local?: boolean | null;
-  extra_flags?: string[] | null;
-  use_pch?: boolean | null;
-  elapsed_seconds: number;
-}
-
-export interface LocalPracticeEntry {
-  dir: string;
-  rel_path: string;
-  group: string;
-  meta: PracticeMeta;
-  sample_count: number;
-  has_main_cpp: boolean;
-  has_stress: boolean;
-  log_key: string;
-}
-
-export interface BenchSample {
-  name: string;
-  input: string;
-  expected?: string | null;
-}
-
-/** One problem of the open problem's contest (the practice window's A B C … row). */
-export interface BenchSibling {
-  dir: string;
-  index: string;
-  title: string;
-  log_key: string;
-}
-
-export interface BenchDetail extends LocalPracticeEntry {
-  samples: BenchSample[];
-  source?: { text: string; hash: string } | null;
-  has_brute: boolean;
-  has_gen: boolean;
-  /** Empty for a problem on its own. */
-  siblings: BenchSibling[];
-}
-
+export type PracticeMeta = PracticeMetaJs;
+export type BenchSample = BenchSampleJs;
+export type BenchSibling = BenchSiblingJs;
+export type BenchDetail = BenchDetailJs;
 export type CaseVerdict = "AC" | "WA" | "PE" | "TLE" | "MLE" | "RE" | "CE" | "NO_EXPECTED" | string;
-
-export interface DiffLine {
-  kind: "equal" | "removed" | "added" | "changed" | string;
-  expected_line?: number | null;
-  actual_line?: number | null;
-  expected?: string | null;
-  actual?: string | null;
-}
-
-export interface CaseResult {
-  index: number;
-  name: string;
-  verdict: CaseVerdict;
-  cpu_time_ms: number;
-  wall_time_ms: number;
-  peak_memory_kib: number;
-  exit_code?: number | null;
-  signal?: number | null;
-  input: string;
-  expected?: string | null;
-  stdout: string;
-  /** Left out by Core when empty, like `checker_message` and `diff`. */
-  stderr?: string;
-  checker_message?: string;
-  diff?: DiffLine[];
-}
-
-export interface CompileFailure {
-  stderr?: string;
-  message?: string;
-}
-
-export interface RunReport {
-  ok: boolean;
-  verdict: CaseVerdict;
-  sanitize: boolean;
-  compile_stderr?: string;
-  compile_error?: CompileFailure | null;
-  total_cases: number;
-  passed_cases: number;
-  max_cpu_time_ms: number;
-  max_memory_kib: number;
-  cases: CaseResult[];
-}
-
-export interface PracticeCounterexample {
-  seed: number;
-  verdict: CaseVerdict;
-  cpu_time_ms: number;
-  peak_memory_kib: number;
-  input: string;
-  solution_stdout: string;
-  solution_stderr?: string;
-  brute_stdout: string;
-  checker_message?: string;
-  diff?: DiffLine[];
-  saved_input_path?: string | null;
-  saved_answer_path?: string | null;
-}
-
-export interface PracticeStressReport {
-  solution: string;
-  brute: string;
-  generator: string;
-  checker: string;
-  compiler: string;
-  found_counterexample: boolean;
-  timed_out: boolean;
-  iterations_run: number;
-  max_iterations: number;
-  elapsed_ms: number;
-  compile_error?: CompileFailure | null;
-  counterexample?: PracticeCounterexample | null;
-}
-
-type JsonRes = { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
-
-export function parseRes<T>(res: JsonRes): { ok: true; data: T } | { ok: false; error: string; code?: string } {
-  if (!res.ok) return { ok: false, error: res.error || t("bench.failed"), code: res.code ?? undefined };
-  try {
-    return { ok: true, data: JSON.parse(res.reportJson ?? "null") as T };
-  } catch (e) {
-    return { ok: false, error: String(e) };
-  }
-}
+export type DiffLine = PracticeDiffLineJs;
+export type CaseResult = PracticeCaseResultJs;
+export type RunReport = PracticeRunReportJs;
+export type PracticeCounterexample = PracticeCounterexampleJs;
+export type PracticeStressReport = PracticeStressReportJs;
+export type BundledPreview = PracticeBundleDataJs;
 
 /**
  * Something could not be done. The practice window has no Toast of its own, so the reason also
@@ -159,9 +48,9 @@ function issue(text: string, code?: string, run?: boolean) {
 
 // ── State ────────────────────────────────────────────────────────────────────
 
-export const benchDetail = signal<BenchDetail | undefined>(undefined);
-export const benchReport = signal<RunReport | undefined>(undefined);
-export const benchStressReport = signal<PracticeStressReport | undefined>(undefined);
+export const benchDetail = signal<BenchDetailJs | undefined>(undefined);
+export const benchReport = signal<PracticeRunReportJs | undefined>(undefined);
+export const benchStressReport = signal<PracticeStressReportJs | undefined>(undefined);
 export const benchStressMaxIter = signal(100);
 export const benchStressSaved = signal(false);
 export const benchStressSetupOpen = signal(false);
@@ -192,7 +81,7 @@ export const benchStatuses = signal<ReadonlyMap<string, PracticeStatus>>(new Map
 export function benchKey(): string | undefined {
   const d = benchDetail();
   if (!d) return undefined;
-  return benchContext().key ?? d.log_key;
+  return benchContext().key ?? d.logKey;
 }
 
 /** Self-rated difficulty (1..5) by lowercase 做题 key, pushed by 训练 with the statuses (Phase 11E). */
@@ -239,7 +128,7 @@ function persistStopwatch() {
   const secs = untracked(stopwatchSeconds);
   if (secs === swLastSaved) return;
   swLastSaved = secs;
-  preview.practiceUpdateMeta(d.dir, JSON.stringify({ elapsed_seconds: secs }));
+  preview.practiceUpdateMeta(d.dir, { elapsedSeconds: secs });
 }
 
 export function startStopwatch() {
@@ -297,15 +186,16 @@ export function activateBench(dir: string, context?: { key?: string; upsolve: bo
   watchToken++;
   loadedDir = dir;
   closeBundledPreview();
-  const res = parseRes<BenchDetail>(preview.practiceDetail(dir));
-  if (!res.ok) {
-    issue(res.error);
+  const res = preview.practiceDetail(dir);
+  if (!res.ok || !res.detail) {
+    issue(res.error || t("bench.failed"));
     loadedDir = undefined;
     return false;
   }
+  const detail = res.detail;
   batch(() => {
     if (!context) benchContext.set({ upsolve: false });
-    benchDetail.set(res.data);
+    benchDetail.set(detail);
     benchReport.set(undefined);
     benchStressReport.set(undefined);
     benchStressSaved.set(false);
@@ -315,9 +205,9 @@ export function activateBench(dir: string, context?: { key?: string; upsolve: bo
     benchBundlePreview.set(undefined);
     benchBundlePreviewError.set(undefined);
     swStartedAt.set(undefined);
-    swBase.set(res.data.meta.elapsed_seconds ?? 0);
+    swBase.set(detail.meta.elapsedSeconds ?? 0);
   });
-  swLastSaved = res.data.meta.elapsed_seconds ?? 0;
+  swLastSaved = detail.meta.elapsedSeconds ?? 0;
   void watchSaves(dir, watchToken);
   return true;
 }
@@ -326,8 +216,8 @@ export function activateBench(dir: string, context?: { key?: string; upsolve: bo
 export function reloadBench() {
   const d = untracked(benchDetail);
   if (!d) return;
-  const res = parseRes<BenchDetail>(preview.practiceDetail(d.dir));
-  if (res.ok) benchDetail.set(res.data);
+  const res = preview.practiceDetail(d.dir);
+  if (res.ok && res.detail) benchDetail.set(res.detail);
 }
 
 async function watchSaves(dir: string, token: number) {
@@ -365,13 +255,15 @@ export async function runBench(sanitize: boolean) {
     }
   }, 100);
   try {
-    const res = parseRes<RunReport>(await preview.practiceRunAsync(d.dir, sanitize));
+    const res = await preview.practiceRunAsync(d.dir, sanitize);
     if (untracked(benchDetail)?.dir !== d.dir) return;
-    if (res.ok) {
-      benchReport.set(res.data);
+    if (res.ok && res.report) {
+      benchReport.set(res.report);
       benchError.set(undefined);
       benchNote.set(undefined);
-    } else if (res.code !== "cancelled") issue(res.error, res.code, true);
+    } else if (res.code !== "cancelled") {
+      issue(res.error || t("bench.failed"), res.code ?? undefined, true);
+    }
   } finally {
     clearInterval(poll);
     batch(() => {
@@ -392,14 +284,14 @@ export function stopBench() {
 }
 
 /** Runs 3-file practice stress testing (`main.cpp` vs `stress/brute.cpp` with `stress/gen.cpp`). */
-export async function runStress(opts?: { max_iterations?: number; timeout_secs?: number; sanitize?: boolean }) {
+export async function runStress(opts?: PracticeStressOptionsJs) {
   const d = untracked(benchDetail);
   if (!d || untracked(benchBusy)) return;
-  if (!d.has_brute || !d.has_gen) {
+  if (!d.hasBrute || !d.hasGen) {
     benchStressSetupOpen.set(true);
     return;
   }
-  const maxIter = opts?.max_iterations ?? 100;
+  const maxIter = opts?.maxIterations ?? 100;
   batch(() => {
     benchBusy.set("stress");
     benchProgress.set(0);
@@ -417,14 +309,14 @@ export async function runStress(opts?: { max_iterations?: number; timeout_secs?:
     }
   }, 100);
   try {
-    const res = parseRes<PracticeStressReport>(await preview.practiceStressAsync(d.dir, JSON.stringify(opts ?? {})));
+    const res = await preview.practiceStressAsync(d.dir, opts ?? null);
     if (untracked(benchDetail)?.dir !== d.dir) return;
-    if (res.ok) {
-      benchStressReport.set(res.data);
+    if (res.ok && res.report) {
+      benchStressReport.set(res.report);
       benchError.set(undefined);
       benchNote.set(undefined);
     } else if (res.code !== "cancelled") {
-      issue(res.error, res.code, true);
+      issue(res.error || t("bench.failed"), res.code ?? undefined, true);
     }
   } finally {
     clearInterval(poll);
@@ -439,8 +331,8 @@ export async function runStress(opts?: { max_iterations?: number; timeout_secs?:
 export function initStressFiles(): boolean {
   const d = untracked(benchDetail);
   if (!d) return false;
-  const missingBrute = !d.has_brute;
-  const missingGen = !d.has_gen;
+  const missingBrute = !d.hasBrute;
+  const missingGen = !d.hasGen;
   const ok = applyDetail(preview.practiceStressInit(d.dir));
   if (!ok) return false;
   benchStressSetupOpen.set(false);
@@ -457,7 +349,7 @@ export function saveStressSample(): boolean {
   const d = untracked(benchDetail);
   const ce = untracked(benchStressReport)?.counterexample;
   if (!d || !ce) return false;
-  const ok = applyDetail(preview.practiceSaveStressSample(d.dir, ce.input, ce.brute_stdout));
+  const ok = applyDetail(preview.practiceSaveStressSample(d.dir, ce.input, ce.bruteStdout));
   if (ok) benchStressSaved.set(true);
   return ok;
 }
@@ -471,13 +363,12 @@ export function dismissStressResult() {
   });
 }
 
-function applyDetail(res: JsonRes): boolean {
-  const parsed = parseRes<BenchDetail>(res);
-  if (!parsed.ok) {
-    issue(parsed.error);
+function applyDetail(res: BenchDetailResultJs): boolean {
+  if (!res.ok || !res.detail) {
+    issue(res.error || t("bench.failed"), res.code ?? undefined);
     return false;
   }
-  benchDetail.set(parsed.data);
+  benchDetail.set(res.detail);
   return true;
 }
 
@@ -503,12 +394,12 @@ export function deleteSample(name: string) {
 export function setLimits(timeLimitMs: number, memoryLimitMb: number): boolean {
   const d = untracked(benchDetail);
   if (!d) return false;
-  const res = parseRes<PracticeMeta>(preview.practiceUpdateMeta(d.dir, JSON.stringify({ time_limit_ms: timeLimitMs, memory_limit_mb: memoryLimitMb })));
-  if (!res.ok) {
-    issue(res.error);
+  const res = preview.practiceUpdateMeta(d.dir, { timeLimitMs, memoryLimitMb });
+  if (!res.ok || !res.meta) {
+    issue(res.error || t("bench.failed"), res.code ?? undefined);
     return false;
   }
-  benchDetail.set({ ...d, meta: { ...d.meta, ...res.data } });
+  benchDetail.set({ ...d, meta: { ...d.meta, ...res.meta } });
   return true;
 }
 
@@ -516,30 +407,25 @@ export function setLimits(timeLimitMs: number, memoryLimitMb: number): boolean {
 export function setChecker(checker: string, opts?: { silent?: boolean }): { ok: boolean; code?: string } {
   const d = untracked(benchDetail);
   if (!d) return { ok: false };
-  const res = parseRes<PracticeMeta>(preview.practiceUpdateMeta(d.dir, JSON.stringify({ checker })));
-  if (!res.ok) {
-    if (!opts?.silent) issue(res.error, res.code);
+  const res = preview.practiceUpdateMeta(d.dir, { checker });
+  if (!res.ok || !res.meta) {
+    if (!opts?.silent) issue(res.error || t("bench.failed"), res.code ?? undefined);
     return { ok: false, code: res.code ?? "invalid_checker" };
   }
-  benchDetail.set({ ...d, meta: { ...d.meta, ...res.data } });
+  benchDetail.set({ ...d, meta: { ...d.meta, ...res.meta } });
   if (untracked(benchReport)) void runBench(false);
   return { ok: true };
 }
 
 /** Updates per-problem compile overrides (`null` clears an override to inherit global defaults). */
-export function setCompileOverrides(patch: {
-  cpp_std?: string | null;
-  define_local?: boolean | null;
-  extra_flags_raw?: string | null;
-  use_pch?: boolean | null;
-}): { ok: boolean; code?: string } {
+export function setCompileOverrides(patch: Pick<PracticeMetaPatchJs, "cppStd" | "defineLocal" | "extraFlagsRaw" | "usePch">): { ok: boolean; code?: string } {
   const d = untracked(benchDetail);
   if (!d) return { ok: false };
-  const res = parseRes<PracticeMeta>(preview.practiceUpdateMeta(d.dir, JSON.stringify(patch)));
-  if (!res.ok) {
+  const res = preview.practiceUpdateMeta(d.dir, patch);
+  if (!res.ok || !res.meta) {
     return { ok: false, code: res.code ?? "invalid_compile_flags" };
   }
-  benchDetail.set({ ...d, meta: res.data });
+  benchDetail.set({ ...d, meta: res.meta });
   return { ok: true };
 }
 
@@ -547,14 +433,12 @@ export function setCompileOverrides(patch: {
 export function clearCompileOverrides(): boolean {
   const d = untracked(benchDetail);
   if (!d) return false;
-  const res = parseRes<PracticeMeta>(
-    preview.practiceUpdateMeta(d.dir, JSON.stringify({ clear_compile_overrides: true })),
-  );
-  if (!res.ok) {
-    issue(res.error);
+  const res = preview.practiceUpdateMeta(d.dir, { clearCompileOverrides: true });
+  if (!res.ok || !res.meta) {
+    issue(res.error || t("bench.failed"), res.code ?? undefined);
     return false;
   }
-  benchDetail.set({ ...d, meta: res.data });
+  benchDetail.set({ ...d, meta: res.meta });
   return true;
 }
 
@@ -563,15 +447,9 @@ export const benchCopying = signal(false);
 /** A quiet note under the result line: the last copy had to expand every snippet. */
 export const benchNote = signal<string | undefined>(undefined);
 
-export interface BundledPreview {
-  code: string;
-  all_snippets: boolean;
-  snippets: string[];
-}
-
 export const benchBundlePreviewOpen = signal(false);
 export const benchBundlePreviewLoading = signal(false);
-export const benchBundlePreview = signal<BundledPreview | undefined>(undefined);
+export const benchBundlePreview = signal<PracticeBundleDataJs | undefined>(undefined);
 export const benchBundlePreviewError = signal<string | undefined>(undefined);
 let previewToken = 0;
 
@@ -595,17 +473,13 @@ export async function openBundledPreview(): Promise<void> {
     benchBundlePreviewError.set(undefined);
   });
   try {
-    const res = parseRes<{ code: string; all_snippets?: boolean; snippets?: string[] }>(await preview.practiceBundleAsync(d.dir));
+    const res = await preview.practiceBundleAsync(d.dir);
     if (token !== previewToken) return;
-    if (!res.ok) {
-      benchBundlePreviewError.set(res.error);
+    if (!res.ok || !res.bundle) {
+      benchBundlePreviewError.set(res.error || t("bench.failed"));
       return;
     }
-    benchBundlePreview.set({
-      code: res.data.code,
-      all_snippets: Boolean(res.data.all_snippets),
-      snippets: res.data.snippets ?? [],
-    });
+    benchBundlePreview.set(res.bundle);
   } finally {
     if (token === previewToken) benchBundlePreviewLoading.set(false);
   }
@@ -628,13 +502,13 @@ export async function copyBundled(): Promise<boolean> {
   if (!d || untracked(benchCopying)) return false;
   benchCopying.set(true);
   try {
-    const res = parseRes<{ code: string; all_snippets?: boolean }>(await preview.practiceBundleAsync(d.dir));
-    if (!res.ok) {
-      issue(res.error);
+    const res = await preview.practiceBundleAsync(d.dir);
+    if (!res.ok || !res.bundle) {
+      issue(res.error || t("bench.failed"), res.code ?? undefined);
       return false;
     }
-    await Clipboard.writeText(res.data.code);
-    benchNote.set(res.data.all_snippets ? t("bench.copiedAllSnippets") : undefined);
+    await Clipboard.writeText(res.bundle.code);
+    benchNote.set(res.bundle.allSnippets ? t("bench.copiedAllSnippets") : undefined);
     return true;
   } finally {
     benchCopying.set(false);
@@ -662,7 +536,7 @@ export function setBenchStatus(status: PracticeStatus | "clear"): boolean {
     ok = res.ok;
     error = res.error;
   } else {
-    const res = parseRes<{ log_key: string }>(preview.practiceMark(d.dir, status));
+    const res = preview.practiceMark(d.dir, status);
     ok = res.ok;
     error = res.ok ? undefined : res.error;
   }

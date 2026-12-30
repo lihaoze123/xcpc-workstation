@@ -8,7 +8,7 @@ import type { UiError } from "../store";
 import type { CompileFailureData, GateResultData, SingleStatusKind } from "./buildLogic";
 import { compileFailureJumpTarget, humanizeCheckText, isMissingCompilerError } from "./buildLogic";
 import type { StatusItem, StatusMarkKind, StatusModel } from "./StatusSlot";
-import type { ContestAuditReportData, ExternalSubmissionResultData, ProblemAuditRowData } from "./readinessLogic";
+import type { ContestAuditReportJs, ExternalSubmissionResultJs, ProblemAuditRowJs } from "xcpc-workstation/native";
 
 export interface ProblemStatusInput {
   hasPackage: boolean;
@@ -282,11 +282,11 @@ export function stdRatioWords(ratio: number | null | undefined): string {
 const UNCHECKED_CODES = new Set(["package_stale", "package_unverified"]);
 
 /** A contest problem's mark from its audit row (§3.1): error-level findings make a red dot. */
-export function markForAuditRow(row: ProblemAuditRowData | undefined): StatusMarkKind {
-  if (!row || row.verification_status === "statement_only") return "none";
-  if (row.verification_status === "failed") return "issues";
-  if ((row.risk_flags ?? []).some((f) => f.level === "error" && !UNCHECKED_CODES.has(f.code))) return "issues";
-  if (row.verification_status === "stale" || row.verification_status === "unbuilt") return "unchecked";
+export function markForAuditRow(row: ProblemAuditRowJs | undefined): StatusMarkKind {
+  if (!row || row.verificationStatus === "statement_only") return "none";
+  if (row.verificationStatus === "failed") return "issues";
+  if (row.riskFlags.some((f) => f.level === "error" && !UNCHECKED_CODES.has(f.code))) return "issues";
+  if (row.verificationStatus === "stale" || row.verificationStatus === "unbuilt") return "unchecked";
   return "passed";
 }
 
@@ -296,12 +296,12 @@ function stripProblemPrefix(message: string): string {
 }
 
 export interface ContestStatusInput {
-  report: ContestAuditReportData | undefined;
+  report: ContestAuditReportJs | undefined;
   running?: { done: number; total: number };
   compilerMissing: boolean;
   error?: UiError;
   /** Tester submissions by problem ID (this session only). */
-  tester: ReadonlyMap<string, readonly ExternalSubmissionResultData[]>;
+  tester: ReadonlyMap<string, readonly ExternalSubmissionResultJs[]>;
 }
 
 export interface ContestStatusActions {
@@ -311,7 +311,7 @@ export interface ContestStatusActions {
 
 /** The contest title bar's status slot (§3.2, §4): 「2 题有问题」「1 题未检查」「可以定稿」. */
 export function contestStatusModel(input: ContestStatusInput, actions: ContestStatusActions): StatusModel {
-  const rows = (input.report?.problems ?? []).filter((r) => r.verification_status !== "statement_only");
+  const rows = (input.report?.problems ?? []).filter((r) => r.verificationStatus !== "statement_only");
   if (input.running) {
     return {
       mark: "running",
@@ -341,7 +341,7 @@ export function contestStatusModel(input: ContestStatusInput, actions: ContestSt
     };
   }
 
-  const where = (r: ProblemAuditRowData) => `${r.label}　${r.title}`;
+  const where = (r: ProblemAuditRowJs) => `${r.label}　${r.title}`;
   const items: StatusItem[] = [];
   const unchecked: StatusItem[] = [];
   const reminders: StatusItem[] = [];
@@ -349,31 +349,31 @@ export function contestStatusModel(input: ContestStatusInput, actions: ContestSt
   let uncheckedProblems = 0;
   for (const r of rows) {
     const mark = markForAuditRow(r);
-    const flags = r.risk_flags ?? [];
+    const flags = r.riskFlags;
     if (mark === "issues") {
       issueProblems += 1;
       for (const f of flags.filter((f) => f.level === "error" && !UNCHECKED_CODES.has(f.code))) {
-        items.push({ id: `${r.problem_id}:${f.code}`, text: stripProblemPrefix(f.message), where: where(r), onGo: () => actions.goProblem(r.problem_id) });
+        items.push({ id: `${r.problemId}:${f.code}`, text: stripProblemPrefix(f.message), where: where(r), onGo: () => actions.goProblem(r.problemId) });
       }
     } else if (mark === "unchecked") {
       uncheckedProblems += 1;
       unchecked.push({
-        id: `${r.problem_id}:unchecked`,
-        text: r.verification_status === "stale" ? t("status.stale") : t("status.notChecked"),
+        id: `${r.problemId}:unchecked`,
+        text: r.verificationStatus === "stale" ? t("status.stale") : t("status.notChecked"),
         where: where(r),
-        onGo: () => actions.goProblem(r.problem_id),
+        onGo: () => actions.goProblem(r.problemId),
       });
     }
     for (const f of flags.filter((f) => f.level === "warning")) {
-      reminders.push({ id: `${r.problem_id}:${f.code}`, text: stripProblemPrefix(f.message), where: where(r), onGo: () => actions.goProblem(r.problem_id) });
+      reminders.push({ id: `${r.problemId}:${f.code}`, text: stripProblemPrefix(f.message), where: where(r), onGo: () => actions.goProblem(r.problemId) });
     }
   }
 
   // Tester code: 「alice 有 2 题未通过（B、D）」.
-  const failedByTester = new Map<string, ProblemAuditRowData[]>();
+  const failedByTester = new Map<string, ProblemAuditRowJs[]>();
   for (const r of rows) {
-    for (const sub of input.tester.get(r.problem_id) ?? []) {
-      if (sub.verdict === "AC" && !sub.compile_error) continue;
+    for (const sub of input.tester.get(r.problemId) ?? []) {
+      if (sub.verdict === "AC" && !sub.compileError) continue;
       const who = sub.tester || t("contestCheck.testerAnon");
       const list = failedByTester.get(who) ?? [];
       if (!list.includes(r)) list.push(r);
@@ -384,7 +384,7 @@ export function contestStatusModel(input: ContestStatusInput, actions: ContestSt
     reminders.unshift({
       id: `tester:${who}`,
       text: t("contestCheck.testerFailed", { tester: who, count: list.length, labels: list.map((r) => r.label).join("、") }),
-      onGo: () => actions.goProblem(list[0].problem_id),
+      onGo: () => actions.goProblem(list[0].problemId),
     });
   }
 

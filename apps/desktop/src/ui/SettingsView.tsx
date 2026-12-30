@@ -16,7 +16,11 @@ import {
   Preview,
   type AboutInfoJs,
   type CliStatusJs,
-  type JsonReportResultJs,
+  type EditorSetupResultJs,
+  type EnvDoctorReportJs,
+  type EnvDoctorResultJs,
+  type PchBuildActionResultJs,
+  type PchCleanActionResultJs,
   type PluginsOverviewJs,
   type ToolchainStatusJs,
 } from "xcpc-workstation/native";
@@ -545,7 +549,7 @@ function WorkspacePane(props: { active: boolean }) {
             <Switch
               testID="settings-workspace-profile-switch"
               checked={Boolean(root()) && workspaceProfileStatus().active}
-              disabled={!root() || info().readOnly || workspaceProfileStatus().read_only}
+              disabled={!root() || info().readOnly || workspaceProfileStatus().readOnly}
               onChange={(e) => handleToggleWorkspaceProfile(e.checked)}
               trackClass="w-8 h-[18px] rounded-full bg-input checked:bg-primary transition-colors duration-[120ms]"
               thumbClass="size-[14px] m-[2px] rounded-full bg-white shadow-sm checked:translate-x-[14px] transition-transform duration-[120ms]"
@@ -561,7 +565,7 @@ function WorkspacePane(props: { active: boolean }) {
             </Text>
           </View>
         </SectionRow>
-        <If when={Boolean(root()) && workspaceProfileStatus().active && workspaceProfileStatus().gitignore_ignores_xcpc}>
+        <If when={Boolean(root()) && workspaceProfileStatus().active && workspaceProfileStatus().gitignoreIgnoresXcpc}>
           <View
             testID="settings-workspace-profile-gitignore-hint"
             class="bg-muted/50"
@@ -1056,96 +1060,11 @@ const EMPTY_TOOLCHAIN: ToolchainStatusJs = {
   installCommands: [],
 };
 
-export type EnvCheckStatus = "ok" | "warn" | "missing";
-export type EnvFixAction = "build_pch" | "setup_editor" | "configure_compiler";
-
-export interface EnvInstallCommand {
-  label: string;
-  command: string;
-}
-
-export interface EnvCheckItem {
-  id: string;
-  title: string;
-  status: EnvCheckStatus;
-  summary: string;
-  detail?: string;
-  install_commands: EnvInstallCommand[];
-  fix_action?: EnvFixAction;
-}
-
-export interface EnvDoctorReport {
-  overall: EnvCheckStatus;
-  ok_count: number;
-  warn_count: number;
-  missing_count: number;
-  checks: EnvCheckItem[];
-}
-
-export interface PchSpec {
-  std: string;
-  define_local: boolean;
-  sanitize: boolean;
-  extra_flags: string[];
-}
-
-export interface PchEntry {
-  fingerprint: string;
-  include_dir: string;
-  gch_path: string;
-  size_bytes: number;
-  valid: boolean;
-}
-
-export interface PchStatusReport {
-  cache_dir: string;
-  active_compiler?: { name: string; version: string; path: string };
-  spec: PchSpec;
-  expected_fingerprint?: string;
-  ready: boolean;
-  active_entry?: PchEntry;
-  entries: PchEntry[];
-  total_size_bytes: number;
-}
-
-export interface PchBuildResult {
-  fingerprint: string;
-  include_dir: string;
-  gch_path: string;
-  rebuilt: boolean;
-  size_bytes: number;
-  duration_ms: number;
-}
-
-export interface PchCleanResult {
-  removed_count: number;
-  freed_bytes: number;
-  removed_fingerprints: string[];
-}
-
-export type EditorFileStatus = "created" | "updated" | "unchanged";
-
-export interface EditorFileReport {
-  path: string;
-  relative_path: string;
-  status: EditorFileStatus;
-}
-
-export interface EditorSetupReport {
-  target_dir: string;
-  target: string;
-  compiler_path?: string;
-  gdb_path?: string;
-  std: string;
-  snippets_dir?: string;
-  files: EditorFileReport[];
-}
-
 export interface ToolchainPaneEnvService {
-  envDoctor?: (targetDir?: string | null, companionPort?: number | null) => Promise<JsonReportResultJs>;
-  envPchBuild?: (force: boolean) => Promise<JsonReportResultJs>;
-  envPchClean?: (fingerprint?: string | null) => Promise<JsonReportResultJs>;
-  envSetup?: (targetDir?: string | null, editor?: string | null) => Promise<JsonReportResultJs>;
+  envDoctor?: (targetDir?: string | null, companionPort?: number | null) => Promise<EnvDoctorResultJs>;
+  envPchBuild?: (force: boolean) => Promise<PchBuildActionResultJs>;
+  envPchClean?: (fingerprint?: string | null) => Promise<PchCleanActionResultJs>;
+  envSetup?: (targetDir?: string | null, editor?: string | null) => Promise<EditorSetupResultJs>;
   pickFolder?: (labels?: { title?: string }) => Promise<{ cancelled: boolean; path: string }>;
   workspaceRoot?: () => string;
 }
@@ -1163,24 +1082,7 @@ function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatCppStdLabel(std: string): string {
-  if (std === "cpp17") return "C++17";
-  if (std === "cpp23") return "C++23";
-  return "C++20";
-}
-
-function parseJsonReport<T>(res: JsonReportResultJs): { ok: true; data: T } | { ok: false; error: string } {
-  if (!res.ok || !res.reportJson) {
-    return { ok: false, error: res.error ?? "unknown error" };
-  }
-  try {
-    return { ok: true, data: JSON.parse(res.reportJson) as T };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-function doctorStatusIcon(status: EnvCheckStatus): { name: IconName; tone: "chart-2" | "chart-4" | "destructive" } {
+function doctorStatusIcon(status: string): { name: IconName; tone: "chart-2" | "chart-4" | "destructive" } {
   if (status === "ok") return { name: "circleCheck", tone: "chart-2" };
   if (status === "warn") return { name: "triangleAlert", tone: "chart-4" };
   return { name: "circleAlert", tone: "destructive" };
@@ -1217,18 +1119,13 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
   const saveCompileDefaults = () => {
     compileError.set(null);
     const res = preview.setCompileDefaults(draftCppStd(), draftDefineLocal(), draftExtraFlags());
-    const parsed = parseJsonReport<{
-      default_cpp_std?: string | null;
-      define_local: boolean;
-      extra_compile_flags: string[];
-    }>(res);
-    if (!parsed.ok) {
+    if (!res.ok || !res.defaults) {
       compileError.set(t("settings.toolchain.compileFlagsInvalid"));
       return;
     }
-    const nextStd = parsed.data.default_cpp_std ?? "c++20";
-    const nextLocal = parsed.data.define_local;
-    const nextFlags = parsed.data.extra_compile_flags ?? [];
+    const nextStd = res.defaults.defaultCppStd ?? "c++20";
+    const nextLocal = res.defaults.defineLocal;
+    const nextFlags = res.defaults.extraCompileFlags ?? [];
     savedCppStd.set(nextStd);
     savedDefineLocal.set(nextLocal);
     savedExtraFlags.set(nextFlags.join(" "));
@@ -1236,7 +1133,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
     draftDefineLocal.set(nextLocal);
     draftExtraFlags.set(nextFlags.join(" "));
     syncPrefsCache({
-      defaultCppStd: parsed.data.default_cpp_std ?? null,
+      defaultCppStd: res.defaults.defaultCppStd ?? null,
       defineLocal: nextLocal,
       extraCompileFlags: nextFlags,
     });
@@ -1264,7 +1161,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
     props.envService?.envPchClean ?? ((fingerprint?: string | null) => preview.envPchCleanAsync(fingerprint ?? null));
   const getWorkspaceRoot = props.envService?.workspaceRoot ?? (() => practiceSettings()?.root ?? info().root);
 
-  const doctorReport = signal<EnvDoctorReport | null>(null);
+  const doctorReport = signal<EnvDoctorReportJs | null>(null);
   const doctorError = signal<string | null>(null);
   const doctorBusy = signal(false);
   const doctorRefreshed = createTransientFlag(1400);
@@ -1322,13 +1219,12 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
     try {
       const res = await envDoctorCall(effectiveTargetDir(), null);
       if (!alive) return;
-      const parsed = parseJsonReport<EnvDoctorReport>(res);
-      if (parsed.ok) {
-        doctorReport.set(parsed.data);
+      if (res.ok && res.report) {
+        doctorReport.set(res.report);
         doctorError.set(null);
         if (interactive) doctorRefreshed.trigger();
       } else {
-        doctorError.set(parsed.error);
+        doctorError.set(res.error ?? "unknown error");
       }
     } catch (err) {
       if (!alive) return;
@@ -1344,18 +1240,17 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
     try {
       const res = await envPchBuildCall(force);
       if (!alive) return;
-      const parsed = parseJsonReport<PchBuildResult>(res);
-      if (parsed.ok) {
+      if (res.ok && res.result) {
         showToast({
           tone: "success",
           text: t("settings.env.pchBuildSuccess", {
-            size: formatByteSize(parsed.data.size_bytes),
-            ms: String(parsed.data.duration_ms),
+            size: formatByteSize(res.result.sizeBytes),
+            ms: String(res.result.durationMs),
           }),
         });
         await runDoctor(false);
       } else {
-        showErrorToast(parsed, { context: t("settings.env.pchBuildContext") });
+        showErrorToast(res, { context: t("settings.env.pchBuildContext") });
       }
     } catch (err) {
       if (!alive) return;
@@ -1371,18 +1266,17 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
     try {
       const res = await envPchCleanCall(null);
       if (!alive) return;
-      const parsed = parseJsonReport<PchCleanResult>(res);
-      if (parsed.ok) {
+      if (res.ok && res.result) {
         showToast({
           tone: "success",
           text: t("settings.env.pchCleanSuccess", {
-            count: String(parsed.data.removed_count),
-            size: formatByteSize(parsed.data.freed_bytes),
+            count: String(res.result.removedCount),
+            size: formatByteSize(res.result.freedBytes),
           }),
         });
         await runDoctor(false);
       } else {
-        showErrorToast(parsed, { context: t("settings.env.pchCleanContext") });
+        showErrorToast(res, { context: t("settings.env.pchCleanContext") });
       }
     } catch (err) {
       if (!alive) return;
@@ -1703,7 +1597,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                       style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: SPACE[12] }}
                     >
                       <If
-                        when={report().warn_count > 0 || report().missing_count > 0}
+                        when={report().warnCount > 0 || report().missingCount > 0}
                         else={
                           <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
                             <Icon name="circleCheck" size="sm" tone="chart-2" />
@@ -1720,7 +1614,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                           </View>
                         }
                       >
-                        <If when={report().missing_count > 0}>
+                        <If when={report().missingCount > 0}>
                           <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
                             <Icon name="circleAlert" size="sm" tone="destructive" />
                             <Text
@@ -1731,11 +1625,11 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                               }}
                               class="text-destructive"
                             >
-                              {t("settings.env.doctorMissingCount", { count: String(report().missing_count) })}
+                              {t("settings.env.doctorMissingCount", { count: String(report().missingCount) })}
                             </Text>
                           </View>
                         </If>
-                        <If when={report().warn_count > 0}>
+                        <If when={report().warnCount > 0}>
                           <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
                             <Icon name="triangleAlert" size="sm" tone="chart-4" />
                             <Text
@@ -1746,7 +1640,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                               }}
                               class="text-chart-4"
                             >
-                              {t("settings.env.doctorWarnCount", { count: String(report().warn_count) })}
+                              {t("settings.env.doctorWarnCount", { count: String(report().warnCount) })}
                             </Text>
                           </View>
                         </If>
@@ -1758,7 +1652,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                     {(item) => {
                       const stIcon = () => doctorStatusIcon(item().status);
                       const expanded = () => item().status !== "ok";
-                      const fixAction = () => item().fix_action;
+                      const fixAction = () => item().fixAction;
                       return (
                         <SectionRow
                           trailing={
@@ -1819,9 +1713,9 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                                 {item().detail}
                               </Text>
                             </If>
-                            <If when={expanded() && item().install_commands.length > 0}>
+                            <If when={expanded() && item().installCommands.length > 0}>
                               <View style={{ gap: SPACE[6], paddingTop: SPACE[4] }}>
-                                <Each of={item().install_commands} key={(cmd) => `${cmd.label}:${cmd.command}`}>
+                                <Each of={item().installCommands} key={(cmd) => `${cmd.label}:${cmd.command}`}>
                                   {(cmd) => (
                                     <View style={{ gap: SPACE[4] }}>
                                       <Text style={{ fontSize: FONT_SIZE.caption }} class="text-secondary-foreground">

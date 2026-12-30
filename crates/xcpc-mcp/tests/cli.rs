@@ -3498,17 +3498,66 @@ fn cli_contest_audit_policy_exit_codes_config_and_cross_surface_parity() {
     let app_state = xcpc_app::State::new_with_sources(None, Some(dir.path()), dir.path());
     let desktop_res = app_state.audit_contest("c-err");
     assert!(desktop_res.ok, "{:?}", desktop_res.error);
-    let desktop_j: serde_json::Value =
-        serde_json::from_str(desktop_res.report_json.as_deref().unwrap()).unwrap();
+    let desktop_report = desktop_res.report.unwrap();
 
     assert_eq!(default_j["summary"], mcp_j["summary"]);
-    assert_eq!(default_j["summary"], desktop_j["summary"]);
+    assert_eq!(
+        default_j["summary"]["total_problems"],
+        desktop_report.summary.total_problems
+    );
+    assert_eq!(
+        default_j["summary"]["fresh_count"],
+        desktop_report.summary.fresh_count
+    );
+    assert_eq!(
+        default_j["summary"]["stale_count"],
+        desktop_report.summary.stale_count
+    );
+    assert_eq!(
+        default_j["summary"]["failed_count"],
+        desktop_report.summary.failed_count
+    );
+    assert_eq!(
+        default_j["summary"]["unbuilt_count"],
+        desktop_report.summary.unbuilt_count
+    );
+    assert_eq!(
+        default_j["summary"]["error_risk_count"],
+        desktop_report.summary.error_risk_count
+    );
+    assert_eq!(
+        default_j["summary"]["warning_risk_count"],
+        desktop_report.summary.warning_risk_count
+    );
+    assert_eq!(
+        default_j["summary"]["ready_for_freeze"],
+        desktop_report.summary.ready_for_freeze
+    );
     assert_eq!(default_j["risk_flags"], mcp_j["risk_flags"]);
-    assert_eq!(default_j["risk_flags"], desktop_j["risk_flags"]);
+    let cli_flags = default_j["risk_flags"].as_array().unwrap();
+    assert_eq!(cli_flags.len(), desktop_report.risk_flags.len());
+    for (cf, df) in cli_flags.iter().zip(&desktop_report.risk_flags) {
+        assert_eq!(cf["code"], df.code);
+        assert_eq!(cf["level"], df.level);
+        assert_eq!(cf["problem_id"].as_str(), df.problem_id.as_deref());
+        assert_eq!(cf["problem_label"].as_str(), df.problem_label.as_deref());
+        assert_eq!(cf["message"], df.message);
+    }
     assert_eq!(default_j["policy_result"], mcp_j["policy_result"]);
-    assert_eq!(default_j["policy_result"], desktop_j["policy_result"]);
+    assert_eq!(
+        default_j["policy_result"]["fail_on"],
+        desktop_report.policy_result.fail_on
+    );
+    assert_eq!(
+        default_j["policy_result"]["passed"],
+        desktop_report.policy_result.passed
+    );
+    assert_eq!(
+        default_j["policy_result"]["violations"],
+        serde_json::json!(desktop_report.policy_result.violations)
+    );
     // Specifically verify Desktop now catches `missing_editorial` just like CLI and MCP.
-    assert_eq!(desktop_j["problems"][1]["lint_warning_count"], 1);
+    assert_eq!(desktop_report.problems[1].lint_warning_count, 1);
     assert_eq!(default_j["problems"][1]["lint_warning_count"], 1);
 
     // H. Workspace `[audit]` config is honored without CLI flags, and overridden by `--fail-on none`.

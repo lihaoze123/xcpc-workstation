@@ -2,34 +2,22 @@
 // and missing-extension detection helpers (Phase 13 Batch 2, spec §2.4).
 
 import { signal } from "nsh";
-import type { JsonReportResultJs, RepoPluginEntryJs } from "xcpc-workstation/native";
+import type {
+  RepoPluginEntryJs,
+  WorkspaceExtensionPluginJs,
+  WorkspaceExtensionRepoJs,
+  WorkspaceMissingExtensionsJs,
+  WorkspaceMissingExtensionsResultJs,
+  WorkspaceProfileResultJs,
+  WorkspaceProfileStatusJs,
+} from "xcpc-workstation/native";
 import { t } from "./i18n";
 import { showToast } from "./Toast";
 
-export interface WorkspaceProfileStatus {
-  active: boolean;
-  has_profile_file: boolean;
-  has_info_file: boolean;
-  has_theme_file: boolean;
-  gitignore_ignores_xcpc: boolean;
-  read_only: boolean;
-}
-
-export interface MissingExtensionRepo {
-  name: string;
-  url: string;
-}
-
-export interface MissingExtensionPlugin {
-  id: string;
-  enabled: boolean;
-}
-
-export interface WorkspaceMissingExtensions {
-  active: boolean;
-  missing_repos: MissingExtensionRepo[];
-  missing_plugins: MissingExtensionPlugin[];
-}
+export type WorkspaceProfileStatus = WorkspaceProfileStatusJs;
+export type MissingExtensionRepo = WorkspaceExtensionRepoJs;
+export type MissingExtensionPlugin = WorkspaceExtensionPluginJs;
+export type WorkspaceMissingExtensions = WorkspaceMissingExtensionsJs;
 
 export interface MergedPermissionsPreview {
   domains: string[];
@@ -37,91 +25,42 @@ export interface MergedPermissionsPreview {
   workspaceWrite: boolean;
 }
 
-export interface PracticeSourcePreview {
-  exists: boolean;
-  file_name: string;
-  code: string;
-  total_lines: number;
-  truncated: boolean;
-}
-
 export interface WorkspaceProfileBridge {
-  workspaceProfileStatus?: () => JsonReportResultJs;
-  setWorkspaceProfileEnabled?: (enabled: boolean) => JsonReportResultJs;
-  workspaceMissingExtensions?: () => JsonReportResultJs;
+  workspaceProfileStatus?: () => WorkspaceProfileResultJs;
+  setWorkspaceProfileEnabled?: (enabled: boolean) => WorkspaceProfileResultJs;
+  workspaceMissingExtensions?: () => WorkspaceMissingExtensionsResultJs;
 }
 
-export const DEFAULT_WORKSPACE_PROFILE_STATUS: WorkspaceProfileStatus = {
+export const DEFAULT_WORKSPACE_PROFILE_STATUS: WorkspaceProfileStatusJs = {
   active: false,
-  has_profile_file: false,
-  has_info_file: false,
-  has_theme_file: false,
-  gitignore_ignores_xcpc: false,
-  read_only: false,
+  hasProfileFile: false,
+  hasInfoFile: false,
+  hasThemeFile: false,
+  gitignoreIgnoresXcpc: false,
+  readOnly: false,
 };
 
-export const DEFAULT_WORKSPACE_MISSING_EXTENSIONS: WorkspaceMissingExtensions = {
+export const DEFAULT_WORKSPACE_MISSING_EXTENSIONS: WorkspaceMissingExtensionsJs = {
   active: false,
-  missing_repos: [],
-  missing_plugins: [],
+  missingRepos: [],
+  missingPlugins: [],
 };
 
-export const workspaceProfileStatus = signal<WorkspaceProfileStatus>(DEFAULT_WORKSPACE_PROFILE_STATUS);
-export const workspaceMissingExtensions = signal<WorkspaceMissingExtensions>(DEFAULT_WORKSPACE_MISSING_EXTENSIONS);
+export const workspaceProfileStatus = signal<WorkspaceProfileStatusJs>(DEFAULT_WORKSPACE_PROFILE_STATUS);
+export const workspaceMissingExtensions = signal<WorkspaceMissingExtensionsJs>(DEFAULT_WORKSPACE_MISSING_EXTENSIONS);
 export const missingExtensionsModalOpen = signal<boolean>(false);
 
 let lastNotifiedWorkspaceKey = "";
 
-export function parseWorkspaceProfileStatus(res?: JsonReportResultJs | null): WorkspaceProfileStatus {
-  if (!res?.ok || !res.reportJson) return { ...DEFAULT_WORKSPACE_PROFILE_STATUS };
-  try {
-    const raw = JSON.parse(res.reportJson) as Partial<WorkspaceProfileStatus>;
-    return {
-      active: Boolean(raw.active),
-      has_profile_file: Boolean(raw.has_profile_file),
-      has_info_file: Boolean(raw.has_info_file),
-      has_theme_file: Boolean(raw.has_theme_file),
-      gitignore_ignores_xcpc: Boolean(raw.gitignore_ignores_xcpc),
-      read_only: Boolean(raw.read_only),
-    };
-  } catch {
-    return { ...DEFAULT_WORKSPACE_PROFILE_STATUS };
-  }
+export function hasMissingExtensions(diff: WorkspaceMissingExtensionsJs): boolean {
+  return diff.active && (diff.missingPlugins.length > 0 || diff.missingRepos.length > 0);
 }
 
-export function parseWorkspaceMissingExtensions(res?: JsonReportResultJs | null): WorkspaceMissingExtensions {
-  if (!res?.ok || !res.reportJson) return { ...DEFAULT_WORKSPACE_MISSING_EXTENSIONS };
-  try {
-    const raw = JSON.parse(res.reportJson) as Partial<WorkspaceMissingExtensions>;
-    const missing_repos = Array.isArray(raw.missing_repos)
-      ? raw.missing_repos
-          .filter((r): r is MissingExtensionRepo => Boolean(r && typeof r.url === "string" && r.url.trim()))
-          .map((r) => ({ name: typeof r.name === "string" ? r.name : "", url: r.url.trim() }))
-      : [];
-    const missing_plugins = Array.isArray(raw.missing_plugins)
-      ? raw.missing_plugins
-          .filter((p): p is MissingExtensionPlugin => Boolean(p && typeof p.id === "string" && p.id.trim()))
-          .map((p) => ({ id: p.id.trim(), enabled: p.enabled !== false }))
-      : [];
-    return {
-      active: Boolean(raw.active),
-      missing_repos,
-      missing_plugins,
-    };
-  } catch {
-    return { ...DEFAULT_WORKSPACE_MISSING_EXTENSIONS };
+export function formatMissingExtensionsSummary(diff: WorkspaceMissingExtensionsJs): string {
+  if (diff.missingPlugins.length > 0) {
+    return t("ext.missing.summaryPlugins", { count: diff.missingPlugins.length });
   }
-}
-
-export function hasMissingExtensions(diff: WorkspaceMissingExtensions): boolean {
-  return diff.active && (diff.missing_plugins.length > 0 || diff.missing_repos.length > 0);
-}
-
-export function formatMissingExtensionsSummary(diff: WorkspaceMissingExtensions): string {
-  if (diff.missing_plugins.length > 0) {
-    return t("ext.missing.summaryPlugins", { count: diff.missing_plugins.length });
-  }
-  return t("ext.missing.summaryReposOnly", { count: diff.missing_repos.length });
+  return t("ext.missing.summaryReposOnly", { count: diff.missingRepos.length });
 }
 
 export function mergeCatalogPermissions(entries: readonly RepoPluginEntryJs[]): MergedPermissionsPreview {
@@ -168,13 +107,14 @@ export function resetMissingExtensionsNoticeKey(): void {
   lastNotifiedWorkspaceKey = "";
 }
 
-export function refreshWorkspaceProfileStatus(bridge: WorkspaceProfileBridge): WorkspaceProfileStatus {
+export function refreshWorkspaceProfileStatus(bridge: WorkspaceProfileBridge): WorkspaceProfileStatusJs {
   if (typeof bridge.workspaceProfileStatus !== "function") {
     const fallback = { ...DEFAULT_WORKSPACE_PROFILE_STATUS };
     workspaceProfileStatus.set(fallback);
     return fallback;
   }
-  const next = parseWorkspaceProfileStatus(bridge.workspaceProfileStatus());
+  const res = bridge.workspaceProfileStatus();
+  const next = res.ok && res.status ? res.status : { ...DEFAULT_WORKSPACE_PROFILE_STATUS };
   workspaceProfileStatus.set(next);
   return next;
 }
@@ -182,7 +122,7 @@ export function refreshWorkspaceProfileStatus(bridge: WorkspaceProfileBridge): W
 export function setWorkspaceProfileEnabledWithBridge(
   bridge: WorkspaceProfileBridge,
   enabled: boolean,
-): { ok: boolean; status: WorkspaceProfileStatus; error?: string } {
+): { ok: boolean; status: WorkspaceProfileStatusJs; error?: string } {
   if (typeof bridge.setWorkspaceProfileEnabled !== "function") {
     return { ok: false, status: workspaceProfileStatus(), error: "not_supported" };
   }
@@ -190,7 +130,7 @@ export function setWorkspaceProfileEnabledWithBridge(
   if (!res.ok) {
     return { ok: false, status: workspaceProfileStatus(), error: res.error || res.code || undefined };
   }
-  const next = parseWorkspaceProfileStatus(res);
+  const next = res.status ?? { ...DEFAULT_WORKSPACE_PROFILE_STATUS };
   workspaceProfileStatus.set(next);
   return { ok: true, status: next };
 }
@@ -198,16 +138,17 @@ export function setWorkspaceProfileEnabledWithBridge(
 export function refreshWorkspaceMissingExtensions(
   bridge: WorkspaceProfileBridge,
   opts?: { notify?: boolean; workspaceRoot?: string },
-): WorkspaceMissingExtensions {
+): WorkspaceMissingExtensionsJs {
   if (typeof bridge.workspaceMissingExtensions !== "function") {
     const fallback = { ...DEFAULT_WORKSPACE_MISSING_EXTENSIONS };
     workspaceMissingExtensions.set(fallback);
     return fallback;
   }
-  const diff = parseWorkspaceMissingExtensions(bridge.workspaceMissingExtensions());
+  const res = bridge.workspaceMissingExtensions();
+  const diff = res.ok && res.data ? res.data : { ...DEFAULT_WORKSPACE_MISSING_EXTENSIONS };
   workspaceMissingExtensions.set(diff);
   if (opts?.notify && hasMissingExtensions(diff)) {
-    const key = `${opts.workspaceRoot ?? ""}|${diff.missing_repos.map((r) => r.url).join(",")}|${diff.missing_plugins.map((p) => p.id).join(",")}`;
+    const key = `${opts.workspaceRoot ?? ""}|${diff.missingRepos.map((r) => r.url).join(",")}|${diff.missingPlugins.map((p) => p.id).join(",")}`;
     if (key !== lastNotifiedWorkspaceKey) {
       lastNotifiedWorkspaceKey = key;
       showToast({

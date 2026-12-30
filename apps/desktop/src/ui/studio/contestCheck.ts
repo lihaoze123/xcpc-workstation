@@ -4,21 +4,15 @@
 // for this session — nothing is written to the workspace (phase-3d §3.2).
 
 import { signal } from "nsh";
-import type { BatchTaskSnapshotJs } from "xcpc-workstation/native";
+import type { BatchTaskSnapshotJs, ContestAuditReportJs, ExternalSubmissionResultJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { onExternalChange, preview, type UiError } from "../store";
 import { showToast } from "../Toast";
-import {
-  idsToCheck,
-  parseContestAuditReport,
-  parseExternalContestReport,
-  type ContestAuditReportData,
-  type ExternalSubmissionResultData,
-} from "./readinessLogic";
+import { idsToCheck } from "./readinessLogic";
 
 export interface ContestCheckState {
   contestId: string;
-  report?: ContestAuditReportData;
+  report?: ContestAuditReportJs;
   markdown?: string;
   error?: UiError;
 }
@@ -28,7 +22,7 @@ export const contestBatch = signal<BatchTaskSnapshotJs | undefined>(undefined);
 export const testerRunning = signal(false);
 export const testerMarkdown = signal<{ contestId: string; markdown: string } | undefined>(undefined);
 /** Tester submissions by problem ID, for the problem's 「验题人代码 (N)」 page. */
-export const testerResults = signal<ReadonlyMap<string, ExternalSubmissionResultData[]>>(new Map());
+export const testerResults = signal<ReadonlyMap<string, ExternalSubmissionResultJs[]>>(new Map());
 
 let auditSeq = 0;
 
@@ -43,7 +37,7 @@ export async function refreshContestCheck(contestId: string): Promise<void> {
     contestCheck.set({ contestId, error: { code: res.code, error: res.error, context: t("contestCheck.context") } });
     return;
   }
-  contestCheck.set({ contestId, report: parseContestAuditReport(res.reportJson), markdown: res.markdown ?? undefined });
+  contestCheck.set({ contestId, report: res.report ?? undefined, markdown: res.markdown ?? undefined });
 }
 
 /** Loads the state for `contestId` when the studio shows a different contest. */
@@ -94,14 +88,14 @@ export function startContestCheck(
           }
         } else {
           const rep = contestCheck()?.contestId === contestId ? contestCheck()?.report : undefined;
-          const issues = rep ? rep.summary.failed_count : ev.snapshot.failed;
+          const issues = rep ? rep.summary.failedCount : ev.snapshot.failed;
           if (issues > 0 || ev.snapshot.failed > 0) {
             showToast({
               tone: "issues",
               text: t("toast.contestCheckIssues", { count: Math.max(issues, ev.snapshot.failed) }),
               action: viewAction,
             });
-          } else if (rep?.summary.ready_for_freeze) {
+          } else if (rep?.summary.readyForFreeze) {
             showToast({ tone: "success", text: t("toast.contestCheckReady") });
           } else {
             showToast({ tone: "success", text: t("toast.contestCheckDone", { count: ev.snapshot.succeeded }) });
@@ -135,13 +129,13 @@ export async function runTesterFolder(
   const res = await preview.runExternalContestSolutions(contestId, picked.path, !readOnly);
   testerRunning.set(false);
   if (!res.ok) return { code: res.code, error: res.error, context: t("contestCheck.tryTesterCode") };
-  const report = parseExternalContestReport(res.reportJson);
+  const report = res.report ?? undefined;
   const subs = report?.submissions ?? [];
-  const byProblem = new Map<string, ExternalSubmissionResultData[]>();
+  const byProblem = new Map<string, ExternalSubmissionResultJs[]>();
   for (const sub of subs) {
-    const list = byProblem.get(sub.problem_id);
+    const list = byProblem.get(sub.problemId);
     if (list) list.push(sub);
-    else byProblem.set(sub.problem_id, [sub]);
+    else byProblem.set(sub.problemId, [sub]);
   }
   testerResults.set(byProblem);
   testerMarkdown.set(res.markdown ? { contestId, markdown: res.markdown } : undefined);

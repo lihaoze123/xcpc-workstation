@@ -612,15 +612,19 @@ impl State {
         }
     }
 
-    pub fn get_official_plugin_repo_mirror(&self) -> JsonReportResultJs {
+    pub fn get_official_plugin_repo_mirror(
+        &self,
+    ) -> crate::env_settings_types::OfficialRepoMirrorResultJs {
+        use crate::env_settings_types::{OfficialRepoMirrorConfigJs, OfficialRepoMirrorResultJs};
+
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
-            Err(err) => return crate::info::err_json("data_dir", err),
+            Err(err) => return OfficialRepoMirrorResultJs::err("data_dir", err),
         };
         let pm = PluginManager::new(dir);
         match pm.get_official_repo_mirror() {
-            Ok(cfg) => crate::info::ok_json(&cfg),
-            Err(e) => crate::info::err_json(e.code(), e.to_string()),
+            Ok(cfg) => OfficialRepoMirrorResultJs::ok(OfficialRepoMirrorConfigJs::from(cfg)),
+            Err(e) => OfficialRepoMirrorResultJs::err(e.code(), e.to_string()),
         }
     }
 
@@ -628,15 +632,17 @@ impl State {
         &self,
         mirror_url: Option<String>,
         prefer_mirror: bool,
-    ) -> JsonReportResultJs {
+    ) -> crate::env_settings_types::OfficialRepoMirrorResultJs {
+        use crate::env_settings_types::{OfficialRepoMirrorConfigJs, OfficialRepoMirrorResultJs};
+
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
-            Err(err) => return crate::info::err_json("data_dir", err),
+            Err(err) => return OfficialRepoMirrorResultJs::err("data_dir", err),
         };
         let pm = PluginManager::new(dir);
         match pm.set_official_repo_mirror(mirror_url, prefer_mirror) {
-            Ok(cfg) => crate::info::ok_json(&cfg),
-            Err(e) => crate::info::err_json(e.code(), e.to_string()),
+            Ok(cfg) => OfficialRepoMirrorResultJs::ok(OfficialRepoMirrorConfigJs::from(cfg)),
+            Err(e) => OfficialRepoMirrorResultJs::err(e.code(), e.to_string()),
         }
     }
 

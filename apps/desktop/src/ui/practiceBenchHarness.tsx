@@ -30,7 +30,7 @@ languagePref.set("zh-CN");
 
 const detail: BenchDetail = {
   dir: "/tmp/practice/cf/1999/A",
-  rel_path: "cf/1999/A",
+  relPath: "cf/1999/A",
   group: "cf",
   meta: {
     title: "Two Sums",
@@ -38,50 +38,83 @@ const detail: BenchDetail = {
     platform: "codeforces",
     contest: "1999",
     index: "A",
-    problem_key: "codeforces:1999A",
-    time_limit_ms: 2000,
-    memory_limit_mb: 256,
+    problemKey: "codeforces:1999A",
+    timeLimitMs: 2000,
+    memoryLimitMb: 256,
     checker: "wcmp",
-    elapsed_seconds: 125,
+    elapsedSeconds: 125,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
   },
-  sample_count: 2,
-  has_main_cpp: true,
-  has_stress: false,
-  log_key: "codeforces:1999a",
+  sampleCount: 2,
+  sourceFile: "main.cpp",
+  hasMainCpp: true,
+  mainCppCreated: false,
+  hasStress: false,
+  logKey: "codeforces:1999a",
   samples: [
     { name: "01", input: "1 2\n", expected: "3\n" },
     { name: "02", input: "2 2\n", expected: "4\n" },
   ],
   source: { text: "int main(){}\n", hash: "x" },
-  has_brute: false,
-  has_gen: false,
+  hasBrute: false,
+  hasGen: false,
   siblings: [],
 };
 
+const mockCompiler = {
+  name: "g++",
+  kind: "gpp",
+  path: "/usr/bin/g++",
+  version: "g++ 13.2.0",
+  supportsSanitizer: true,
+};
+
 const report: RunReport = {
+  sourceFile: "main.cpp",
+  compiler: mockCompiler,
+  std: "c++20",
+  defineLocal: true,
+  sanitize: false,
+  checker: "wcmp",
   ok: false,
   verdict: "WA",
-  sanitize: false,
-  total_cases: 2,
-  passed_cases: 1,
-  max_cpu_time_ms: 18,
-  max_memory_kib: 3200,
+  compileCacheHit: false,
+  pchHit: false,
+  compileTimeMs: 42,
+  compileStderr: "",
+  totalCases: 2,
+  passedCases: 1,
+  maxCpuTimeMs: 18,
+  maxMemoryKib: 3200,
   cases: [
-    // As Core sends it: empty `stderr`, `checker_message` and `diff` are left out.
-    { index: 0, name: "01", verdict: "AC", cpu_time_ms: 15, wall_time_ms: 16, peak_memory_kib: 3100, input: "1 2\n", expected: "3\n", stdout: "3\n" },
+    {
+      index: 0,
+      name: "01",
+      verdict: "AC",
+      cpuTimeMs: 15,
+      wallTimeMs: 16,
+      peakMemoryKib: 3100,
+      input: "1 2\n",
+      expected: "3\n",
+      stdout: "3\n",
+      stderr: "",
+      checkerMessage: "",
+      diff: [],
+    },
     {
       index: 1,
       name: "02",
       verdict: "WA",
-      cpu_time_ms: 18,
-      wall_time_ms: 19,
-      peak_memory_kib: 3200,
+      cpuTimeMs: 18,
+      wallTimeMs: 19,
+      peakMemoryKib: 3200,
       input: "2 2\n",
       expected: "4\n",
       stdout: "5\n",
       stderr: "dbg: a=2\ndbg: b=2\n",
-      checker_message: "expected 4, found 5",
-      diff: [{ kind: "changed", expected_line: 1, actual_line: 1, expected: "4", actual: "5" }],
+      checkerMessage: "expected 4, found 5",
+      diff: [{ kind: "changed", expectedLine: 1, actualLine: 1, expected: "4", actual: "5" }],
     },
   ],
 };
@@ -115,7 +148,7 @@ export default function PracticeBenchHarness() {
           benchBundlePreviewError.set(undefined);
           benchBundlePreview.set({
             code: "#include <bits/stdc++.h>\nstruct DSU { int n; };\nint main() { DSU d{3}; }\n",
-            all_snippets: false,
+            allSnippets: false,
             snippets: ["dsu"],
           });
           benchBundlePreviewOpen.set(true);
@@ -131,7 +164,7 @@ export default function PracticeBenchHarness() {
           benchStatuses.set(new Map([["codeforces:1999a", "todo"], ["codeforces:1999b", "ac"], ["codeforces:1999c", "attempted"]]));
           benchDetail.set({
             ...d,
-            siblings: ["A", "B", "C"].map((index) => ({ dir: `/tmp/practice/cf/1999/${index}`, index, title: `Problem ${index}`, log_key: `codeforces:1999${index.toLowerCase()}` })),
+            siblings: ["A", "B", "C"].map((index) => ({ dir: `/tmp/practice/cf/1999/${index}`, index, title: `Problem ${index}`, logKey: `codeforces:1999${index.toLowerCase()}` })),
           });
         }}
       >
@@ -149,7 +182,7 @@ export default function PracticeBenchHarness() {
           setTimeout(() => benchProgress.set(1), 400);
           setTimeout(() => benchProgress.set(2), 800);
           setTimeout(() => {
-            benchReport.set({ ...report, ok: true, verdict: "AC", passed_cases: 2, cases: report.cases.map((c) => ({ ...c, verdict: "AC", stdout: c.expected ?? "" })) });
+            benchReport.set({ ...report, ok: true, verdict: "AC", passedCases: 2, cases: report.cases.map((c) => ({ ...c, verdict: "AC", stdout: c.expected ?? "" })) });
             benchBusy.set(undefined);
             benchProgress.set(0);
           }, 1100);
@@ -166,9 +199,14 @@ export default function PracticeBenchHarness() {
           benchReport.set({
             ...report,
             verdict: "CE",
-            passed_cases: 0,
+            passedCases: 0,
             cases: [],
-            compile_error: { stderr: "main.cpp: In function 'int main()':\nmain.cpp:12:5: error: expected ';' before '}' token\n" },
+            compileError: {
+              target: "main",
+              sourcePath: "main.cpp",
+              stderr: "main.cpp: In function 'int main()':\nmain.cpp:12:5: error: expected ';' before '}' token\n",
+              diagnostics: [],
+            },
           })
         }
       >
@@ -201,7 +239,7 @@ export default function PracticeBenchHarness() {
           const d = benchDetail();
           if (!d) return;
           benchReport.set(undefined);
-          benchDetail.set({ ...d, samples: [], sample_count: 0 });
+          benchDetail.set({ ...d, samples: [], sampleCount: 0 });
         }}
       >
         <Text>no samples</Text>
@@ -211,15 +249,24 @@ export default function PracticeBenchHarness() {
         onPress={() => {
           const d = benchDetail();
           if (!d) return;
-          benchDetail.set({ ...d, samples: [], sample_count: 0 });
+          benchDetail.set({ ...d, samples: [], sampleCount: 0 });
           benchReport.set({
+            sourceFile: "main.cpp",
+            compiler: mockCompiler,
+            std: "c++20",
+            defineLocal: true,
+            sanitize: false,
+            checker: "wcmp",
             ok: true,
             verdict: "NO_EXPECTED",
-            sanitize: false,
-            total_cases: 0,
-            passed_cases: 0,
-            max_cpu_time_ms: 0,
-            max_memory_kib: 0,
+            compileCacheHit: false,
+            pchHit: false,
+            compileTimeMs: 12,
+            compileStderr: "",
+            totalCases: 0,
+            passedCases: 0,
+            maxCpuTimeMs: 0,
+            maxMemoryKib: 0,
             cases: [],
           });
         }}
@@ -233,9 +280,9 @@ export default function PracticeBenchHarness() {
             ...report,
             ok: true,
             verdict: "AC",
-            passed_cases: 2,
-            compile_error: null,
-            compile_stderr:
+            passedCases: 2,
+            compileError: null,
+            compileStderr:
               "/tmp/practice/cf/1999/A/main.cpp:4:9: warning: unused variable 'x' [-Wunused-variable]\n/tmp/practice/cf/1999/A/main.cpp:6:5: warning: comparison of integer expressions [-Wsign-compare]\n",
             cases: report.cases.map((c) => ({ ...c, verdict: "AC", stdout: c.expected ?? "" })),
           })

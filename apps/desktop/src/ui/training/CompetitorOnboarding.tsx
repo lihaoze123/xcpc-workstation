@@ -6,7 +6,7 @@
 
 import { cleanup, Clipboard, computed, effect, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
-import { Preview, type JsonReportResultJs, type PluginSummaryJs, type ToolchainStatusJs } from "xcpc-workstation/native";
+import { Preview, type EditorSetupResultJs, type PluginSummaryJs, type PracticeNewResultJs, type ToolchainStatusJs } from "xcpc-workstation/native";
 import {
   batchInstallingPack,
   catalogItems,
@@ -25,7 +25,6 @@ import { Icon } from "../Icon";
 import { Btn, createTransientFlag, FOCUS_RING, IconBtn, Segmented, tip } from "../kit";
 import { isPendingTrust, OjAccountsCard, type ExtendedPluginSummary } from "../OjAccountsCard";
 import { PluginTrustModal } from "../PluginTrustModal";
-import { parseRes } from "../practice/benchStore";
 import {
   companionStatus,
   loadPracticeSettings,
@@ -87,8 +86,8 @@ export interface CompetitorOnboardingProps {
   }>;
   setSyncHandle?: (pluginId: string, handle: string) => { ok: boolean; error?: string | null };
   checkToolchain?: () => Promise<ToolchainStatusJs>;
-  envSetup?: (targetDir: string | null, editor: string | null) => Promise<JsonReportResultJs>;
-  practiceNew?: (input: string) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
+  envSetup?: (targetDir: string | null, editor: string | null) => Promise<EditorSetupResultJs>;
+  practiceNew?: (input: string) => PracticeNewResultJs;
   openPracticeWindow?: (dir: string) => void;
   osOverride?: string;
 }
@@ -147,17 +146,17 @@ export function CompetitorOnboarding(props: CompetitorOnboardingProps) {
     const err = savePracticeConfig({ ...cur, ...patch });
     if (err) showErrorToast(err);
   };
-  const editorCommandDraft = signal(cfg()?.editor_command ?? "");
+  const editorCommandDraft = signal(cfg()?.editorCommand ?? "");
   effect(() => {
-    const saved = cfg()?.editor_command ?? "";
+    const saved = cfg()?.editorCommand ?? "";
     if (saved !== editorCommandDraft()) {
       editorCommandDraft.set(saved);
     }
   });
   const commitEditorCommand = () => {
     const trimmed = editorCommandDraft().trim();
-    if (trimmed !== (cfg()?.editor_command ?? "")) {
-      savePractice({ editor_command: trimmed });
+    if (trimmed !== (cfg()?.editorCommand ?? "")) {
+      savePractice({ editorCommand: trimmed });
     }
   };
   const editorItems = computed(() =>
@@ -168,10 +167,10 @@ export function CompetitorOnboarding(props: CompetitorOnboardingProps) {
     })),
   );
   const activeEditorPreset = () => {
-    const raw = cfg()?.editor_preset ?? "vscode";
+    const raw = cfg()?.editorPreset ?? "vscode";
     return (EDITOR_PRESETS as readonly string[]).includes(raw) ? raw : "vscode";
   };
-  const companionEnabled = () => Boolean(cfg()?.companion_enabled);
+  const companionEnabled = () => Boolean(cfg()?.companionEnabled);
   const companionPortErrors = () =>
     companionEnabled() ? companionStatus().ports.filter((p) => !p.ok) : [];
 
@@ -274,9 +273,9 @@ export function CompetitorOnboarding(props: CompetitorOnboardingProps) {
     if (!raw) return;
     firstProblemError.set("");
     const call = props.practiceNew ?? ((v: string) => preview.practiceNew(v));
-    const res = parseRes<NewProblemResult>(call(raw));
-    if (!res.ok) {
-      firstProblemError.set(res.error);
+    const res = call(raw);
+    if (!res.ok || !res.data) {
+      firstProblemError.set(res.error || t("bench.failed"));
       return;
     }
     completeCompetitorOnboarding();
@@ -514,7 +513,7 @@ export function CompetitorOnboarding(props: CompetitorOnboardingProps) {
               <Segmented
                 items={editorItems()}
                 value={activeEditorPreset()}
-                onChange={(preset) => savePractice({ editor_preset: preset })}
+                onChange={(preset) => savePractice({ editorPreset: preset })}
                 size="md"
                 fullWidth
               />

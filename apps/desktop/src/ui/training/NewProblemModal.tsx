@@ -4,26 +4,21 @@
 
 import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import type { PracticeNewDataJs, PracticeNewResultJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Btn, IconBtn, tip } from "../kit";
 import { DialogHeader, Modal } from "../Modal";
 import { preview } from "../store";
 import { CONTROL, FONT_SIZE, RADIUS, SPACE } from "../tokens";
-import { parseRes } from "../practice/benchStore";
 
-export interface NewProblemResult {
-  dir: string;
-  log_key: string;
-}
-
-type JsonRes = { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
+export type NewProblemResult = PracticeNewDataJs;
 
 export function NewProblemModal(props: {
   open: boolean;
   onClose: () => void;
   onCreated: (made: NewProblemResult) => void;
   /** Test seam for `practiceNew`. */
-  create?: (input: string) => JsonRes;
+  create?: (input: string) => PracticeNewResultJs;
 }) {
   const value = signal("");
   const error = signal("");
@@ -36,9 +31,9 @@ export function NewProblemModal(props: {
   const submit = () => {
     const input = value().trim();
     if (!input) return;
-    const res = parseRes<NewProblemResult>((props.create ?? ((v: string) => preview.practiceNew(v)))(input));
-    if (!res.ok) {
-      error.set(res.error);
+    const res = (props.create ?? ((v: string) => preview.practiceNew(v)))(input);
+    if (!res.ok || !res.data) {
+      error.set(res.error || t("bench.failed"));
       return;
     }
     props.onClose();

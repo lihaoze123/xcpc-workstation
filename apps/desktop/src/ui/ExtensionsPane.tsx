@@ -4,7 +4,7 @@
 
 import { computed, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
-import type { PluginRepoConfigJs, PluginSummaryJs } from "xcpc-workstation/native";
+import type { OfficialRepoMirrorConfigJs, PluginRepoConfigJs, PluginSummaryJs } from "xcpc-workstation/native";
 import { EXT_CATEGORIES, type ExtCategory, type ExtFilter } from "./extensionCategories";
 import { t } from "./i18n";
 import { Icon } from "./Icon";
@@ -94,31 +94,17 @@ function CategoryTag(props: { category: ExtCategory }) {
 
 const repos = (): PluginRepoConfigJs[] => cachedPluginsOverview()?.repos ?? [];
 
-interface OfficialRepoMirrorConfig {
-  mirror_url?: string | null;
-  default_mirror_url: string;
-  effective_mirror_url?: string | null;
-  prefer_mirror: boolean;
-}
-
-function readOfficialMirrorConfig(): OfficialRepoMirrorConfig {
-  const fallback: OfficialRepoMirrorConfig = {
-    mirror_url: null,
-    default_mirror_url: "https://ghfast.top/",
-    effective_mirror_url: "https://ghfast.top/",
-    prefer_mirror: false,
+function readOfficialMirrorConfig(): OfficialRepoMirrorConfigJs {
+  const fallback: OfficialRepoMirrorConfigJs = {
+    defaultMirrorUrl: "https://ghfast.top/",
+    effectiveMirrorUrl: "https://ghfast.top/",
+    preferMirror: false,
   };
   try {
     if (typeof preview.getOfficialPluginRepoMirror !== "function") return fallback;
     const res = preview.getOfficialPluginRepoMirror();
-    if (!res?.ok || !res.reportJson) return fallback;
-    const parsed = JSON.parse(res.reportJson) as Partial<OfficialRepoMirrorConfig>;
-    return {
-      mirror_url: parsed.mirror_url ?? null,
-      default_mirror_url: parsed.default_mirror_url || fallback.default_mirror_url,
-      effective_mirror_url: parsed.effective_mirror_url ?? null,
-      prefer_mirror: Boolean(parsed.prefer_mirror),
-    };
+    if (!res?.ok || !res.config) return fallback;
+    return res.config;
   } catch {
     return fallback;
   }
@@ -129,9 +115,9 @@ export function ExtensionsPane() {
 
   const newRepoUrl = signal("");
   const initialMirror = readOfficialMirrorConfig();
-  const mirrorPrefer = signal(initialMirror.prefer_mirror);
-  const mirrorUrlInput = signal(initialMirror.mirror_url ?? "");
-  const defaultMirrorUrl = signal(initialMirror.default_mirror_url);
+  const mirrorPrefer = signal(initialMirror.preferMirror);
+  const mirrorUrlInput = signal(initialMirror.mirrorUrl ?? "");
+  const defaultMirrorUrl = signal(initialMirror.defaultMirrorUrl);
   const pendingRemoveRepo = signal<PluginRepoConfigJs | undefined>(undefined);
   const pendingTrustPlugin = signal<ExtendedPluginSummary | undefined>(undefined);
   const pendingUninstall = signal<ExtendedPluginSummary | undefined>(undefined);
@@ -176,15 +162,10 @@ export function ExtensionsPane() {
       showErrorToast(res, { plugin: true });
       return;
     }
-    if (res.reportJson) {
-      try {
-        const parsed = JSON.parse(res.reportJson) as Partial<OfficialRepoMirrorConfig>;
-        mirrorPrefer.set(Boolean(parsed.prefer_mirror));
-        mirrorUrlInput.set(parsed.mirror_url ?? "");
-        if (parsed.default_mirror_url) defaultMirrorUrl.set(parsed.default_mirror_url);
-      } catch {
-        // Keep optimistic UI state on parse error.
-      }
+    if (res.config) {
+      mirrorPrefer.set(res.config.preferMirror);
+      mirrorUrlInput.set(res.config.mirrorUrl ?? "");
+      if (res.config.defaultMirrorUrl) defaultMirrorUrl.set(res.config.defaultMirrorUrl);
     }
     if (toastText) showToast({ tone: "success", text: toastText });
     await loadCatalog();

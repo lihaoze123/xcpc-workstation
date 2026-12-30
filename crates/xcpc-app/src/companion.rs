@@ -291,10 +291,15 @@ impl State {
         self.services.companion.push(task, outcome);
     }
 
-    /// Waits up to `timeout` for the receiver's next event, as JSON.
-    pub fn companion_next_event_json(&self, timeout: Duration) -> Option<String> {
-        let ev = self.services.companion.next_event(timeout)?;
-        serde_json::to_string(&ev).ok()
+    /// Waits up to `timeout` for the receiver's next event.
+    pub fn companion_next_event(
+        &self,
+        timeout: Duration,
+    ) -> Option<crate::practice_types::CompanionEventJs> {
+        self.services
+            .companion
+            .next_event(timeout)
+            .map(crate::practice_types::CompanionEventJs::from)
     }
 
     /// Starts or stops the receiver to match the saved practice settings.

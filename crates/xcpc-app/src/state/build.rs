@@ -9,9 +9,16 @@ use xcpc_domain::check_id;
 use xcpc_storage::{Workspace, WorkspaceIndex};
 
 use super::{BatchTaskSlot, PackageBuildSlot, State};
+use crate::env_settings_types::{
+    CompileDefaultsJs, CompileDefaultsResultJs, ContestAuditReportJs, ContestAuditResultJs,
+    EditorSetupReportJs, EditorSetupResultJs, EnvDoctorReportJs, EnvDoctorResultJs,
+    ExternalContestReportJs, ExternalContestReportResultJs, ExternalProblemReportJs,
+    ExternalProblemReportResultJs, PchBuildActionResultJs, PchBuildResultJs,
+    PchCleanActionResultJs, PchCleanResultJs, SanitizerReportJs, SanitizerReportResultJs,
+};
 use crate::types::{
     ActionResult, AdoptSolutionResultJs, BatchStartResultJs, BatchTaskEventJs, BatchTaskItemJs,
-    BatchTaskSnapshotJs, JsonReportResultJs, PackageBuildStatusJs, ToolchainStatusJs,
+    BatchTaskSnapshotJs, PackageBuildStatusJs, ToolchainStatusJs,
 };
 
 impl State {
@@ -88,7 +95,7 @@ impl State {
         default_cpp_std: Option<String>,
         define_local: bool,
         extra_flags_raw: String,
-    ) -> JsonReportResultJs {
+    ) -> CompileDefaultsResultJs {
         let std_normalized = match default_cpp_std
             .as_deref()
             .map(str::trim)
@@ -97,7 +104,7 @@ impl State {
             Some(raw) => match xcpc_judge::CppStd::parse(raw) {
                 Some(std) => Some(std.as_str().to_owned()),
                 None => {
-                    return JsonReportResultJs::err(
+                    return CompileDefaultsResultJs::err(
                         "invalid_cpp_std",
                         format!("不支持的 C++ 标准：{raw}"),
                     );
@@ -108,7 +115,7 @@ impl State {
         let extra_flags = match xcpc_judge::parse_extra_flags(&extra_flags_raw) {
             Ok(flags) => flags,
             Err(e) => {
-                return JsonReportResultJs::err("invalid_compile_flags", e.human_message());
+                return CompileDefaultsResultJs::err("invalid_compile_flags", e.human_message());
             }
         };
         let saved = {
@@ -118,10 +125,7 @@ impl State {
             core.prefs.persist(self.data_dir.as_deref());
             crate::prefs::CompileDefaults::from_app_prefs(&core.prefs.app)
         };
-        match serde_json::to_string(&saved) {
-            Ok(json) => JsonReportResultJs::ok(Some(json), None),
-            Err(e) => JsonReportResultJs::err("internal", format!("序列化编译设置失败：{e}")),
-        }
+        CompileDefaultsResultJs::ok(CompileDefaultsJs::from(saved))
     }
 
     // ---- Phase 11A: Competitor C++ environment assistant (`xcpc env`) ------------------
@@ -147,7 +151,7 @@ impl State {
         &self,
         target_dir: Option<String>,
         companion_port: Option<u16>,
-    ) -> JsonReportResultJs {
+    ) -> EnvDoctorResultJs {
         let (cxx_override, ws_root, _, compile) = self.env_context();
         let resolved_target = target_dir
             .as_deref()
@@ -179,13 +183,10 @@ impl State {
             pch_spec: compile.to_pch_spec(false),
         };
         let report = xcpc_judge::run_env_doctor(&opts);
-        match serde_json::to_string(&report) {
-            Ok(json) => JsonReportResultJs::ok(Some(json), None),
-            Err(e) => JsonReportResultJs::err("internal", format!("序列化环境体检报告失败：{e}")),
-        }
+        EnvDoctorResultJs::ok(EnvDoctorReportJs::from(report))
     }
 
-    pub fn env_pch_build(&self, force: bool) -> JsonReportResultJs {
+    pub fn env_pch_build(&self, force: bool) -> PchBuildActionResultJs {
         let (cxx_override, _, _, compile) = self.env_context();
         let opts = xcpc_judge::PchOptions {
             cxx_override,
@@ -194,27 +195,19 @@ impl State {
             ..Default::default()
         };
         match xcpc_judge::build_pch(&opts) {
-            Ok(res) => match serde_json::to_string(&res) {
-                Ok(json) => JsonReportResultJs::ok(Some(json), None),
-                Err(e) => JsonReportResultJs::err("internal", format!("序列化 PCH 结果失败：{e}")),
-            },
-            Err(e) => JsonReportResultJs::err(e.code(), e.human_message()),
+            Ok(res) => PchBuildActionResultJs::ok(PchBuildResultJs::from(res)),
+            Err(e) => PchBuildActionResultJs::err(e.code(), e.human_message()),
         }
     }
 
-    pub fn env_pch_clean(&self, fingerprint: Option<String>) -> JsonReportResultJs {
+    pub fn env_pch_clean(&self, fingerprint: Option<String>) -> PchCleanActionResultJs {
         let fp = fingerprint
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
         match xcpc_judge::clean_pch(None, fp) {
-            Ok(res) => match serde_json::to_string(&res) {
-                Ok(json) => JsonReportResultJs::ok(Some(json), None),
-                Err(e) => {
-                    JsonReportResultJs::err("internal", format!("序列化 PCH 清理结果失败：{e}"))
-                }
-            },
-            Err(e) => JsonReportResultJs::err(e.code(), e.human_message()),
+            Ok(res) => PchCleanActionResultJs::ok(PchCleanResultJs::from(res)),
+            Err(e) => PchCleanActionResultJs::err(e.code(), e.human_message()),
         }
     }
 
@@ -222,7 +215,7 @@ impl State {
         &self,
         target_dir: Option<String>,
         editor: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> EditorSetupResultJs {
         let (cxx_override, ws_root, snippets_dir, compile) = self.env_context();
         let Some(resolved_target) = target_dir
             .as_deref()
@@ -231,14 +224,14 @@ impl State {
             .map(PathBuf::from)
             .or(ws_root)
         else {
-            return JsonReportResultJs::err(
+            return EditorSetupResultJs::err(
                 "invalid_config",
                 "请先打开工作区或指定编辑器配置目标目录。",
             );
         };
         let editor_raw = editor.as_deref().unwrap_or("all");
         let Some(target) = xcpc_judge::EditorTarget::parse(editor_raw) else {
-            return JsonReportResultJs::err(
+            return EditorSetupResultJs::err(
                 "invalid_config",
                 format!("不支持的编辑器目标：{editor_raw}（可选 vscode、clangd、all）"),
             );
@@ -251,13 +244,8 @@ impl State {
         opts.cxx_override = cxx_override;
         opts.snippets_dir = snippets_dir;
         match xcpc_judge::setup_editor_configs(&opts) {
-            Ok(report) => match serde_json::to_string(&report) {
-                Ok(json) => JsonReportResultJs::ok(Some(json), None),
-                Err(e) => {
-                    JsonReportResultJs::err("internal", format!("序列化编辑器配置结果失败：{e}"))
-                }
-            },
-            Err(e) => JsonReportResultJs::err(e.code(), e.human_message()),
+            Ok(report) => EditorSetupResultJs::ok(EditorSetupReportJs::from(report)),
+            Err(e) => EditorSetupResultJs::err(e.code(), e.human_message()),
         }
     }
 
@@ -734,22 +722,17 @@ impl State {
 
     // ---- Phase 3D: Sanitizer, external trial run, adopt & contest readiness audit ------
 
-    pub fn load_sanitizer_report(&self, slug: &str) -> JsonReportResultJs {
+    pub fn load_sanitizer_report(&self, slug: &str) -> SanitizerReportResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return JsonReportResultJs::err("no_workspace", "no workspace open");
+            return SanitizerReportResultJs::err("no_workspace", "no workspace open");
         };
         if let Err(e) = check_id(slug) {
-            return JsonReportResultJs::err("invalid_id", e.to_string());
+            return SanitizerReportResultJs::err("invalid_id", e.to_string());
         }
         match xcpc_judge::load_sanitizer_report(&ws, slug) {
-            Some(report) => match serde_json::to_string(&report) {
-                Ok(json) => JsonReportResultJs::ok(Some(json), None),
-                Err(e) => {
-                    JsonReportResultJs::err("io", format!("serialize sanitizer report failed: {e}"))
-                }
-            },
-            None => JsonReportResultJs::ok(None, None),
+            Some(report) => SanitizerReportResultJs::ok(Some(SanitizerReportJs::from(report))),
+            None => SanitizerReportResultJs::ok(None),
         }
     }
 
@@ -758,22 +741,22 @@ impl State {
         slug: &str,
         tests: Option<Vec<String>>,
         solutions: Option<Vec<String>>,
-    ) -> JsonReportResultJs {
+    ) -> SanitizerReportResultJs {
         let (ws, cxx_override) = {
             let core = self.session.core.lock().unwrap();
             (core.workspace.clone(), core.prefs.app.cxx_override.clone())
         };
         let Some(ws) = ws else {
-            return JsonReportResultJs::err("no_workspace", "no workspace open");
+            return SanitizerReportResultJs::err("no_workspace", "no workspace open");
         };
         if ws.is_read_only() {
-            return JsonReportResultJs::err(
+            return SanitizerReportResultJs::err(
                 "read_only",
                 xcpc_storage::Error::ReadOnly.human_message(),
             );
         }
         if let Err(e) = check_id(slug) {
-            return JsonReportResultJs::err("invalid_id", e.to_string());
+            return SanitizerReportResultJs::err("invalid_id", e.to_string());
         }
         let opts = xcpc_judge::SanitizeOptions {
             tests: tests.unwrap_or_default(),
@@ -784,15 +767,9 @@ impl State {
         match xcpc_judge::sanitize_package(&ws, slug, &opts, None, None) {
             Ok(report) => {
                 self.session.revision.fetch_add(1, Ordering::AcqRel);
-                match serde_json::to_string(&report) {
-                    Ok(json) => JsonReportResultJs::ok(Some(json), None),
-                    Err(e) => JsonReportResultJs::err(
-                        "io",
-                        format!("serialize sanitizer report failed: {e}"),
-                    ),
-                }
+                SanitizerReportResultJs::ok(Some(SanitizerReportJs::from(report)))
             }
-            Err(e) => JsonReportResultJs::err(e.code(), e.human_message()),
+            Err(e) => SanitizerReportResultJs::err(e.code(), e.human_message()),
         }
     }
 
@@ -801,16 +778,16 @@ impl State {
         slug: &str,
         files: &[PathBuf],
         auto_build: bool,
-    ) -> JsonReportResultJs {
+    ) -> ExternalProblemReportResultJs {
         let (ws, cxx_override) = {
             let core = self.session.core.lock().unwrap();
             (core.workspace.clone(), core.prefs.app.cxx_override.clone())
         };
         let Some(ws) = ws else {
-            return JsonReportResultJs::err("no_workspace", "no workspace open");
+            return ExternalProblemReportResultJs::err("no_workspace", "no workspace open");
         };
         if let Err(e) = check_id(slug) {
-            return JsonReportResultJs::err("invalid_id", e.to_string());
+            return ExternalProblemReportResultJs::err("invalid_id", e.to_string());
         }
         let opts = xcpc_judge::ExternalRunOptions {
             auto_build: auto_build && !ws.is_read_only(),
@@ -820,15 +797,9 @@ impl State {
         match xcpc_judge::run_external_solutions_for_problem(&ws, slug, files, &opts, None) {
             Ok(report) => {
                 let md = xcpc_judge::render_external_problem_markdown(&report);
-                match serde_json::to_string(&report) {
-                    Ok(json) => JsonReportResultJs::ok(Some(json), Some(md)),
-                    Err(e) => JsonReportResultJs::err(
-                        "io",
-                        format!("serialize external report failed: {e}"),
-                    ),
-                }
+                ExternalProblemReportResultJs::ok(ExternalProblemReportJs::from(report), Some(md))
             }
-            Err(e) => JsonReportResultJs::err(e.code(), e.human_message()),
+            Err(e) => ExternalProblemReportResultJs::err(e.code(), e.human_message()),
         }
     }
 
@@ -837,16 +808,16 @@ impl State {
         contest_id: &str,
         dir: &Path,
         auto_build: bool,
-    ) -> JsonReportResultJs {
+    ) -> ExternalContestReportResultJs {
         let (ws, cxx_override) = {
             let core = self.session.core.lock().unwrap();
             (core.workspace.clone(), core.prefs.app.cxx_override.clone())
         };
         let Some(ws) = ws else {
-            return JsonReportResultJs::err("no_workspace", "no workspace open");
+            return ExternalContestReportResultJs::err("no_workspace", "no workspace open");
         };
         if let Err(e) = check_id(contest_id) {
-            return JsonReportResultJs::err("invalid_id", e.to_string());
+            return ExternalContestReportResultJs::err("invalid_id", e.to_string());
         }
         let opts = xcpc_judge::ExternalRunOptions {
             auto_build: auto_build && !ws.is_read_only(),
@@ -856,15 +827,9 @@ impl State {
         match xcpc_judge::run_external_solutions_for_contest(&ws, contest_id, dir, &opts, None) {
             Ok(report) => {
                 let md = xcpc_judge::render_external_contest_markdown(&report);
-                match serde_json::to_string(&report) {
-                    Ok(json) => JsonReportResultJs::ok(Some(json), Some(md)),
-                    Err(e) => JsonReportResultJs::err(
-                        "io",
-                        format!("serialize external contest report failed: {e}"),
-                    ),
-                }
+                ExternalContestReportResultJs::ok(ExternalContestReportJs::from(report), Some(md))
             }
-            Err(e) => JsonReportResultJs::err(e.code(), e.human_message()),
+            Err(e) => ExternalContestReportResultJs::err(e.code(), e.human_message()),
         }
     }
 
@@ -917,13 +882,13 @@ impl State {
         }
     }
 
-    pub fn audit_contest(&self, contest_id: &str) -> JsonReportResultJs {
+    pub fn audit_contest(&self, contest_id: &str) -> ContestAuditResultJs {
         let ws = self.session.core.lock().unwrap().workspace.clone();
         let Some(ws) = ws else {
-            return JsonReportResultJs::err("no_workspace", "no workspace open");
+            return ContestAuditResultJs::err("no_workspace", "no workspace open");
         };
         if let Err(e) = check_id(contest_id) {
-            return JsonReportResultJs::err("invalid_id", e.to_string());
+            return ContestAuditResultJs::err("invalid_id", e.to_string());
         }
         let opts = match ws.load_contest(contest_id) {
             Ok(contest) => {
@@ -936,15 +901,9 @@ impl State {
         match xcpc_judge::audit_contest(&ws, contest_id, &opts) {
             Ok(report) => {
                 let md = xcpc_judge::render_contest_audit_markdown(&report);
-                match serde_json::to_string(&report) {
-                    Ok(json) => JsonReportResultJs::ok(Some(json), Some(md)),
-                    Err(e) => JsonReportResultJs::err(
-                        "io",
-                        format!("serialize contest audit report failed: {e}"),
-                    ),
-                }
+                ContestAuditResultJs::ok(ContestAuditReportJs::from(report), Some(md))
             }
-            Err(e) => JsonReportResultJs::err(e.code(), e.human_message()),
+            Err(e) => ContestAuditResultJs::err(e.code(), e.human_message()),
         }
     }
 }
