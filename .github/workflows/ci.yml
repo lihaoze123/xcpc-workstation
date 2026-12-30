@@ -282,9 +282,9 @@ jobs:
             target/debug/build
             target/debug/.fingerprint
             target/.rustc_info.json
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v2-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-
+            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v2-
 
       - name: Configure CI dev profile for desktop
         run: |
@@ -300,15 +300,6 @@ jobs:
           nsh check
           nsh test
 
-      - name: Prune stale target artifacts
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && steps.target-cache.outputs.cache-hit != 'true'
-        run: |
-          rm -rf target/debug/incremental
-          if [ -d target/debug ]; then
-            find target/debug -type f -mtime +7 -delete
-            find target/debug -mindepth 1 -type d -empty -delete
-          fi
-
       - name: Save unified target cache
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && steps.target-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -318,7 +309,7 @@ jobs:
             target/debug/build
             target/debug/.fingerprint
             target/.rustc_info.json
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v2-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
 
   macos-rust:
     name: macOS arm64 (Rust Core)
@@ -434,9 +425,9 @@ jobs:
             target/debug/build
             target/debug/.fingerprint
             target/.rustc_info.json
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v2-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-
+            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v2-
 
       - name: Configure CI dev profile for desktop
         run: |
@@ -452,15 +443,6 @@ jobs:
           nsh check
           nsh test
 
-      - name: Prune stale target artifacts
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && steps.target-cache.outputs.cache-hit != 'true'
-        run: |
-          rm -rf target/debug/incremental
-          if [ -d target/debug ]; then
-            find target/debug -type f -mtime +7 -delete
-            find target/debug -mindepth 1 -type d -empty -delete
-          fi
-
       - name: Save unified target cache
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && steps.target-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -470,4 +452,4 @@ jobs:
             target/debug/build
             target/debug/.fingerprint
             target/.rustc_info.json
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v1-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-target-opt1-v2-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/nsh.lock', 'apps/desktop/Cargo.toml') }}

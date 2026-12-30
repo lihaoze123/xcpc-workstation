@@ -109,7 +109,7 @@ jobs:
               'v0-rust-macos-rust',
               'v0-rust-macos-desktop',
             ];
-            const TARGET_CACHE_PREFIX_RE = /^(.+-desktop-target-opt1-v\d+)-/;
+            const TARGET_CACHE_PREFIX_RE = /^(.+-desktop-target-opt1)-v\d+-/;
 
             function isProtectedKey(key) {
               if (!key) {
