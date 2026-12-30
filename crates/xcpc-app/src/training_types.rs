@@ -15,7 +15,7 @@ use xcpc_domain::{
     ProblemSource, ProficiencySource, SheetAttribution, SheetSourceKind, SkillManualStatus,
     TrainingStatus,
 };
-use xcpc_info::{BoardMedal, VpSession};
+use xcpc_info::{BoardMedal, LocalizedText as InfoLocalizedText};
 use xcpc_plugin::{
     DifficultyKind, DifficultySpec, DifficultyTierSpec, OjMetaSpec, OjWebLoginSpec, RatingSpec,
     RatingTierSpec,
@@ -79,6 +79,24 @@ impl From<LocalizedTextJs> for LocalizedText {
         match value {
             LocalizedTextJs::Plain(s) => Self::Plain(s),
             LocalizedTextJs::Map(m) => Self::Map(m),
+        }
+    }
+}
+
+impl From<InfoLocalizedText> for LocalizedTextJs {
+    fn from(value: InfoLocalizedText) -> Self {
+        match value {
+            InfoLocalizedText::Plain(s) => Self::Plain(s),
+            InfoLocalizedText::Map { zh, en } => {
+                let mut map = BTreeMap::new();
+                if let Some(z) = zh {
+                    map.insert("zh".to_owned(), z);
+                }
+                if let Some(e) = en {
+                    map.insert("en".to_owned(), e);
+                }
+                Self::Map(map)
+            }
         }
     }
 }
@@ -1787,47 +1805,8 @@ impl From<ProblemSheetItemInputJs> for ProblemSheetItemDef {
 
 // ---- Training Practice, Bindings, Upsolve & Recent Official Contests -------------------
 
-/// Typed VP session embedded inside [`PracticeVpGroupJs`].
-#[derive(Debug, Clone, Default, PartialEq)]
-#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
-pub struct PracticeVpSessionJs {
-    pub id: String,
-    pub contest_id: String,
-    pub contest_title: String,
-    pub team_name: String,
-    pub started_at: f64,
-    #[cfg_attr(feature = "nsh", prop(skip_none))]
-    pub ended_at: Option<f64>,
-    pub elapsed_seconds: f64,
-    pub apply_freeze: bool,
-    pub rule_set: String,
-    #[cfg_attr(feature = "nsh", prop(skip_none))]
-    pub final_rank: Option<u32>,
-    #[cfg_attr(feature = "nsh", prop(skip_none))]
-    pub final_medal: Option<String>,
-    pub solved_count: u32,
-    pub penalty_minutes: f64,
-}
-
-impl From<VpSession> for PracticeVpSessionJs {
-    fn from(s: VpSession) -> Self {
-        Self {
-            id: s.id,
-            contest_id: s.contest_id,
-            contest_title: s.contest_title,
-            team_name: s.team_name,
-            started_at: s.started_at as f64,
-            ended_at: s.ended_at.map(|v| v as f64),
-            elapsed_seconds: s.elapsed_seconds as f64,
-            apply_freeze: s.apply_freeze,
-            rule_set: s.rule_set.as_str().to_owned(),
-            final_rank: s.final_rank.map(u32_sat),
-            final_medal: s.final_medal.map(|m| m.as_str().to_owned()),
-            solved_count: s.solved_count,
-            penalty_minutes: s.penalty_minutes as f64,
-        }
-    }
-}
+/// Unified alias for [`crate::info_types::VpSessionJs`] embedded inside [`PracticeVpGroupJs`].
+pub type PracticeVpSessionJs = crate::info_types::VpSessionJs;
 
 /// One problem inside a VP'd contest group.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

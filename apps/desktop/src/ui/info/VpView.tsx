@@ -10,7 +10,13 @@
 
 import { cleanup, colorScheme, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
-import { Preview } from "xcpc-workstation/native";
+import {
+  Preview,
+  type BoardRunStatusJs,
+  type BoardStandingsJs,
+  type VpRunJs,
+  type VpSessionJs,
+} from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, tip } from "../kit";
 import { DetailHeader } from "../layout";
@@ -42,20 +48,18 @@ import {
   formatRunTimestamp,
   isVpFinished,
   isVpStandingsSpoilerSafe,
-  parseInfoReport,
   resolveProblemLabels,
   vpRemainingSeconds,
 } from "./infoLogic";
 import { isPodiumMedal, medalAccentStyle, medalLabel, StandingsTable, type PinnedRowConfig } from "./StandingsTable";
-import type { BoardRunStatus, BoardStandings, VpFinishSummary, VpRun, VpSession } from "./types";
 
 const SPEEDS = [1, 2, 5, 10] as const;
 const PROGRESS_H = 3;
 
 export function VpView(props: { sessionId: string; active: boolean; onBack: () => void }) {
-  const session = signal<VpSession | null>(null);
-  const runs = signal<VpRun[]>([]);
-  const standings = signal<BoardStandings | null>(null);
+  const session = signal<VpSessionJs | null>(null);
+  const runs = signal<VpRunJs[]>([]);
+  const standings = signal<BoardStandingsJs | null>(null);
   const loadingStandings = signal(false);
   const standingsError = signal<string | null>(null);
   /** The contest left its source (the source was removed): nothing to retry. */
@@ -70,7 +74,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   const openProblemIdx = signal<number | null>(null);
   const editingRunId = signal<string | null>(null);
   const editMinuteDraft = signal("");
-  const pendingDeleteRun = signal<VpRun | null>(null);
+  const pendingDeleteRun = signal<VpRunJs | null>(null);
   let suppressPopoverClose = false;
   let suppressPopoverTimer: ReturnType<typeof setTimeout> | undefined;
   const dismissDeleteRunModal = () => {
@@ -95,16 +99,16 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   const paused = computed(() => (attachedToBg() ? runningVpPaused() : false));
   const speed = computed(() => (attachedToBg() ? runningVpSpeed() : 1));
   /** Notes about this round (any of its VPs or problems). */
-  const notesCount = () => noteCount(`contest:${session()?.contest_id ?? ""}`);
-  const durationSeconds = computed(() => standings()?.duration_seconds ?? 18000);
-  const frozenSeconds = computed(() => standings()?.frozen_seconds ?? 3600);
+  const notesCount = () => noteCount(`contest:${session()?.contestId ?? ""}`);
+  const durationSeconds = computed(() => standings()?.durationSeconds ?? 18000);
+  const frozenSeconds = computed(() => standings()?.frozenSeconds ?? 3600);
   const remaining = computed(() => vpRemainingSeconds(elapsed(), durationSeconds()));
   const progress = computed(() =>
-    computeVpProgress(elapsed(), durationSeconds(), frozenSeconds(), session()?.apply_freeze ?? true),
+    computeVpProgress(elapsed(), durationSeconds(), frozenSeconds(), session()?.applyFreeze ?? true),
   );
   const problemLabels = computed(() => {
     const st = standings();
-    if (st && st.problem_stats.length > 0) return st.problem_stats.map((p) => p.label);
+    if (st && st.problemStats.length > 0) return st.problemStats.map((p) => p.label);
     return resolveProblemLabels(undefined, 13);
   });
 
@@ -170,18 +174,20 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   /** `syncClock` only on first load: later reloads must not pull the running clock back to its last saved value. */
   function loadSessionAndRuns(syncClock = false) {
     if (!props.sessionId) return;
-    const loaded = parseInfoReport<VpSession | null>(preview.infoGetVpSession(props.sessionId), null);
+    const sessionRes = preview.infoGetVpSession(props.sessionId);
+    const loaded = sessionRes.ok ? (sessionRes.session ?? null) : null;
     if (loaded) {
       session.set(loaded);
       if (isVpFinished(loaded)) {
-        localElapsed.set(loaded.elapsed_seconds);
+        localElapsed.set(loaded.elapsedSeconds);
         markVpFinished(loaded);
       } else if (syncClock || runningVpSession()?.id !== loaded.id) {
-        attachVpSession(loaded, standings()?.duration_seconds);
+        attachVpSession(loaded, standings()?.durationSeconds);
       }
-      loadBoundProblemUrls(loaded.contest_id);
+      loadBoundProblemUrls(loaded.contestId);
     }
-    runs.set(parseInfoReport<VpRun[]>(preview.infoListVpRuns(props.sessionId), []));
+    const runsRes = preview.infoListVpRuns(props.sessionId);
+    runs.set(runsRes.ok ? runsRes.runs : []);
   }
 
   async function recomputeStandings() {
@@ -197,10 +203,10 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
         standingsError.set(res.code === "not_found" ? t("info.vp.contestGone") : (res.error ?? t("info.board.standingsError")));
         return;
       }
-      const next = parseInfoReport<BoardStandings | null>(res, null);
+      const next = res.standings ?? null;
       if (next) {
         standings.set(next);
-        setVpDuration(props.sessionId, next.duration_seconds);
+        setVpDuration(props.sessionId, next.durationSeconds);
       }
     } finally {
       if (seq === standingsRequestSeq) loadingStandings.set(false);
@@ -226,11 +232,15 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     if (next) void recomputeStandings();
   }
 
-  function recordRun(problemIndex: number, status: BoardRunStatus) {
+  function recordRun(problemIndex: number, status: BoardRunStatusJs) {
     if (finished() || !props.sessionId) return;
     persistElapsed(elapsed(), false);
-    const payload = { problem_index: problemIndex, timestamp_seconds: elapsed(), status, source: "manual" };
-    const res = preview.infoAddVpRun(props.sessionId, JSON.stringify(payload));
+    const res = preview.infoAddVpRun(props.sessionId, {
+      problemIndex,
+      timestampSeconds: elapsed(),
+      status,
+      source: "manual",
+    });
     if (!res.ok) {
       showErrorToast(res, { fallbackKey: "info.vp.recordFailed" });
       return;
@@ -240,12 +250,12 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     void recomputeStandings();
   }
 
-  function saveRunMinute(run: VpRun) {
+  function saveRunMinute(run: VpRunJs) {
     if (editingRunId() !== run.id) return;
     editingRunId.set(null);
     const mins = Number.parseInt(editMinuteDraft().trim(), 10);
-    if (!Number.isFinite(mins) || mins < 0 || mins * 60 === run.timestamp_seconds) return;
-    const res = preview.infoUpdateVpRun(run.id, JSON.stringify({ timestamp_seconds: mins * 60 }));
+    if (!Number.isFinite(mins) || mins < 0 || mins * 60 === run.timestampSeconds) return;
+    const res = preview.infoUpdateVpRun(run.id, { timestampSeconds: mins * 60 });
     if (!res.ok) {
       showErrorToast(res, { fallbackKey: "info.vp.recordFailed" });
       return;
@@ -254,7 +264,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     void recomputeStandings();
   }
 
-  function deleteRun(run: VpRun) {
+  function deleteRun(run: VpRunJs) {
     if (!props.sessionId) return;
     const res = preview.infoDeleteVpRun(props.sessionId, run.id);
     if (!res.ok) {
@@ -267,13 +277,12 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
 
   function renameTeam(name: string) {
     if (!props.sessionId) return;
-    const res = preview.infoUpdateVpSettings(props.sessionId, JSON.stringify({ team_name: name }));
+    const res = preview.infoUpdateVpSettings(props.sessionId, { teamName: name });
     if (!res.ok) {
       showErrorToast(res, { fallbackKey: "info.vp.renameFailed" });
       return;
     }
-    const updated = parseInfoReport<VpSession | null>(res, null);
-    if (updated) session.set(updated);
+    if (res.session) session.set(res.session);
     void recomputeStandings();
   }
 
@@ -286,11 +295,11 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
         showErrorToast(res, { context: t("info.vp.finish") });
         return;
       }
-      const summary = parseInfoReport<VpFinishSummary | null>(res, null);
+      const summary = res.summary ?? null;
       if (summary) {
         session.set(summary.session);
         standings.set(summary.standings);
-        localElapsed.set(summary.session.elapsed_seconds);
+        localElapsed.set(summary.session.elapsedSeconds);
         markVpFinished(summary.session);
       } else {
         loadSessionAndRuns();
@@ -374,7 +383,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
       { id: "minus5", label: t("info.vp.minusFiveMin") },
       { id: "plus5", label: t("info.vp.plusFiveMin") },
     ];
-    if (canBindContest() && session()?.contest_id) {
+    if (canBindContest() && session()?.contestId) {
       items.push(
         { separator: true, id: "sep-bind" },
         { id: "bind-contest", label: t("info.vp.bindContest"), icon: "link" },
@@ -387,16 +396,16 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
     const st = standings();
     const s = session();
     if (!st || !s) return null;
-    return isVpStandingsSpoilerSafe(s, st, st.frozen_seconds ?? 3600) ? st : null;
+    return isVpStandingsSpoilerSafe(s, st, st.frozenSeconds ?? 3600) ? st : null;
   });
-  const virtualRow = computed(() => safeStandings()?.virtual_row ?? null);
+  const virtualRow = computed(() => safeStandings()?.virtualRow ?? null);
 
   const medalGapText = computed(() => {
-    const next = safeStandings()?.virtual_next_medal;
+    const next = safeStandings()?.virtualNextMedal;
     if (next) {
-      return next.solved_gap > 0
-        ? t("info.vp.nextMedalGap", { medal: medalLabel(next.target_medal), solved: next.solved_gap })
-        : t("info.vp.nextMedalPenalty", { medal: medalLabel(next.target_medal), penalty: Math.max(0, next.penalty_gap_minutes) });
+      return next.solvedGap > 0
+        ? t("info.vp.nextMedalGap", { medal: medalLabel(next.targetMedal), solved: next.solvedGap })
+        : t("info.vp.nextMedalPenalty", { medal: medalLabel(next.targetMedal), penalty: Math.max(0, next.penaltyGapMinutes) });
     }
     return virtualRow()?.medal === "gold" ? t("info.vp.inGold") : "";
   });
@@ -406,7 +415,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   const frozenTint = () => oklchToHex({ l: colorScheme() === "dark" ? 0.74 : 0.5, c: 0.09, h: 235 });
 
   function ProblemPopover(p: { index: number }) {
-    const problemRuns = () => runs().filter((r) => r.problem_index === p.index);
+    const problemRuns = () => runs().filter((r) => r.problemIndex === p.index);
     return (
       <View style={{ gap: SPACE[8] }} testID={`vp-cell-popover-${p.index}`}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], paddingHorizontal: SPACE[4] }}>
@@ -441,10 +450,10 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
                     <Btn
                       size="sm"
                       variant="ghost"
-                      label={formatRunTimestamp(r.timestamp_seconds)}
+                      label={formatRunTimestamp(r.timestampSeconds)}
                       tooltip={tip(t("info.vp.editRunTime"))}
                       onPress={() => {
-                        editMinuteDraft.set(String(Math.floor(r.timestamp_seconds / 60)));
+                        editMinuteDraft.set(String(Math.floor(r.timestampSeconds / 60)));
                         editingRunId.set(r.id);
                       }}
                     />
@@ -517,7 +526,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
             }}
           />
         }
-        title={session()?.contest_title ?? ""}
+        title={session()?.contestTitle ?? ""}
         actions={
           <>
             <If when={!finished()}>
@@ -555,7 +564,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
                   else if (id === "minus5") persistElapsed(elapsed() - 300, true);
                   else if (id === "plus5") persistElapsed(elapsed() + 300, true);
                   else if (id === "bind-contest") {
-                    const cid = session()?.contest_id;
+                    const cid = session()?.contestId;
                     if (cid) bindTarget.set({ kind: "contest", contestId: cid, current: boundContestUrl() });
                   }
                 }}
@@ -567,18 +576,18 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
             <If when={finished()}>
               <View testID="vp-review-summary" style={{ flexDirection: "row", alignItems: "baseline", gap: SPACE[12], flexShrink: 0 }}>
                 <Text style={{ fontSize: FONT_SIZE.strong, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"] }} class="text-foreground">
-                  {session()?.final_rank != null ? `#${session()!.final_rank}` : "—"}
+                  {session()?.finalRank != null ? `#${session()!.finalRank}` : "—"}
                 </Text>
-                {isPodiumMedal(session()?.final_medal) ? (
-                  <Text style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, color: medalAccentStyle(session()?.final_medal)?.fg }}>
-                    {medalLabel(session()?.final_medal)}
+                {isPodiumMedal(session()?.finalMedal) ? (
+                  <Text style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, color: medalAccentStyle(session()?.finalMedal)?.fg }}>
+                    {medalLabel(session()?.finalMedal)}
                   </Text>
                 ) : null}
                 <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
-                  {t("info.vp.review.solvedCount", { count: session()?.solved_count ?? 0 })}
+                  {t("info.vp.review.solvedCount", { count: session()?.solvedCount ?? 0 })}
                 </Text>
                 <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
-                  {t("info.vp.review.penaltyValue", { penalty: session()?.penalty_minutes ?? 0 })}
+                  {t("info.vp.review.penaltyValue", { penalty: session()?.penaltyMinutes ?? 0 })}
                 </Text>
               </View>
               <If when={notesEnabled()}>
@@ -589,7 +598,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
                   icon="notebookPen"
                   label={notesCount() > 0 ? t("notes.entry.review", { count: notesCount() }) : t("notes.entry.reviewEmpty")}
                   onPress={() => {
-                    const cid = session()?.contest_id;
+                    const cid = session()?.contestId;
                     if (cid) openNotes({ link: `contest:${cid}` });
                   }}
                 />
@@ -674,7 +683,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
         target={bindTarget()}
         onClose={() => bindTarget.set(null)}
         onSuccess={({ report }) => {
-          loadBoundProblemUrls(session()?.contest_id, report);
+          loadBoundProblemUrls(session()?.contestId, report);
         }}
       />
       <ConfirmDeleteModal
@@ -688,7 +697,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
           pendingDeleteRun()
             ? t("info.vp.deleteRunDesc", {
                 status: pendingDeleteRun()!.status,
-                time: formatRunTimestamp(pendingDeleteRun()!.timestamp_seconds),
+                time: formatRunTimestamp(pendingDeleteRun()!.timestampSeconds),
               })
             : undefined
         }

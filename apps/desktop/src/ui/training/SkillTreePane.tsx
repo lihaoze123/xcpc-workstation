@@ -20,7 +20,7 @@ import {
   type ViewStyle,
 } from "nsh";
 import { Input } from "nsh/base";
-import { Preview } from "xcpc-workstation/native";
+import { Preview, type WikiDocTocJs, type WikiSearchHitJs } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
 import { resolveLocalized, t } from "../i18n";
 import { Btn, Chip, FOCUS_RING, IconBtn, RatingBadge, tip, TruncText } from "../kit";
@@ -55,7 +55,6 @@ import {
   wikiSearch,
   wikiUnlinkSkill,
 } from "../info/wikiBridge";
-import type { WikiDocToc, WikiSearchHit } from "../info/types";
 import { pluginsRevision } from "../store";
 import {
   computeChainHighlight,
@@ -468,7 +467,7 @@ export function SkillTreePane(props: {
     return wikiListPacks().length > 0;
   });
 
-  const linkedWikiDocs = signal<WikiDocToc[]>([]);
+  const linkedWikiDocs = signal<WikiDocTocJs[]>([]);
   const wikiLinkPickerOpen = signal(false);
   const wikiLinkQuery = signal("");
   const wikiLinkRev = signal(0);
@@ -491,13 +490,13 @@ export function SkillTreePane(props: {
     wikiLinkQuery.set("");
   });
 
-  const wikiCandidates = computed<WikiSearchHit[]>(() => {
+  const wikiCandidates = computed<WikiSearchHitJs[]>(() => {
     if (!wikiLinkPickerOpen()) return [];
     const q = wikiLinkQuery().trim();
     if (!q) return [];
-    const existing = new Set(linkedWikiDocs().map((d) => d.doc_uid));
+    const existing = new Set(linkedWikiDocs().map((d) => d.docUid));
     return wikiSearch(q, { limit: 8 })
-      .filter((h) => !existing.has(h.doc_uid))
+      .filter((h) => !existing.has(h.docUid))
       .slice(0, 6);
   });
 
@@ -812,18 +811,18 @@ export function SkillTreePane(props: {
                 testID="skill-inspector-links"
                 style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: SPACE[16], rowGap: SPACE[6] }}
               >
-                <Each of={linkedWikiDocs()} key={(d) => d.doc_uid}>
+                <Each of={linkedWikiDocs()} key={(d) => d.docUid}>
                   {(doc) => {
                     const linkEntry = () => {
                       const sid = selectedNode()?.id;
-                      return doc().skill_links?.find((l) => l.skill_node_id === sid);
+                      return doc().skillLinks?.find((l) => l.skillNodeId === sid);
                     };
                     return (
                       <View
-                        testID={`skill-header-wiki-${doc().doc_uid}`}
+                        testID={`skill-header-wiki-${doc().docUid}`}
                         onPress={() => {
-                          const hint = linkEntry()?.anchor_hint ?? undefined;
-                          props.onOpenWiki?.({ docUid: doc().doc_uid, anchor: hint });
+                          const hint = linkEntry()?.anchorHint ?? undefined;
+                          props.onOpenWiki?.({ docUid: doc().docUid, anchor: hint });
                         }}
                         class={`group ${FOCUS_RING}`}
                         style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], height: CONTROL.sm, maxWidth: "100%" }}
@@ -1017,11 +1016,11 @@ export function SkillTreePane(props: {
                         }
                       >
                         <View style={{ gap: SPACE[2] }}>
-                          <Each of={wikiCandidates()} key={(h) => h.doc_uid}>
+                          <Each of={wikiCandidates()} key={(h) => h.docUid}>
                             {(hit) => (
                               <View
-                                testID={`skill-wiki-candidate-${hit().doc_uid}`}
-                                onPress={() => handleLinkWikiDoc(hit().doc_uid)}
+                                testID={`skill-wiki-candidate-${hit().docUid}`}
+                                onPress={() => handleLinkWikiDoc(hit().docUid)}
                                 class={`hover:bg-muted ${FOCUS_RING}`}
                                 style={{
                                   paddingVertical: SPACE[4],
@@ -1035,13 +1034,13 @@ export function SkillTreePane(props: {
                                   style={[TYPE.caption, { numberOfLines: 1, textOverflow: "ellipsis" }]}
                                   class="text-foreground"
                                 >
-                                  {hit().title || hit().rel_path}
+                                  {hit().title || hit().relPath}
                                 </TruncText>
                                 <TruncText
                                   style={[TYPE.micro, { numberOfLines: 1, textOverflow: "ellipsis" }]}
                                   class="text-muted-foreground"
                                 >
-                                  {hit().rel_path}
+                                  {hit().relPath}
                                 </TruncText>
                               </View>
                             )}
@@ -1054,11 +1053,11 @@ export function SkillTreePane(props: {
 
                 <If when={linkedWikiDocs().length > 0}>
                   <View>
-                    <Each of={linkedWikiDocs()} key={(d) => d.doc_uid}>
+                    <Each of={linkedWikiDocs()} key={(d) => d.docUid}>
                       {(doc) => {
                         const linkEntry = () => {
                           const sid = selectedNode()?.id;
-                          return doc().skill_links?.find((l) => l.skill_node_id === sid);
+                          return doc().skillLinks?.find((l) => l.skillNodeId === sid);
                         };
                         const isUserLink = () => linkEntry()?.origin === "user";
                         return (
@@ -1071,10 +1070,10 @@ export function SkillTreePane(props: {
                             }}
                           >
                             <View
-                              testID={`skill-wiki-card-${doc().doc_uid}`}
+                              testID={`skill-wiki-card-${doc().docUid}`}
                               onPress={() => {
-                                const hint = linkEntry()?.anchor_hint ?? undefined;
-                                props.onOpenWiki?.({ docUid: doc().doc_uid, anchor: hint });
+                                const hint = linkEntry()?.anchorHint ?? undefined;
+                                props.onOpenWiki?.({ docUid: doc().docUid, anchor: hint });
                               }}
                               class={`hover:bg-muted ${FOCUS_RING}`}
                               style={{
@@ -1100,11 +1099,11 @@ export function SkillTreePane(props: {
                             </View>
                             <If when={isUserLink()}>
                               <IconBtn
-                                testID={`skill-wiki-unlink-${doc().doc_uid}`}
+                                testID={`skill-wiki-unlink-${doc().docUid}`}
                                 icon="x"
                                 size="sm"
                                 tooltip={t("training.progression.unlinkWiki")}
-                                onPress={() => handleUnlinkWikiDoc(doc().doc_uid)}
+                                onPress={() => handleUnlinkWikiDoc(doc().docUid)}
                               />
                             </If>
                           </View>

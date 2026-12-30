@@ -323,7 +323,7 @@ export function SnippetStudio(props: { active: boolean }) {
     for (const tag of p.detail.meta.tags ?? []) {
       const res = wikiResolveSkill(tag);
       if (res && res.docs.length > 0) {
-        return { docUid: res.docs[0].doc_uid };
+        return { docUid: res.docs[0].docUid };
       }
     }
     return null;

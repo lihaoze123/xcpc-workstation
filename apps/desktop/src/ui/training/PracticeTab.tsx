@@ -828,9 +828,9 @@ export function PracticeTab(props: {
     if (!targetContestId) return null;
     const g = practiceData()?.vpGroups.find((x) => x.contestId === targetContestId);
     if (!g) return null;
-    const isRunning = Boolean(g.active || (curRun && curRun.contest_id === g.contestId && curRun.ended_at == null));
+    const isRunning = Boolean(g.active || (curRun && curRun.contestId === g.contestId && curRun.endedAt == null));
     return {
-      sessionId: (isRunning && curRun?.contest_id === g.contestId ? curRun.id : g.session.id),
+      sessionId: (isRunning && curRun?.contestId === g.contestId ? curRun.id : g.session.id),
       contestId: g.contestId,
       title: g.shortTitle || g.title,
       active: isRunning,

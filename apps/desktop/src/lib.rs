@@ -37,56 +37,60 @@ pub use xcpc_app::{
     BatchExportRequestJs, BatchItemResultJs, BatchMutationResultJs, BatchStartResultJs,
     BatchTaskEventJs, BatchTaskItemJs, BatchTaskSnapshotJs, BenchDetailJs, BenchDetailResultJs,
     BenchSampleJs, BenchSiblingJs, BenchSourceJs, BindContestReportJs, BindContestResultJs,
-    BindProblemResultJs, BoundProblemJs, BoundSheetSectionRefJs, BundleResultJs,
-    BundleSnippetResultJs, CleanUnusedAssetsResultJs, CodeHashBlockJs, ColdStartSnapshotJs,
-    CommandSpecJs, CompanionEventJs, CompanionPortStatusJs, CompanionProblemJs, CompanionStatusJs,
-    CompileDefaultsJs, CompileDefaultsResultJs, CompileDiagnosticJs, CompileFailureJs,
-    ConfigFileIssueJs, ContestAuditReportJs, ContestAuditResultJs, ContestAuditSummaryJs,
-    ContestBindingJs, ContestBindingProblemJs, ContestBindingViewJs, ContestCalendarItemJs,
-    ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestProblemRefJs, ContestStatsJs,
-    CorePlatformDisplayInfoJs, CreateProblemFromUrlResultJs, CreateWorkspaceSheetRequestJs,
-    DerivedContestJs, DetectedCompilerJs, DialogLabelsJs, DifficultyDistributionJs,
-    DifficultySpecJs, DifficultyTierSpecJs, EditorFileReportJs, EditorSetupReportJs,
-    EditorSetupResultJs, EjectPluginTemplateResultJs, EnvCheckItemJs, EnvDoctorReportJs,
-    EnvDoctorResultJs, ExportBookStatusJs, ExportOjResultJs, ExportPluginResultJs, ExporterSpecJs,
-    ExternalContestReportJs, ExternalContestReportResultJs, ExternalFirstFailureJs,
-    ExternalProblemReportJs, ExternalProblemReportResultJs, ExternalSubmissionResultJs,
-    FeedRenderDocJs, FreezeResultJs, FreezeTrdResultJs, FuzzyHitJs, GroupSummaryJs, HeatmapCellJs,
-    ImportContestUpsolveDataJs, ImportContestUpsolveResultJs, ImporterSpecJs,
-    InstallPluginResultJs, JsonReportResultJs, LimitsJs, LocalPracticeEntryJs, LocalPracticeListJs,
-    LocalPracticeListResultJs, LocalizedTextJs, ManualLogRequestJs, ManualLogResultJs,
-    MarkdownSpanJs, MatchedProblemRefJs, MatchedSnippetRefJs, NewlyUnlockedAchievementJs,
-    NextLevelGapJs, NormalizeDirtyResultJs, NoteAssetImportResultJs, NoteLinkCandidateGroupJs,
-    NoteLinkCandidateJs, NoteLinkCandidatesResultJs, NoteLinkCountsResultJs, NoteLinkLabelJs,
-    NoteLinksJs, NoteMutationResultJs, NoteTagCountJs, NoteViewJs, NoteWriteRequestJs,
-    NotesListPayloadJs, NotesListRequestJs, NotesListResultJs, OfficialRepoMirrorConfigJs,
-    OfficialRepoMirrorResultJs, OjMetaSpecJs, OjPlatformMetadataJs, OjPlatformsMetadataResultJs,
-    OjWebLoginSpecJs, OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs,
-    PackageFileContentJs, PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs,
-    PchBuildActionResultJs, PchBuildResultJs, PchCleanActionResultJs, PchCleanResultJs, PchMetaJs,
-    PdfFreshnessJs, PickedFolder, PickedPathsJs, PlatformAccountMetricJs,
-    PlatformDisplayTableResultJs, PlatformRatingSeriesJs, PlatformSyncReportJs,
-    PluginCommandsListResultJs, PluginCredentialFieldJs, PluginExportersListResultJs,
-    PluginImportersListResultJs, PluginKvResultJs, PluginPickFileResultJs, PluginPickFilesResultJs,
-    PluginPickedFileJs, PluginRenderPngResultJs, PluginRepoCatalogJs, PluginRepoConfigJs,
-    PluginSummaryJs, PluginToolGroupJs, PluginToolsListResultJs, PluginUiHtmlJs,
-    PluginWatchEventJs, PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs,
-    PracticeBoardProblemJs, PracticeBundleDataJs, PracticeBundleResultJs, PracticeCaseResultJs,
-    PracticeConfigJs, PracticeContestGroupJs, PracticeCounterexampleJs, PracticeCustomGroupJs,
-    PracticeDiffLineJs, PracticeGroupsEditJs, PracticeGroupsResultJs, PracticeLogItemJs,
-    PracticeMarkResultJs, PracticeMetaJs, PracticeMetaPatchJs, PracticeMetaResultJs,
-    PracticeNewDataJs, PracticeNewResultJs, PracticeOpenEditorResultJs, PracticeOpenRequestJs,
+    BindProblemResultJs, BoardCacheClearResultJs, BoardContestSummaryResultJs,
+    BoardContestsResultJs, BoardStandingsResultJs, BoardTeamTimelineResultJs, BoundProblemJs,
+    BoundSheetSectionRefJs, BundleResultJs, BundleSnippetResultJs, CleanUnusedAssetsResultJs,
+    CodeHashBlockJs, ColdStartSnapshotJs, CommandSpecJs, CompanionEventJs, CompanionPortStatusJs,
+    CompanionProblemJs, CompanionStatusJs, CompileDefaultsJs, CompileDefaultsResultJs,
+    CompileDiagnosticJs, CompileFailureJs, ConfigFileIssueJs, ContestAuditReportJs,
+    ContestAuditResultJs, ContestAuditSummaryJs, ContestBindingJs, ContestBindingProblemJs,
+    ContestBindingViewJs, ContestCalendarItemJs, ContestDetailJs, ContestItemDetailJs,
+    ContestMetaPatchJs, ContestProblemRefJs, ContestStatsJs, CorePlatformDisplayInfoJs,
+    CreateProblemFromUrlResultJs, CreateWorkspaceSheetRequestJs, CustomNavEntryResultJs,
+    CustomNavInputJs, CustomNavPatchJs, DerivedContestJs, DetectedCompilerJs, DialogLabelsJs,
+    DifficultyDistributionJs, DifficultySpecJs, DifficultyTierSpecJs, EditorFileReportJs,
+    EditorSetupReportJs, EditorSetupResultJs, EjectPluginTemplateResultJs, EnvCheckItemJs,
+    EnvDoctorReportJs, EnvDoctorResultJs, ExportBookStatusJs, ExportOjResultJs,
+    ExportPluginResultJs, ExporterSpecJs, ExternalContestReportJs, ExternalContestReportResultJs,
+    ExternalFirstFailureJs, ExternalProblemReportJs, ExternalProblemReportResultJs,
+    ExternalSubmissionResultJs, FeedRenderDocJs, FreezeResultJs, FreezeTrdResultJs, FuzzyHitJs,
+    GroupSummaryJs, HeatmapCellJs, ImportContestUpsolveDataJs, ImportContestUpsolveResultJs,
+    ImporterSpecJs, InfoIconsResultJs, InfoItemsResultJs, InfoMarkAllReadResultJs,
+    InfoNavListResultJs, InfoOpmlImportResultJs, InfoRenderedItemResultJs, InfoSourceResultJs,
+    InfoSourcesResultJs, InfoSyncResultsJs, InstallPluginResultJs, JsonReportResultJs, LimitsJs,
+    LocalPracticeEntryJs, LocalPracticeListJs, LocalPracticeListResultJs, LocalizedTextJs,
+    ManualLogRequestJs, ManualLogResultJs, MarkdownSpanJs, MatchedProblemRefJs,
+    MatchedSnippetRefJs, NewlyUnlockedAchievementJs, NextLevelGapJs, NormalizeDirtyResultJs,
+    NoteAssetImportResultJs, NoteLinkCandidateGroupJs, NoteLinkCandidateJs,
+    NoteLinkCandidatesResultJs, NoteLinkCountsResultJs, NoteLinkLabelJs, NoteLinksJs,
+    NoteMutationResultJs, NoteTagCountJs, NoteViewJs, NoteWriteRequestJs, NotesListPayloadJs,
+    NotesListRequestJs, NotesListResultJs, OfficialRepoMirrorConfigJs, OfficialRepoMirrorResultJs,
+    OjMetaSpecJs, OjPlatformMetadataJs, OjPlatformsMetadataResultJs, OjWebLoginSpecJs,
+    OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs, PackageFileContentJs,
+    PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs, PchBuildActionResultJs,
+    PchBuildResultJs, PchCleanActionResultJs, PchCleanResultJs, PchMetaJs, PdfFreshnessJs,
+    PickedFolder, PickedPathsJs, PlatformAccountMetricJs, PlatformDisplayTableResultJs,
+    PlatformRatingSeriesJs, PlatformSyncReportJs, PluginCommandsListResultJs,
+    PluginCredentialFieldJs, PluginExportersListResultJs, PluginImportersListResultJs,
+    PluginKvResultJs, PluginPickFileResultJs, PluginPickFilesResultJs, PluginPickedFileJs,
+    PluginRenderPngResultJs, PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs,
+    PluginToolGroupJs, PluginToolsListResultJs, PluginUiHtmlJs, PluginWatchEventJs,
+    PluginWorkspaceResultJs, PluginsOverviewJs, PolygonImportResultJs, PracticeBoardProblemJs,
+    PracticeBundleDataJs, PracticeBundleResultJs, PracticeCaseResultJs, PracticeConfigJs,
+    PracticeContestGroupJs, PracticeCounterexampleJs, PracticeCustomGroupJs, PracticeDiffLineJs,
+    PracticeGroupsEditJs, PracticeGroupsResultJs, PracticeLogItemJs, PracticeMarkResultJs,
+    PracticeMetaJs, PracticeMetaPatchJs, PracticeMetaResultJs, PracticeNewDataJs,
+    PracticeNewResultJs, PracticeOpenEditorResultJs, PracticeOpenRequestJs,
     PracticePathPreviewEntryJs, PracticePathPreviewReportJs, PracticePathPreviewRequestJs,
     PracticePathPreviewResultJs, PracticeRunReportJs, PracticeRunResultJs,
     PracticeSettingsResultJs, PracticeSettingsViewJs, PracticeSourceFilePreviewJs,
     PracticeSourcePreviewJs, PracticeSourcePreviewResultJs, PracticeStressOptionsJs,
     PracticeStressReportJs, PracticeStressResultJs, PracticeViewJs, PracticeVpGroupJs,
-    PracticeVpSessionJs, PreviewDiagnostic, PreviewLayer, PreviewPage, PreviewRequest,
-    PreviewResult, PreviewStart, PreviewView, PrintedSnippetCodeJs, ProblemAssetJs,
-    ProblemAuditRowJs, ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery,
-    ProblemSheetItemInputJs, ProblemSheetItemStateJs, ProblemSheetSectionInputJs,
-    ProblemSheetSectionStateJs, ProblemSheetStateJs, ProblemSourceJs, ProblemSummaryJs,
-    ProgressionPresetOptionJs, RatingPointJs, RatingSpecJs, RatingTierSpecJs,
+    PreviewDiagnostic, PreviewLayer, PreviewPage, PreviewRequest, PreviewResult, PreviewStart,
+    PreviewView, PrintedSnippetCodeJs, ProblemAssetJs, ProblemAuditRowJs, ProblemDetailJs,
+    ProblemMetaPatchJs, ProblemSearchQuery, ProblemSheetItemInputJs, ProblemSheetItemStateJs,
+    ProblemSheetSectionInputJs, ProblemSheetSectionStateJs, ProblemSheetStateJs, ProblemSourceJs,
+    ProblemSummaryJs, ProgressionPresetOptionJs, RatingPointJs, RatingSpecJs, RatingTierSpecJs,
     RecentContestProblemJs, RecentOfficialContestJs, RecentOfficialContestsResultJs,
     RecommendedProblemJs, RegisteredExporterJs, RegisteredImporterJs, RegisteredPluginCommandJs,
     RenderBlockJs, RenderCellJs, RenderDocResultJs, RenderFootnoteJs, RenderInlineJs,
@@ -108,9 +112,14 @@ pub use xcpc_app::{
     TrdFreezePayloadJs, TrdListResultJs, TrdMetaJs, TrdMetaPatchJs, TrdPreflightIssueJs,
     TrdSummaryItemJs, TrdUnfreezeDiffJs, TrdUnfreezeDiffResultJs, TrdUnfreezeSnippetDiffJs,
     UnfreezeDiffResultJs, UnfreezeProblemDiffJs, UnmatchedExternalFileJs, VerifyPluginResultJs,
-    WatchEventJs, WebFetchRequestJs, WorkspaceAssetJs, WorkspaceAssetResultJs,
-    WorkspaceBacklogItemJs, WorkspaceContest, WorkspaceExtensionPluginJs, WorkspaceExtensionRepoJs,
-    WorkspaceFacets, WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceMissingExtensionsJs,
+    VpAddRunInputJs, VpFinishSummaryResultJs, VpRunResultJs, VpRunsResultJs, VpSessionResultJs,
+    VpSessionsResultJs, VpSettingsPatchJs, VpStartInputJs, VpUpdateRunPatchJs, WatchEventJs,
+    WebFetchRequestJs, WikiAssetResultJs, WikiDocResultJs, WikiNavResultJs, WikiPackActionResultJs,
+    WikiPacksResultJs, WikiProgressJs, WikiResolvePathResultJs, WikiSearchResultJs,
+    WikiSkillLinkResultJs, WikiSkillLinksResultJs, WikiSkillResolutionResultJs, WikiSyncResultJs,
+    WikiUnlinkSkillResultJs, WorkspaceAssetJs, WorkspaceAssetResultJs, WorkspaceBacklogItemJs,
+    WorkspaceContest, WorkspaceExtensionPluginJs, WorkspaceExtensionRepoJs, WorkspaceFacets,
+    WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceMissingExtensionsJs,
     WorkspaceMissingExtensionsResultJs, WorkspaceProblem, WorkspaceProfileResultJs,
     WorkspaceProfileStatusJs,
 };
@@ -2636,12 +2645,12 @@ impl Preview {
 
     // ── Phase 9A: Info Hub ──────────────────────────────────────────────────
 
-    /// Lists configured native and plugin information sources as JSON.
+    /// Lists configured native and plugin information sources.
     pub fn info_list_sources(
         &self,
         kind: Option<String>,
         enabled_only: bool,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourcesResultJs {
         self.app.info_list_sources(kind, enabled_only)
     }
 
@@ -2651,7 +2660,7 @@ impl Preview {
         url: String,
         name: Option<String>,
         ttl_seconds: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         self.app
             .info_add_feed_source(url, name, ttl_seconds.map(i64::from))
     }
@@ -2662,7 +2671,7 @@ impl Preview {
         url_or_path: String,
         name: Option<String>,
         ttl_seconds: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         self.app
             .info_add_nav_source(url_or_path, name, ttl_seconds.map(i64::from))
     }
@@ -2674,7 +2683,7 @@ impl Preview {
         name: Option<String>,
         ttl_seconds: Option<u32>,
         enabled: Option<bool>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         self.app
             .info_update_source(id, name, ttl_seconds.map(i64::from), enabled)
     }
@@ -2685,7 +2694,7 @@ impl Preview {
         id: String,
         exclude_keywords: Vec<String>,
         include_keywords: Vec<String>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         self.app
             .info_set_source_filter(id, exclude_keywords, include_keywords)
     }
@@ -2700,7 +2709,7 @@ impl Preview {
         this: Instance<Self>,
         source_id: Option<String>,
         force: bool,
-    ) -> JsonReportResultJs {
+    ) -> InfoSyncResultsJs {
         bridge::info::info_sync_async(this, source_id, force).await
     }
 
@@ -2713,14 +2722,17 @@ impl Preview {
         query: Option<String>,
         limit: Option<u32>,
         offset: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> InfoItemsResultJs {
         self.app
             .info_list_items(source_id, unread_only, starred_only, query, limit, offset)
     }
 
     /// Loads one feed item with its body built for the reader (`{ item, render }`), off the UI
     /// thread: the reader keeps the previous article until this one is ready.
-    pub async fn info_render_item_async(this: Instance<Self>, id: String) -> JsonReportResultJs {
+    pub async fn info_render_item_async(
+        this: Instance<Self>,
+        id: String,
+    ) -> InfoRenderedItemResultJs {
         bridge::info::info_render_item_async(this, id).await
     }
 
@@ -2730,7 +2742,7 @@ impl Preview {
     }
 
     /// Marks all feed items (optionally scoped to one source) as read.
-    pub fn info_mark_all_read(&self, source_id: Option<String>) -> JsonReportResultJs {
+    pub fn info_mark_all_read(&self, source_id: Option<String>) -> InfoMarkAllReadResultJs {
         self.app.info_mark_all_read(source_id)
     }
 
@@ -2739,19 +2751,19 @@ impl Preview {
         self.app.info_set_item_star(id, is_starred)
     }
 
-    /// Lists aggregated navigation categories, entries, and pinned items as JSON.
+    /// Lists aggregated navigation categories, entries, and pinned items.
     pub fn info_list_nav(
         &self,
         category: Option<String>,
         query: Option<String>,
         pinned_only: bool,
-    ) -> JsonReportResultJs {
+    ) -> InfoNavListResultJs {
         self.app.info_list_nav(category, query, pinned_only)
     }
 
     /// Cached site icons for navigation entries and feed sources, without network access.
     /// Keys are page URLs, or `img:<url>` for an explicit icon image.
-    pub fn info_icons_cached(&self, keys: Vec<String>) -> JsonReportResultJs {
+    pub fn info_icons_cached(&self, keys: Vec<String>) -> InfoIconsResultJs {
         self.app.info_icons_cached(keys)
     }
 
@@ -2759,18 +2771,22 @@ impl Preview {
     pub async fn info_icons_resolve_async(
         this: Instance<Self>,
         keys: Vec<String>,
-    ) -> JsonReportResultJs {
+    ) -> InfoIconsResultJs {
         bridge::info::info_icons_resolve_async(this, keys).await
     }
 
-    /// Adds a personal custom navigation link or directory item (`CustomNavInput` JSON).
-    pub fn info_add_custom_nav(&self, input_json: String) -> JsonReportResultJs {
-        self.app.info_add_custom_nav(input_json)
+    /// Adds a personal custom navigation link or directory item.
+    pub fn info_add_custom_nav(&self, input: CustomNavInputJs) -> CustomNavEntryResultJs {
+        self.app.info_add_custom_nav(input)
     }
 
-    /// Updates a personal custom navigation link or directory item (`CustomNavPatch` JSON).
-    pub fn info_update_custom_nav(&self, id: String, patch_json: String) -> JsonReportResultJs {
-        self.app.info_update_custom_nav(id, patch_json)
+    /// Updates a personal custom navigation link or directory item.
+    pub fn info_update_custom_nav(
+        &self,
+        id: String,
+        patch: CustomNavPatchJs,
+    ) -> CustomNavEntryResultJs {
+        self.app.info_update_custom_nav(id, patch)
     }
 
     /// Removes a personal custom navigation link.
@@ -2792,7 +2808,7 @@ impl Preview {
     pub async fn info_import_opml_dialog(
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
-    ) -> JsonReportResultJs {
+    ) -> InfoOpmlImportResultJs {
         bridge::info::info_import_opml_dialog(this, labels).await
     }
 
@@ -2815,7 +2831,7 @@ impl Preview {
         kind: Option<String>,
         name: Option<String>,
         ttl_seconds: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         self.app
             .info_add_board_source(url, kind, name, ttl_seconds.map(i64::from))
     }
@@ -2826,12 +2842,12 @@ impl Preview {
         this: Instance<Self>,
         pick_folder: bool,
         labels: Option<DialogLabelsJs>,
-    ) -> JsonReportResultJs {
+    ) -> BoardContestSummaryResultJs {
         bridge::info::info_import_local_board_dialog(this, pick_folder, labels).await
     }
 
     /// Clears all cached board contest payloads without touching VP session history.
-    pub fn info_clear_board_cache(&self) -> JsonReportResultJs {
+    pub fn info_clear_board_cache(&self) -> BoardCacheClearResultJs {
         self.app.info_clear_board_cache()
     }
 
@@ -2846,7 +2862,7 @@ impl Preview {
         cached_only: bool,
         limit: Option<u32>,
         offset: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> BoardContestsResultJs {
         self.app
             .info_list_boards(source_id, query, year, category, cached_only, limit, offset)
     }
@@ -2862,7 +2878,7 @@ impl Preview {
         group_filter: Option<String>,
         team_query: Option<String>,
         org_query: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> BoardStandingsResultJs {
         bridge::info::info_get_board_standings_async(
             this,
             contest_id,
@@ -2883,7 +2899,7 @@ impl Preview {
         team_id: String,
         cutoff_seconds: Option<u32>,
         apply_freeze: bool,
-    ) -> JsonReportResultJs {
+    ) -> BoardTeamTimelineResultJs {
         bridge::info::info_get_board_team_timeline_async(
             this,
             contest_id,
@@ -2894,13 +2910,13 @@ impl Preview {
         .await
     }
 
-    /// Starts a new local Virtual Participation (VP) session (`VpStartInput` JSON).
-    pub fn info_start_vp(&self, input_json: String) -> JsonReportResultJs {
-        self.app.info_start_vp(input_json)
+    /// Starts a new local Virtual Participation (VP) session.
+    pub fn info_start_vp(&self, input: VpStartInputJs) -> VpSessionResultJs {
+        self.app.info_start_vp(input)
     }
 
     /// Fetches a single VP session by ID.
-    pub fn info_get_vp_session(&self, session_id: String) -> JsonReportResultJs {
+    pub fn info_get_vp_session(&self, session_id: String) -> VpSessionResultJs {
         self.app.info_get_vp_session(session_id)
     }
 
@@ -2909,12 +2925,12 @@ impl Preview {
         &self,
         contest_id: Option<String>,
         limit: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> VpSessionsResultJs {
         self.app.info_list_vp_sessions(contest_id, limit)
     }
 
     /// Lists all recorded runs (manual + OJ-synced) for a VP session.
-    pub fn info_list_vp_runs(&self, session_id: String) -> JsonReportResultJs {
+    pub fn info_list_vp_runs(&self, session_id: String) -> VpRunsResultJs {
         self.app.info_list_vp_runs(session_id)
     }
 
@@ -2923,28 +2939,28 @@ impl Preview {
         &self,
         session_id: String,
         elapsed_seconds: u32,
-    ) -> JsonReportResultJs {
+    ) -> VpSessionResultJs {
         self.app
             .info_update_vp_elapsed(session_id, u64::from(elapsed_seconds))
     }
 
-    /// Updates a VP session's settings (`VpSettingsPatch` JSON).
+    /// Updates a VP session's settings.
     pub fn info_update_vp_settings(
         &self,
         session_id: String,
-        patch_json: String,
-    ) -> JsonReportResultJs {
-        self.app.info_update_vp_settings(session_id, patch_json)
+        patch: VpSettingsPatchJs,
+    ) -> VpSessionResultJs {
+        self.app.info_update_vp_settings(session_id, patch)
     }
 
-    /// Adds a manual submission run to a VP session (`VpAddRunInput` JSON).
-    pub fn info_add_vp_run(&self, session_id: String, input_json: String) -> JsonReportResultJs {
-        self.app.info_add_vp_run(session_id, input_json)
+    /// Adds a manual submission run to a VP session.
+    pub fn info_add_vp_run(&self, session_id: String, input: VpAddRunInputJs) -> VpRunResultJs {
+        self.app.info_add_vp_run(session_id, input)
     }
 
-    /// Updates an existing VP run (`VpUpdateRunPatch` JSON).
-    pub fn info_update_vp_run(&self, run_id: String, patch_json: String) -> JsonReportResultJs {
-        self.app.info_update_vp_run(run_id, patch_json)
+    /// Updates an existing VP run.
+    pub fn info_update_vp_run(&self, run_id: String, patch: VpUpdateRunPatchJs) -> VpRunResultJs {
+        self.app.info_update_vp_run(run_id, patch)
     }
 
     /// Deletes a VP run by ID.
@@ -2959,7 +2975,7 @@ impl Preview {
         group_filter: Option<String>,
         team_query: Option<String>,
         org_query: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> BoardStandingsResultJs {
         bridge::info::info_compute_vp_standings_async(
             this,
             session_id,
@@ -2975,7 +2991,7 @@ impl Preview {
         this: Instance<Self>,
         session_id: String,
         elapsed_seconds: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> VpFinishSummaryResultJs {
         bridge::info::info_finish_vp_async(this, session_id, elapsed_seconds).await
     }
 
@@ -2987,12 +3003,16 @@ impl Preview {
     // ── Phase 9C: Offline Algorithm Wiki & Knowledge Packs ───────────────────
 
     /// Lists all mounted local directories, imported `.kpack.tar.zst` archives, and plugin wiki packs.
-    pub fn info_wiki_list_packs(&self) -> JsonReportResultJs {
+    pub fn info_wiki_list_packs(&self) -> WikiPacksResultJs {
         self.app.info_wiki_list_packs()
     }
 
     /// Mounts a local Markdown / MkDocs / Git checkout directory directly (zero-copy) and indexes it.
-    pub fn info_wiki_mount_local(&self, path: String, name: Option<String>) -> JsonReportResultJs {
+    pub fn info_wiki_mount_local(
+        &self,
+        path: String,
+        name: Option<String>,
+    ) -> WikiPackActionResultJs {
         self.app.info_wiki_mount_local(path, name)
     }
 
@@ -3001,12 +3021,12 @@ impl Preview {
     pub async fn info_wiki_mount_local_dialog(
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
-    ) -> JsonReportResultJs {
+    ) -> WikiPackActionResultJs {
         bridge::info::info_wiki_mount_local_dialog(this, labels).await
     }
 
     /// Progress of the wiki sync running now: `{ active, done, total }` (polled by the toast).
-    pub fn info_wiki_progress(&self) -> JsonReportResultJs {
+    pub fn info_wiki_progress(&self) -> WikiProgressJs {
         self.app.info_wiki_progress()
     }
 
@@ -3016,7 +3036,7 @@ impl Preview {
         this: Instance<Self>,
         pack_id: String,
         labels: Option<DialogLabelsJs>,
-    ) -> JsonReportResultJs {
+    ) -> WikiPackActionResultJs {
         bridge::info::info_wiki_relocate_pack_dialog(this, pack_id, labels).await
     }
 
@@ -3024,7 +3044,7 @@ impl Preview {
     pub async fn info_wiki_import_kpack_dialog(
         this: Instance<Self>,
         labels: Option<DialogLabelsJs>,
-    ) -> JsonReportResultJs {
+    ) -> WikiPackActionResultJs {
         bridge::info::info_wiki_import_kpack_dialog(this, labels).await
     }
 
@@ -3034,7 +3054,7 @@ impl Preview {
     }
 
     /// Incrementally syncs one wiki pack (or all packs when `pack_id` is `None`) synchronously.
-    pub fn info_wiki_sync(&self, pack_id: Option<String>) -> JsonReportResultJs {
+    pub fn info_wiki_sync(&self, pack_id: Option<String>) -> WikiSyncResultJs {
         self.app.info_wiki_sync(pack_id)
     }
 
@@ -3042,27 +3062,31 @@ impl Preview {
     pub async fn info_wiki_sync_async(
         this: Instance<Self>,
         pack_id: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> WikiSyncResultJs {
         bridge::info::info_wiki_sync_async(this, pack_id).await
     }
 
     /// Returns the navigation tree for a mounted / installed wiki pack.
-    pub fn info_wiki_get_nav(&self, pack_id: String) -> JsonReportResultJs {
+    pub fn info_wiki_get_nav(&self, pack_id: String) -> WikiNavResultJs {
         self.app.info_wiki_get_nav(pack_id)
     }
 
     /// Returns a full rendered wiki document for the desktop reader.
-    pub fn info_wiki_get_doc(&self, doc_uid: String) -> JsonReportResultJs {
+    pub fn info_wiki_get_doc(&self, doc_uid: String) -> WikiDocResultJs {
         self.app.info_wiki_get_doc(doc_uid)
     }
 
     /// Resolves a `xcpc-wiki://<pack_id>/<rel_path>` target to its `doc_uid`.
-    pub fn info_wiki_resolve_path(&self, pack_id: String, rel_path: String) -> JsonReportResultJs {
+    pub fn info_wiki_resolve_path(
+        &self,
+        pack_id: String,
+        rel_path: String,
+    ) -> WikiResolvePathResultJs {
         self.app.info_wiki_resolve_path(pack_id, rel_path)
     }
 
-    /// Safely reads a local image/asset inside a mounted wiki pack (`{ mime_type, base64 }`).
-    pub fn info_wiki_read_asset(&self, pack_id: String, rel_path: String) -> JsonReportResultJs {
+    /// Safely reads a local image/asset inside a mounted wiki pack (`{ mimeType, base64 }`).
+    pub fn info_wiki_read_asset(&self, pack_id: String, rel_path: String) -> WikiAssetResultJs {
         self.app.info_wiki_read_asset(pack_id, rel_path)
     }
 
@@ -3073,18 +3097,18 @@ impl Preview {
         pack_id: Option<String>,
         skill_node_id: Option<String>,
         limit: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> WikiSearchResultJs {
         self.app
             .info_wiki_search(query, pack_id, skill_node_id, limit.map(|n| n as usize))
     }
 
     /// Resolves a skill node to its linked wiki docs, workspace proficiency, and snippets.
-    pub fn info_wiki_resolve_skill(&self, skill_node_id: String) -> JsonReportResultJs {
+    pub fn info_wiki_resolve_skill(&self, skill_node_id: String) -> WikiSkillResolutionResultJs {
         self.app.info_wiki_resolve_skill(skill_node_id)
     }
 
     /// Lists skill links for a wiki document, enriched with workspace proficiency when open.
-    pub fn info_wiki_get_skill_links_for_doc(&self, doc_uid: String) -> JsonReportResultJs {
+    pub fn info_wiki_get_skill_links_for_doc(&self, doc_uid: String) -> WikiSkillLinksResultJs {
         self.app.info_wiki_get_skill_links_for_doc(doc_uid)
     }
 
@@ -3095,7 +3119,7 @@ impl Preview {
         doc_uid: String,
         anchor_hint: Option<String>,
         link_kind: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> WikiSkillLinkResultJs {
         self.app
             .info_wiki_link_skill(skill_node_id, doc_uid, anchor_hint, link_kind)
     }
@@ -3105,7 +3129,7 @@ impl Preview {
         &self,
         skill_node_id: String,
         doc_uid: String,
-    ) -> JsonReportResultJs {
+    ) -> WikiUnlinkSkillResultJs {
         self.app.info_wiki_unlink_skill(skill_node_id, doc_uid)
     }
 }

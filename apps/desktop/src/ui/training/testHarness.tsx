@@ -41,9 +41,9 @@ function makeSamplePractice(): PracticeView {
     endedAt: 1764478800,
     elapsedSeconds: 18000,
     applyFreeze: true,
-    ruleSet: "icpc",
+    ruleSet: "icpc" as const,
     finalRank: 42,
-    finalMedal: "silver",
+    finalMedal: "silver" as const,
     solvedCount: 2,
     penaltyMinutes: 300,
   };

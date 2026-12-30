@@ -2,9 +2,8 @@
 // prefix Command Palette routing, multi-tab, notes, and i18n parity).
 
 import { describe, expect, open, test } from "nsh/test";
+import type { WikiNavNodeJs, WikiPackJs, WikiRenderSectionJs } from "xcpc-workstation/native";
 import { en, zhCN } from "./i18n";
-import type { WikiNavNode, WikiPack } from "./info/types";
-import type { WikiRenderSection } from "./info/types";
 import {
   assetPayloadToDataUri,
   buildWikiBreadcrumbs,
@@ -26,30 +25,30 @@ import {
 } from "./info/wikiLogic";
 import { goInfoWiki, info, infoSubTab, wikiFocusTarget } from "./store";
 
-const SAMPLE_PACK: WikiPack = {
-  pack_id: "oi-wiki",
+const SAMPLE_PACK: WikiPackJs = {
+  packId: "oi-wiki",
   name: "OI-wiki",
   kind: "local_dir",
-  layout_flavor: "mkdocs",
-  root_path: "/tmp/oi-wiki",
-  docs_dir: "docs",
+  layoutFlavor: "mkdocs",
+  rootPath: "/tmp/oi-wiki",
+  docsDir: "docs",
   license: "CC BY-SA 4.0",
-  upstream_repo: "https://github.com/OI-wiki/OI-wiki",
-  doc_count: 2,
-  created_at: 1700000000,
+  upstreamRepo: "https://github.com/OI-wiki/OI-wiki",
+  docCount: 2,
+  createdAt: 1700000000,
 };
 
-const SAMPLE_NAV: WikiNavNode[] = [
+const SAMPLE_NAV: WikiNavNodeJs[] = [
   {
     title: "数据结构",
     children: [
-      { title: "线段树", rel_path: "ds/seg.md", doc_uid: "doc-seg" },
-      { title: "树状数组", rel_path: "ds/bit.md", doc_uid: "doc-bit" },
+      { title: "线段树", relPath: "ds/seg.md", docUid: "doc-seg", children: [] },
+      { title: "树状数组", relPath: "ds/bit.md", docUid: "doc-bit", children: [] },
     ],
   },
 ];
 
-const SAMPLE_SECTIONS: WikiRenderSection[] = [
+const SAMPLE_SECTIONS: WikiRenderSectionJs[] = [
   {
     anchor: "intro",
     level: 1,
@@ -106,7 +105,7 @@ describe("Phase 9C Wiki URI, Prefix Routing & Pure Logic", () => {
     expect(parseWikiPalettePrefix("skill:graph.flow")).toEqual({ mode: "skill", query: "graph.flow" });
     expect(parseWikiPalettePrefix("segment tree")).toBeNull();
 
-    const cpPack: WikiPack = { ...SAMPLE_PACK, pack_id: "cp-algorithms", name: "CP-Algorithms" };
+    const cpPack: WikiPackJs = { ...SAMPLE_PACK, packId: "cp-algorithms", name: "CP-Algorithms" };
     expect(resolvePackIdByHint([SAMPLE_PACK, cpPack], "oi")).toBe("oi-wiki");
     expect(resolvePackIdByHint([SAMPLE_PACK, cpPack], "cp")).toBe("cp-algorithms");
   });
@@ -148,9 +147,9 @@ describe("Phase 9C Wiki URI, Prefix Routing & Pure Logic", () => {
   });
 
   test("orders navigation pages, finds neighbours and ancestors", () => {
-    const nav = [
+    const nav: WikiNavNodeJs[] = [
       ...SAMPLE_NAV,
-      { title: "图论", children: [{ title: "最短路", rel_path: "graph/sp.md", doc_uid: "doc-sp" }] },
+      { title: "图论", children: [{ title: "最短路", relPath: "graph/sp.md", docUid: "doc-sp", children: [] }] },
     ];
     const pages = flattenWikiNav(nav);
     expect(pages.map((p) => p.docUid)).toEqual(["doc-seg", "doc-bit", "doc-sp"]);
@@ -187,9 +186,9 @@ describe("Phase 9C Wiki URI, Prefix Routing & Pure Logic", () => {
 
     expect(
       assetPayloadToDataUri({
-        pack_id: "oi-wiki",
-        rel_path: "a.png",
-        mime_type: "image/png",
+        packId: "oi-wiki",
+        relPath: "a.png",
+        mimeType: "image/png",
         bytes: [72, 105],
       }),
     ).toBe("data:image/png;base64,SGk=");

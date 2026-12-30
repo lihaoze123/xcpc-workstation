@@ -34,31 +34,27 @@ use xcpc_plugin::{
 };
 use xcpc_storage::Workspace;
 
+use crate::info_types::{
+    BoardCacheClearResultJs, BoardContestSummaryJs, BoardContestSummaryResultJs,
+    BoardContestsResultJs, BoardStandingsJs, BoardStandingsResultJs, BoardTeamTimelineResultJs,
+    CustomNavEntryJs, CustomNavEntryResultJs, CustomNavInputJs, CustomNavPatchJs,
+    InfoIconsResultJs, InfoItemJs, InfoItemSummaryJs, InfoItemsResultJs, InfoMarkAllReadResultJs,
+    InfoNavListResultJs, InfoOpmlExportResultJs, InfoOpmlImportResultJs, InfoRenderedItemResultJs,
+    InfoSourceJs, InfoSourceResultJs, InfoSourcesResultJs, InfoSyncResultJs, InfoSyncResultsJs,
+    NavListJs, OpmlImportReportJs, SkillWikiLinkJs, TeamTimelineEntryJs, VpAddRunInputJs,
+    VpFinishSummaryJs, VpFinishSummaryResultJs, VpRunJs, VpRunResultJs, VpRunsResultJs,
+    VpSessionJs, VpSessionResultJs, VpSessionsResultJs, VpSettingsPatchJs, VpStartInputJs,
+    VpUpdateRunPatchJs, WikiAssetPayloadJs, WikiAssetResultJs, WikiDocJs, WikiDocResultJs,
+    WikiDocTocJs, WikiNavNodeJs, WikiNavResultJs, WikiPackActionResultJs, WikiPackJs,
+    WikiPacksResultJs, WikiProgressJs, WikiResolvePathResultJs, WikiSearchHitJs,
+    WikiSearchResultJs, WikiSkillLinkResultJs, WikiSkillLinksResultJs, WikiSkillResolutionJs,
+    WikiSkillResolutionResultJs, WikiSkillSnippetJs, WikiSyncReportJs, WikiSyncResultJs,
+    WikiUnlinkSkillResultJs,
+};
+use crate::render_doc_types::FeedRenderDocJs;
 use crate::state::State;
-use crate::types::{ActionResult, JsonReportResultJs};
-
-pub(crate) fn ok_json<T: Serialize>(value: &T) -> JsonReportResultJs {
-    match serde_json::to_string(value) {
-        Ok(report_json) => JsonReportResultJs {
-            ok: true,
-            report_json: Some(report_json),
-            markdown: None,
-            error: None,
-            code: None,
-        },
-        Err(e) => err_json("serialize", e.to_string()),
-    }
-}
-
-pub(crate) fn err_json(code: impl Into<String>, message: impl Into<String>) -> JsonReportResultJs {
-    JsonReportResultJs {
-        ok: false,
-        report_json: None,
-        markdown: None,
-        error: Some(message.into()),
-        code: Some(code.into()),
-    }
-}
+use crate::training_types::LocalizedTextJs;
+use crate::types::ActionResult;
 
 pub(crate) fn info_err_code(err: &InfoError) -> &'static str {
     match err {
@@ -1038,69 +1034,6 @@ fn apply_dynamic_plugin_outcome(
     }
 }
 
-fn parse_nullable_str_field(
-    obj: &serde_json::Map<String, Value>,
-    key: &str,
-) -> Result<Option<Option<String>>, String> {
-    match obj.get(key) {
-        None => Ok(None),
-        Some(Value::Null) => Ok(Some(None)),
-        Some(Value::String(s)) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                Ok(Some(None))
-            } else {
-                Ok(Some(Some(trimmed.to_owned())))
-            }
-        }
-        Some(_) => Err(format!("'{key}' must be a string or null")),
-    }
-}
-
-fn parse_custom_nav_patch_json(raw: &str) -> Result<CustomNavPatch, String> {
-    let val: Value =
-        serde_json::from_str(raw).map_err(|e| format!("invalid custom nav patch JSON: {e}"))?;
-    let obj = val
-        .as_object()
-        .ok_or_else(|| "custom nav patch must be a JSON object".to_owned())?;
-
-    let opt_string = |key: &str| -> Result<Option<String>, String> {
-        match obj.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(s)) => Ok(Some(s.clone())),
-            Some(_) => Err(format!("'{key}' must be a string")),
-        }
-    };
-
-    let tags = match obj.get("tags") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(arr)) => {
-            let mut out = Vec::with_capacity(arr.len());
-            for item in arr {
-                let s = item
-                    .as_str()
-                    .ok_or_else(|| "'tags' entries must be strings".to_owned())?;
-                out.push(s.to_owned());
-            }
-            Some(out)
-        }
-        Some(_) => return Err("'tags' must be an array of strings".to_owned()),
-    };
-
-    Ok(CustomNavPatch {
-        title: opt_string("title")?,
-        url: parse_nullable_str_field(obj, "url")?,
-        category: opt_string("category")?,
-        description: opt_string("description")?,
-        tags,
-        copy_value: parse_nullable_str_field(obj, "copy_value")?,
-        copy_label: parse_nullable_str_field(obj, "copy_label")?,
-        meta: parse_nullable_str_field(obj, "meta")?,
-        note: parse_nullable_str_field(obj, "note")?,
-        detail: parse_nullable_str_field(obj, "detail")?,
-    })
-}
-
 fn icon_request(key: &str) -> xcpc_info::IconRequest {
     match key.strip_prefix("img:") {
         Some(url) => xcpc_info::IconRequest::Image(url.to_owned()),
@@ -1148,37 +1081,35 @@ impl State {
     }
 
     /// Cached site icons for `keys` (a page URL, or `img:<url>` for an explicit icon image),
-    /// without network access: `{ "icons": { key: dataUri }, "pending": [key] }`, where `pending`
-    /// lists the keys worth resolving in the background (missing or stale).
-    pub fn info_icons_cached(&self, keys: &[String]) -> JsonReportResultJs {
+    /// without network access, plus `pending` keys worth resolving in the background.
+    pub fn info_icons_cached(&self, keys: &[String]) -> InfoIconsResultJs {
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
-            Err(e) => return err_json("data_dir", e),
+            Err(e) => return InfoIconsResultJs::err("data_dir", e),
         };
         let store = xcpc_info::FaviconStore::new(&dir, Arc::new(xcpc_info::HttpFetcher::new()));
-        let mut icons = serde_json::Map::new();
+        let mut icons = BTreeMap::new();
         let mut pending = Vec::new();
         for key in keys {
             let req = icon_request(key);
             if let Some(uri) = store.cached(&req) {
-                icons.insert(key.clone(), serde_json::Value::String(uri));
+                icons.insert(key.clone(), uri);
             }
             if store.needs_resolve(&req) {
                 pending.push(key.clone());
             }
         }
-        ok_json(&serde_json::json!({ "icons": icons, "pending": pending }))
+        InfoIconsResultJs::ok(icons, pending)
     }
 
-    /// Fetches and caches site icons for `keys` (bounded concurrency); `{ "icons": { key: dataUri } }`
-    /// for the keys that have one.
-    pub fn info_icons_resolve(&self, keys: &[String]) -> JsonReportResultJs {
+    /// Fetches and caches site icons for `keys` (bounded concurrency).
+    pub fn info_icons_resolve(&self, keys: &[String]) -> InfoIconsResultJs {
         let dir = match self.effective_data_dir() {
             Ok(d) => d,
-            Err(e) => return err_json("data_dir", e),
+            Err(e) => return InfoIconsResultJs::err("data_dir", e),
         };
         let store = xcpc_info::FaviconStore::new(&dir, Arc::new(xcpc_info::HttpFetcher::new()));
-        let mut icons = serde_json::Map::new();
+        let mut icons = BTreeMap::new();
         for chunk in keys.chunks(6) {
             let resolved: Vec<(String, Option<String>)> = std::thread::scope(|scope| {
                 let handles: Vec<_> = chunk
@@ -1192,11 +1123,11 @@ impl State {
             });
             for (key, uri) in resolved {
                 if let Some(uri) = uri {
-                    icons.insert(key, serde_json::Value::String(uri));
+                    icons.insert(key, uri);
                 }
             }
         }
-        ok_json(&serde_json::json!({ "icons": icons }))
+        InfoIconsResultJs::ok(icons, Vec::new())
     }
 
     /// Best-effort sync of all installed `info_source` plugins into `<dataDir>/info.db`.
@@ -1254,23 +1185,25 @@ impl State {
         &self,
         kind: Option<String>,
         enabled_only: bool,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourcesResultJs {
         let parsed_kind = match kind.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => match SourceKind::from_str(raw) {
                 Ok(k) => Some(k),
-                Err(e) => return err_json(info_err_code(&e), e.to_string()),
+                Err(e) => return InfoSourcesResultJs::err(info_err_code(&e), e.to_string()),
             },
             None => None,
         };
         let (dir, mut svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoSourcesResultJs::err(code, msg),
         };
         let pm = PluginManager::new(dir);
         let _ = sync_plugins_into_info_service(&pm, &mut svc);
         match svc.list_sources(parsed_kind, enabled_only) {
-            Ok(sources) => ok_json(&sources),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(sources) => {
+                InfoSourcesResultJs::ok(sources.into_iter().map(InfoSourceJs::from).collect())
+            }
+            Err(e) => InfoSourcesResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1279,17 +1212,17 @@ impl State {
         url: &str,
         name: Option<&str>,
         ttl_seconds: Option<i64>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoSourceResultJs::err(code, msg),
         };
         match svc.add_feed_source(url, name, ttl_seconds) {
             Ok(source) => {
                 self.write_back_workspace_info(&svc);
-                ok_json(&source)
+                InfoSourceResultJs::ok(InfoSourceJs::from(source))
             }
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err(e) => InfoSourceResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1298,17 +1231,17 @@ impl State {
         url_or_path: &str,
         name: Option<&str>,
         ttl_seconds: Option<i64>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoSourceResultJs::err(code, msg),
         };
         match svc.add_nav_source(url_or_path, name, ttl_seconds) {
             Ok(source) => {
                 self.write_back_workspace_info(&svc);
-                ok_json(&source)
+                InfoSourceResultJs::ok(InfoSourceJs::from(source))
             }
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err(e) => InfoSourceResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1318,17 +1251,17 @@ impl State {
         name: Option<&str>,
         ttl_seconds: Option<i64>,
         enabled: Option<bool>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoSourceResultJs::err(code, msg),
         };
         match svc.update_source(id, name, ttl_seconds, enabled) {
             Ok(source) => {
                 self.write_back_workspace_info(&svc);
-                ok_json(&source)
+                InfoSourceResultJs::ok(InfoSourceJs::from(source))
             }
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err(e) => InfoSourceResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1337,10 +1270,10 @@ impl State {
         id: &str,
         exclude_keywords: Vec<String>,
         include_keywords: Vec<String>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoSourceResultJs::err(code, msg),
         };
         let filter = xcpc_info::SourceFilter {
             exclude_keywords,
@@ -1349,9 +1282,9 @@ impl State {
         match svc.set_source_filter(id, &filter) {
             Ok(source) => {
                 self.write_back_workspace_info(&svc);
-                ok_json(&source)
+                InfoSourceResultJs::ok(InfoSourceJs::from(source))
             }
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err(e) => InfoSourceResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1372,7 +1305,7 @@ impl State {
 
     // ---- Sync --------------------------------------------------------------------------
 
-    pub fn info_sync(&self, source_id: Option<&str>, force: bool) -> JsonReportResultJs {
+    pub fn info_sync(&self, source_id: Option<&str>, force: bool) -> InfoSyncResultsJs {
         self.info_sync_with_host(
             source_id,
             force,
@@ -1387,16 +1320,18 @@ impl State {
         force: bool,
         http_client: Arc<dyn HttpClient>,
         credentials: Arc<dyn CredentialStore>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSyncResultsJs {
         let (dir, mut svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoSyncResultsJs::err(code, msg),
         };
         let pm = PluginManager::new(dir);
         match sync_info_sources_with_host(&pm, &mut svc, source_id, force, http_client, credentials)
         {
-            Ok(results) => ok_json(&results),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(results) => {
+                InfoSyncResultsJs::ok(results.into_iter().map(InfoSyncResultJs::from).collect())
+            }
+            Err(e) => InfoSyncResultsJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1410,10 +1345,10 @@ impl State {
         query: Option<&str>,
         limit: Option<u32>,
         offset: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> InfoItemsResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoItemsResultJs::err(code, msg),
         };
         let q = FeedQuery {
             source_id: source_id
@@ -1430,17 +1365,19 @@ impl State {
             offset: offset.map(|v| v as usize),
         };
         match svc.list_items(&q) {
-            Ok(items) => ok_json(&items),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(items) => {
+                InfoItemsResultJs::ok(items.into_iter().map(InfoItemSummaryJs::from).collect())
+            }
+            Err(e) => InfoItemsResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
     /// One feed item with its body built for the reader (`{ item, render }`, render being
-    /// `xcpc_info::FeedRenderDoc`): the reader shows both at once (9D §4.2).
-    pub fn info_render_item(&self, id: &str) -> JsonReportResultJs {
+    /// `FeedRenderDocJs`): the reader shows both at once (9D §4.2).
+    pub fn info_render_item(&self, id: &str) -> InfoRenderedItemResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoRenderedItemResultJs::err(code, msg),
         };
         match svc.get_item(id) {
             Ok(Some(item)) => {
@@ -1450,10 +1387,10 @@ impl State {
                     &item.content_md
                 };
                 let render = xcpc_info::render_feed_markdown(body, Some(&item.url));
-                ok_json(&json!({ "item": item, "render": render }))
+                InfoRenderedItemResultJs::ok(InfoItemJs::from(item), FeedRenderDocJs::from(render))
             }
-            Ok(None) => err_json("not_found", format!("item not found: {id}")),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(None) => InfoRenderedItemResultJs::err("not_found", format!("item not found: {id}")),
+            Err(e) => InfoRenderedItemResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1469,15 +1406,15 @@ impl State {
         }
     }
 
-    pub fn info_mark_all_read(&self, source_id: Option<&str>) -> JsonReportResultJs {
+    pub fn info_mark_all_read(&self, source_id: Option<&str>) -> InfoMarkAllReadResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoMarkAllReadResultJs::err(code, msg),
         };
         let src = source_id.map(str::trim).filter(|s| !s.is_empty());
         match svc.mark_all_read(src) {
-            Ok(updated) => ok_json(&json!({ "updated": updated })),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(updated) => InfoMarkAllReadResultJs::ok(updated),
+            Err(e) => InfoMarkAllReadResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1500,10 +1437,10 @@ impl State {
         category: Option<&str>,
         query: Option<&str>,
         pinned_only: bool,
-    ) -> JsonReportResultJs {
+    ) -> InfoNavListResultJs {
         let (dir, mut svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoNavListResultJs::err(code, msg),
         };
         let pm = PluginManager::new(dir);
         let _ = sync_plugins_into_info_service(&pm, &mut svc);
@@ -1519,58 +1456,54 @@ impl State {
             pinned_only,
         };
         match svc.list_nav(&q) {
-            Ok(nav) => ok_json(&nav),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(nav) => InfoNavListResultJs::ok(NavListJs::from(nav)),
+            Err(e) => InfoNavListResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_add_custom_nav(&self, input_json: &str) -> JsonReportResultJs {
-        let input: CustomNavInput = match serde_json::from_str(input_json) {
-            Ok(v) => v,
-            Err(e) => {
-                return err_json("invalid_arguments", format!("invalid custom nav JSON: {e}"));
-            }
-        };
-        self.info_add_custom_nav_input(&input)
+    pub fn info_add_custom_nav(&self, input: &CustomNavInputJs) -> CustomNavEntryResultJs {
+        let core_input = CustomNavInput::from(input);
+        self.info_add_custom_nav_input(&core_input)
     }
 
-    pub fn info_add_custom_nav_input(&self, input: &CustomNavInput) -> JsonReportResultJs {
+    pub fn info_add_custom_nav_input(&self, input: &CustomNavInput) -> CustomNavEntryResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return CustomNavEntryResultJs::err(code, msg),
         };
         match svc.add_custom_nav(input) {
             Ok(entry) => {
                 self.write_back_workspace_info(&svc);
-                ok_json(&entry)
+                CustomNavEntryResultJs::ok(CustomNavEntryJs::from(entry))
             }
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err(e) => CustomNavEntryResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_update_custom_nav(&self, id: &str, patch_json: &str) -> JsonReportResultJs {
-        let patch = match parse_custom_nav_patch_json(patch_json) {
-            Ok(p) => p,
-            Err(msg) => return err_json("invalid_arguments", msg),
-        };
-        self.info_update_custom_nav_patch(id, &patch)
+    pub fn info_update_custom_nav(
+        &self,
+        id: &str,
+        patch: &CustomNavPatchJs,
+    ) -> CustomNavEntryResultJs {
+        let core_patch = CustomNavPatch::from(patch);
+        self.info_update_custom_nav_patch(id, &core_patch)
     }
 
     pub fn info_update_custom_nav_patch(
         &self,
         id: &str,
         patch: &CustomNavPatch,
-    ) -> JsonReportResultJs {
+    ) -> CustomNavEntryResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return CustomNavEntryResultJs::err(code, msg),
         };
         match svc.update_custom_nav(id, patch) {
             Ok(entry) => {
                 self.write_back_workspace_info(&svc);
-                ok_json(&entry)
+                CustomNavEntryResultJs::ok(CustomNavEntryJs::from(entry))
             }
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err(e) => CustomNavEntryResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1614,31 +1547,25 @@ impl State {
 
     // ---- OPML Import / Export ----------------------------------------------------------
 
-    pub fn info_import_opml(&self, opml_content: &str) -> JsonReportResultJs {
+    pub fn info_import_opml(&self, opml_content: &str) -> InfoOpmlImportResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoOpmlImportResultJs::err(code, msg),
         };
         match svc.import_opml_bytes(opml_content.as_bytes()) {
-            Ok(report) => ok_json(&report),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(report) => InfoOpmlImportResultJs::ok(OpmlImportReportJs::from(report)),
+            Err(e) => InfoOpmlImportResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_export_opml(&self, title: Option<&str>) -> JsonReportResultJs {
+    pub fn info_export_opml(&self, title: Option<&str>) -> InfoOpmlExportResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoOpmlExportResultJs::err(code, msg),
         };
         match svc.export_opml_string(title) {
-            Ok(opml) => JsonReportResultJs {
-                ok: true,
-                report_json: Some(json!({ "opml": opml }).to_string()),
-                markdown: Some(opml),
-                error: None,
-                code: None,
-            },
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(opml) => InfoOpmlExportResultJs::ok(opml),
+            Err(e) => InfoOpmlExportResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1650,47 +1577,50 @@ impl State {
         kind: Option<&str>,
         name: Option<&str>,
         ttl_seconds: Option<i64>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         let resolved_kind = match resolve_board_source_kind(url, kind) {
             Ok(k) => k,
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+            Err(e) => return InfoSourceResultJs::err(info_err_code(&e), e.to_string()),
         };
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return InfoSourceResultJs::err(code, msg),
         };
         match svc.add_board_source(resolved_kind, url, name, ttl_seconds) {
             Ok(source) => {
                 self.write_back_workspace_info(&svc);
-                ok_json(&source)
+                InfoSourceResultJs::ok(InfoSourceJs::from(source))
             }
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err(e) => InfoSourceResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_import_local_board(&self, path: &str) -> JsonReportResultJs {
+    pub fn info_import_local_board(&self, path: &str) -> BoardContestSummaryResultJs {
         let trimmed = path.trim();
         if trimmed.is_empty() {
-            return err_json("invalid_arguments", "board path cannot be empty");
+            return BoardContestSummaryResultJs::err(
+                "invalid_arguments",
+                "board path cannot be empty",
+            );
         }
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return BoardContestSummaryResultJs::err(code, msg),
         };
         match svc.import_local_board(Path::new(trimmed)) {
-            Ok(summary) => ok_json(&summary),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(summary) => BoardContestSummaryResultJs::ok(BoardContestSummaryJs::from(summary)),
+            Err(e) => BoardContestSummaryResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_clear_board_cache(&self) -> JsonReportResultJs {
+    pub fn info_clear_board_cache(&self) -> BoardCacheClearResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return BoardCacheClearResultJs::err(code, msg),
         };
         match svc.clear_board_cache() {
-            Ok(removed) => ok_json(&json!({ "removed": removed })),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(removed) => BoardCacheClearResultJs::ok(removed),
+            Err(e) => BoardCacheClearResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1704,10 +1634,10 @@ impl State {
         cached_only: bool,
         limit: Option<u32>,
         offset: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> BoardContestsResultJs {
         let (dir, mut svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return BoardContestsResultJs::err(code, msg),
         };
         let pm = PluginManager::new(dir);
         let _ = sync_plugins_into_info_service(&pm, &mut svc);
@@ -1730,8 +1660,13 @@ impl State {
             offset: offset.map(|v| v as usize),
         };
         match svc.list_board_contests(&q) {
-            Ok(contests) => ok_json(&contests),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(contests) => BoardContestsResultJs::ok(
+                contests
+                    .into_iter()
+                    .map(BoardContestSummaryJs::from)
+                    .collect(),
+            ),
+            Err(e) => BoardContestsResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -1745,7 +1680,7 @@ impl State {
         group_filter: Option<&str>,
         team_query: Option<&str>,
         org_query: Option<&str>,
-    ) -> JsonReportResultJs {
+    ) -> BoardStandingsResultJs {
         self.info_get_board_standings_with_host(
             contest_id,
             cutoff_seconds,
@@ -1771,17 +1706,17 @@ impl State {
         org_query: Option<&str>,
         http_client: Arc<dyn HttpClient>,
         credentials: Arc<dyn CredentialStore>,
-    ) -> JsonReportResultJs {
+    ) -> BoardStandingsResultJs {
         let parsed_rule = match rule_set.map(str::trim).filter(|s| !s.is_empty()) {
             Some(raw) => match BoardRuleSet::from_str(raw) {
                 Ok(r) => r,
-                Err(e) => return err_json(info_err_code(&e), e.to_string()),
+                Err(e) => return BoardStandingsResultJs::err(info_err_code(&e), e.to_string()),
             },
             None => BoardRuleSet::Original,
         };
         let (dir, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return BoardStandingsResultJs::err(code, msg),
         };
         let pm = PluginManager::new(dir);
         let data = match ensure_board_contest_data_loaded_with_host(
@@ -1793,7 +1728,7 @@ impl State {
             credentials,
         ) {
             Ok(d) => d,
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+            Err(e) => return BoardStandingsResultJs::err(info_err_code(&e), e.to_string()),
         };
         let opts = StandingsOptions {
             cutoff_seconds,
@@ -1804,7 +1739,7 @@ impl State {
             org_query: org_query.map(str::trim).filter(|s| !s.is_empty()),
             virtual_team: None,
         };
-        ok_json(&compute_standings(&data, &opts))
+        BoardStandingsResultJs::ok(BoardStandingsJs::from(compute_standings(&data, &opts)))
     }
 
     pub fn info_get_board_team_timeline(
@@ -1813,7 +1748,7 @@ impl State {
         team_id: &str,
         cutoff_seconds: Option<u64>,
         apply_freeze: bool,
-    ) -> JsonReportResultJs {
+    ) -> BoardTeamTimelineResultJs {
         self.info_get_board_team_timeline_with_host(
             contest_id,
             team_id,
@@ -1832,10 +1767,10 @@ impl State {
         apply_freeze: bool,
         http_client: Arc<dyn HttpClient>,
         credentials: Arc<dyn CredentialStore>,
-    ) -> JsonReportResultJs {
+    ) -> BoardTeamTimelineResultJs {
         let (dir, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return BoardTeamTimelineResultJs::err(code, msg),
         };
         let pm = PluginManager::new(dir);
         let data = match ensure_board_contest_data_loaded_with_host(
@@ -1847,22 +1782,18 @@ impl State {
             credentials,
         ) {
             Ok(d) => d,
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+            Err(e) => return BoardTeamTimelineResultJs::err(info_err_code(&e), e.to_string()),
         };
-        ok_json(&team_timeline(&data, team_id, cutoff_seconds, apply_freeze))
+        let entries = team_timeline(&data, team_id, cutoff_seconds, apply_freeze)
+            .into_iter()
+            .map(TeamTimelineEntryJs::from)
+            .collect();
+        BoardTeamTimelineResultJs::ok(entries)
     }
 
-    pub fn info_start_vp(&self, input_json: &str) -> JsonReportResultJs {
-        let input: VpStartInput = match serde_json::from_str(input_json) {
-            Ok(v) => v,
-            Err(e) => {
-                return err_json(
-                    "invalid_arguments",
-                    format!("invalid VP start input JSON: {e}"),
-                );
-            }
-        };
-        self.info_start_vp_input(&input)
+    pub fn info_start_vp(&self, input: &VpStartInputJs) -> VpSessionResultJs {
+        let core_input = VpStartInput::from(input);
+        self.info_start_vp_input(&core_input)
     }
 
     fn require_vp_workspace(&self) -> Result<Workspace, (String, String)> {
@@ -1875,7 +1806,7 @@ impl State {
             .ok_or_else(|| ("no_workspace".to_owned(), "no workspace is open".to_owned()))
     }
 
-    pub fn info_start_vp_input(&self, input: &VpStartInput) -> JsonReportResultJs {
+    pub fn info_start_vp_input(&self, input: &VpStartInput) -> VpSessionResultJs {
         let rule_set = match input
             .rule_set
             .as_deref()
@@ -1884,17 +1815,17 @@ impl State {
         {
             Some(raw) => match BoardRuleSet::from_str(raw) {
                 Ok(r) => r,
-                Err(e) => return err_json(info_err_code(&e), e.to_string()),
+                Err(e) => return VpSessionResultJs::err(info_err_code(&e), e.to_string()),
             },
             None => BoardRuleSet::Original,
         };
         let ws = match self.require_vp_workspace() {
             Ok(w) => w,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpSessionResultJs::err(code, msg),
         };
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpSessionResultJs::err(code, msg),
         };
         match crate::vp_store::start_vp(
             &ws,
@@ -1904,20 +1835,22 @@ impl State {
             input.apply_freeze,
             rule_set,
         ) {
-            Ok(session) => ok_json(&session),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(session) => VpSessionResultJs::ok(VpSessionJs::from(session)),
+            Err((code, msg)) => VpSessionResultJs::err(code, msg),
         }
     }
 
-    pub fn info_get_vp_session(&self, session_id: &str) -> JsonReportResultJs {
+    pub fn info_get_vp_session(&self, session_id: &str) -> VpSessionResultJs {
         let ws = match self.require_vp_workspace() {
             Ok(w) => w,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpSessionResultJs::err(code, msg),
         };
         match crate::vp_store::get_vp_session(&ws, session_id) {
-            Ok(Some(session)) => ok_json(&session),
-            Ok(None) => err_json("not_found", format!("VP session not found: {session_id}")),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(Some(session)) => VpSessionResultJs::ok(VpSessionJs::from(session)),
+            Ok(None) => {
+                VpSessionResultJs::err("not_found", format!("VP session not found: {session_id}"))
+            }
+            Err((code, msg)) => VpSessionResultJs::err(code, msg),
         }
     }
 
@@ -1925,26 +1858,28 @@ impl State {
         &self,
         contest_id: Option<&str>,
         limit: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> VpSessionsResultJs {
         let ws = match self.require_vp_workspace() {
             Ok(w) => w,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpSessionsResultJs::err(code, msg),
         };
         let cid = contest_id.map(str::trim).filter(|s| !s.is_empty());
         match crate::vp_store::list_vp_sessions(&ws, cid, limit.map(|v| v as usize)) {
-            Ok(sessions) => ok_json(&sessions),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(sessions) => {
+                VpSessionsResultJs::ok(sessions.into_iter().map(VpSessionJs::from).collect())
+            }
+            Err((code, msg)) => VpSessionsResultJs::err(code, msg),
         }
     }
 
-    pub fn info_list_vp_runs(&self, session_id: &str) -> JsonReportResultJs {
+    pub fn info_list_vp_runs(&self, session_id: &str) -> VpRunsResultJs {
         let ws = match self.require_vp_workspace() {
             Ok(w) => w,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpRunsResultJs::err(code, msg),
         };
         match crate::vp_store::list_vp_runs(&ws, session_id) {
-            Ok(runs) => ok_json(&runs),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(runs) => VpRunsResultJs::ok(runs.into_iter().map(VpRunJs::from).collect()),
+            Err((code, msg)) => VpRunsResultJs::err(code, msg),
         }
     }
 
@@ -1952,39 +1887,31 @@ impl State {
         &self,
         session_id: &str,
         elapsed_seconds: u64,
-    ) -> JsonReportResultJs {
+    ) -> VpSessionResultJs {
         let ws = match self.require_vp_workspace() {
             Ok(w) => w,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpSessionResultJs::err(code, msg),
         };
         match crate::vp_store::update_vp_elapsed(&ws, session_id, elapsed_seconds) {
-            Ok(session) => ok_json(&session),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(session) => VpSessionResultJs::ok(VpSessionJs::from(session)),
+            Err((code, msg)) => VpSessionResultJs::err(code, msg),
         }
     }
 
     pub fn info_update_vp_settings(
         &self,
         session_id: &str,
-        patch_json: &str,
-    ) -> JsonReportResultJs {
-        let patch: VpSettingsPatch = match serde_json::from_str(patch_json) {
-            Ok(v) => v,
-            Err(e) => {
-                return err_json(
-                    "invalid_arguments",
-                    format!("invalid VP settings patch JSON: {e}"),
-                );
-            }
-        };
-        self.info_update_vp_settings_input(session_id, &patch)
+        patch: &VpSettingsPatchJs,
+    ) -> VpSessionResultJs {
+        let core_patch = VpSettingsPatch::from(patch);
+        self.info_update_vp_settings_input(session_id, &core_patch)
     }
 
     pub fn info_update_vp_settings_input(
         &self,
         session_id: &str,
         patch: &VpSettingsPatch,
-    ) -> JsonReportResultJs {
+    ) -> VpSessionResultJs {
         let rule_set = match patch
             .rule_set
             .as_deref()
@@ -1993,13 +1920,13 @@ impl State {
         {
             Some(raw) => match BoardRuleSet::from_str(raw) {
                 Ok(r) => Some(r),
-                Err(e) => return err_json(info_err_code(&e), e.to_string()),
+                Err(e) => return VpSessionResultJs::err(info_err_code(&e), e.to_string()),
             },
             None => None,
         };
         let ws = match self.require_vp_workspace() {
             Ok(w) => w,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpSessionResultJs::err(code, msg),
         };
         match crate::vp_store::update_vp_settings(
             &ws,
@@ -2008,36 +1935,24 @@ impl State {
             rule_set,
             patch.team_name.as_deref(),
         ) {
-            Ok(session) => ok_json(&session),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(session) => VpSessionResultJs::ok(VpSessionJs::from(session)),
+            Err((code, msg)) => VpSessionResultJs::err(code, msg),
         }
     }
 
-    pub fn info_add_vp_run(&self, session_id: &str, input_json: &str) -> JsonReportResultJs {
-        let input: VpAddRunInput = match serde_json::from_str(input_json) {
-            Ok(v) => v,
-            Err(e) => {
-                return err_json(
-                    "invalid_arguments",
-                    format!("invalid VP run input JSON: {e}"),
-                );
-            }
-        };
-        self.info_add_vp_run_input(session_id, &input)
+    pub fn info_add_vp_run(&self, session_id: &str, input: &VpAddRunInputJs) -> VpRunResultJs {
+        let core_input = VpAddRunInput::from(input);
+        self.info_add_vp_run_input(session_id, &core_input)
     }
 
-    pub fn info_add_vp_run_input(
-        &self,
-        session_id: &str,
-        input: &VpAddRunInput,
-    ) -> JsonReportResultJs {
+    pub fn info_add_vp_run_input(&self, session_id: &str, input: &VpAddRunInput) -> VpRunResultJs {
         let status = match BoardRunStatus::from_str(&input.status) {
             Ok(s) => s,
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+            Err(e) => return VpRunResultJs::err(info_err_code(&e), e.to_string()),
         };
         let ws = match self.require_vp_workspace() {
             Ok(w) => w,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpRunResultJs::err(code, msg),
         };
         let problem_index = match input.problem_index {
             Some(idx) => idx,
@@ -2048,7 +1963,7 @@ impl State {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                 else {
-                    return err_json(
+                    return VpRunResultJs::err(
                         "invalid_arguments",
                         "either 'problem_index' or 'problem_label' is required",
                     );
@@ -2056,31 +1971,31 @@ impl State {
                 let session = match crate::vp_store::get_vp_session(&ws, session_id) {
                     Ok(Some(s)) => s,
                     Ok(None) => {
-                        return err_json(
+                        return VpRunResultJs::err(
                             "not_found",
                             format!("VP session not found: {session_id}"),
                         );
                     }
-                    Err((code, msg)) => return err_json(code, msg),
+                    Err((code, msg)) => return VpRunResultJs::err(code, msg),
                 };
                 let (_, svc) = match self.open_info_service() {
                     Ok(pair) => pair,
-                    Err((code, msg)) => return err_json(code, msg),
+                    Err((code, msg)) => return VpRunResultJs::err(code, msg),
                 };
                 let summary = match svc.get_board_contest_meta(&session.contest_id) {
                     Ok(Some(m)) => m,
                     Ok(None) => {
-                        return err_json(
+                        return VpRunResultJs::err(
                             "not_found",
                             format!("board contest not found: {}", session.contest_id),
                         );
                     }
-                    Err(e) => return err_json(info_err_code(&e), e.to_string()),
+                    Err(e) => return VpRunResultJs::err(info_err_code(&e), e.to_string()),
                 };
                 match summary.meta.resolve_problem_index(label) {
                     Some(idx) => idx,
                     None => {
-                        return err_json(
+                        return VpRunResultJs::err(
                             "validation",
                             format!("unknown problem label '{label}' for contest {}", summary.id),
                         );
@@ -2097,29 +2012,21 @@ impl State {
             input.source.as_deref(),
             input.external_run_id.as_deref(),
         ) {
-            Ok(run) => ok_json(&run),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(run) => VpRunResultJs::ok(VpRunJs::from(run)),
+            Err((code, msg)) => VpRunResultJs::err(code, msg),
         }
     }
 
-    pub fn info_update_vp_run(&self, run_id: &str, patch_json: &str) -> JsonReportResultJs {
-        let patch: VpUpdateRunPatch = match serde_json::from_str(patch_json) {
-            Ok(v) => v,
-            Err(e) => {
-                return err_json(
-                    "invalid_arguments",
-                    format!("invalid VP run patch JSON: {e}"),
-                );
-            }
-        };
-        self.info_update_vp_run_input(run_id, &patch)
+    pub fn info_update_vp_run(&self, run_id: &str, patch: &VpUpdateRunPatchJs) -> VpRunResultJs {
+        let core_patch = VpUpdateRunPatch::from(patch);
+        self.info_update_vp_run_input(run_id, &core_patch)
     }
 
     pub fn info_update_vp_run_input(
         &self,
         run_id: &str,
         patch: &VpUpdateRunPatch,
-    ) -> JsonReportResultJs {
+    ) -> VpRunResultJs {
         let status = match patch
             .status
             .as_deref()
@@ -2128,13 +2035,13 @@ impl State {
         {
             Some(raw) => match BoardRunStatus::from_str(raw) {
                 Ok(s) => Some(s),
-                Err(e) => return err_json(info_err_code(&e), e.to_string()),
+                Err(e) => return VpRunResultJs::err(info_err_code(&e), e.to_string()),
             },
             None => None,
         };
         let ws = match self.require_vp_workspace() {
             Ok(w) => w,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpRunResultJs::err(code, msg),
         };
         match crate::vp_store::update_vp_run(
             &ws,
@@ -2143,8 +2050,8 @@ impl State {
             patch.timestamp_seconds,
             status,
         ) {
-            Ok(run) => ok_json(&run),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(run) => VpRunResultJs::ok(VpRunJs::from(run)),
+            Err((code, msg)) => VpRunResultJs::err(code, msg),
         }
     }
 
@@ -2166,7 +2073,7 @@ impl State {
         group_filter: Option<&str>,
         team_query: Option<&str>,
         org_query: Option<&str>,
-    ) -> JsonReportResultJs {
+    ) -> BoardStandingsResultJs {
         self.info_compute_vp_standings_with_host(
             session_id,
             group_filter,
@@ -2185,21 +2092,24 @@ impl State {
         org_query: Option<&str>,
         http_client: Arc<dyn HttpClient>,
         credentials: Arc<dyn CredentialStore>,
-    ) -> JsonReportResultJs {
+    ) -> BoardStandingsResultJs {
         let ws = match self.require_vp_workspace() {
             Ok(w) => w,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return BoardStandingsResultJs::err(code, msg),
         };
         let (dir, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return BoardStandingsResultJs::err(code, msg),
         };
         let session = match crate::vp_store::get_vp_session(&ws, session_id) {
             Ok(Some(s)) => s,
             Ok(None) => {
-                return err_json("not_found", format!("VP session not found: {session_id}"));
+                return BoardStandingsResultJs::err(
+                    "not_found",
+                    format!("VP session not found: {session_id}"),
+                );
             }
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return BoardStandingsResultJs::err(code, msg),
         };
         let pm = PluginManager::new(dir);
         let data = match ensure_board_contest_data_loaded_with_host(
@@ -2211,7 +2121,7 @@ impl State {
             credentials,
         ) {
             Ok(d) => d,
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+            Err(e) => return BoardStandingsResultJs::err(info_err_code(&e), e.to_string()),
         };
         match crate::vp_store::compute_vp_standings_with_data(
             &ws,
@@ -2221,8 +2131,8 @@ impl State {
             team_query.map(str::trim).filter(|s| !s.is_empty()),
             org_query.map(str::trim).filter(|s| !s.is_empty()),
         ) {
-            Ok(standings) => ok_json(&standings),
-            Err((code, msg)) => err_json(code, msg),
+            Ok(standings) => BoardStandingsResultJs::ok(BoardStandingsJs::from(standings)),
+            Err((code, msg)) => BoardStandingsResultJs::err(code, msg),
         }
     }
 
@@ -2230,7 +2140,7 @@ impl State {
         &self,
         session_id: &str,
         elapsed_seconds: Option<u64>,
-    ) -> JsonReportResultJs {
+    ) -> VpFinishSummaryResultJs {
         self.info_finish_vp_with_host(
             session_id,
             elapsed_seconds,
@@ -2245,21 +2155,24 @@ impl State {
         elapsed_seconds: Option<u64>,
         http_client: Arc<dyn HttpClient>,
         credentials: Arc<dyn CredentialStore>,
-    ) -> JsonReportResultJs {
+    ) -> VpFinishSummaryResultJs {
         let ws = match self.require_vp_workspace() {
             Ok(w) => w,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpFinishSummaryResultJs::err(code, msg),
         };
         let (dir, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpFinishSummaryResultJs::err(code, msg),
         };
         let session = match crate::vp_store::get_vp_session(&ws, session_id) {
             Ok(Some(s)) => s,
             Ok(None) => {
-                return err_json("not_found", format!("VP session not found: {session_id}"));
+                return VpFinishSummaryResultJs::err(
+                    "not_found",
+                    format!("VP session not found: {session_id}"),
+                );
             }
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return VpFinishSummaryResultJs::err(code, msg),
         };
         let pm = PluginManager::new(dir);
         let data = match ensure_board_contest_data_loaded_with_host(
@@ -2271,14 +2184,14 @@ impl State {
             credentials,
         ) {
             Ok(d) => d,
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+            Err(e) => return VpFinishSummaryResultJs::err(info_err_code(&e), e.to_string()),
         };
         match crate::vp_store::finish_vp_with_data(&ws, session_id, elapsed_seconds, &data) {
             Ok(summary) => {
                 self.record_vp_acs_silently(&svc, session_id);
-                ok_json(&summary)
+                VpFinishSummaryResultJs::ok(VpFinishSummaryJs::from(summary))
             }
-            Err((code, msg)) => err_json(code, msg),
+            Err((code, msg)) => VpFinishSummaryResultJs::err(code, msg),
         }
     }
 
@@ -2300,62 +2213,74 @@ impl State {
 
     /// Progress of the wiki sync running now (mount, import, relocate, sync): `{ active, done,
     /// total }`, polled by the desktop's progress toast.
-    pub fn info_wiki_progress(&self) -> JsonReportResultJs {
+    pub fn info_wiki_progress(&self) -> WikiProgressJs {
         let slot = *WIKI_PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
         match slot {
-            Some((done, total)) => {
-                ok_json(&json!({ "active": true, "done": done, "total": total }))
-            }
-            None => ok_json(&json!({ "active": false, "done": 0, "total": 0 })),
+            Some((done, total)) => WikiProgressJs {
+                active: true,
+                done: u32::try_from(done).unwrap_or(u32::MAX),
+                total: u32::try_from(total).unwrap_or(u32::MAX),
+            },
+            None => WikiProgressJs {
+                active: false,
+                done: 0,
+                total: 0,
+            },
         }
     }
 
-    pub fn info_wiki_relocate_pack(&self, pack_id: &str, path: &str) -> JsonReportResultJs {
+    pub fn info_wiki_relocate_pack(&self, pack_id: &str, path: &str) -> WikiPackActionResultJs {
         let (_, mut svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiPackActionResultJs::err(code, msg),
         };
         let _guard = attach_wiki_progress(&mut svc);
         match svc.wiki_relocate_pack(pack_id, Path::new(path)) {
-            Ok((pack, report)) => ok_json(&json!({ "pack": pack, "report": report })),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok((pack, report)) => {
+                WikiPackActionResultJs::ok(WikiPackJs::from(pack), WikiSyncReportJs::from(report))
+            }
+            Err(e) => WikiPackActionResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_wiki_list_packs(&self) -> JsonReportResultJs {
+    pub fn info_wiki_list_packs(&self) -> WikiPacksResultJs {
         let (dir, mut svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiPacksResultJs::err(code, msg),
         };
         let pm = PluginManager::new(&dir);
         let _ = sync_knowledge_packs_into_info_service(&pm, &mut svc);
         match svc.wiki_list_packs() {
-            Ok(packs) => ok_json(&packs),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(packs) => WikiPacksResultJs::ok(packs.into_iter().map(WikiPackJs::from).collect()),
+            Err(e) => WikiPacksResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_wiki_mount_local(&self, path: &str, name: Option<&str>) -> JsonReportResultJs {
+    pub fn info_wiki_mount_local(&self, path: &str, name: Option<&str>) -> WikiPackActionResultJs {
         let (_, mut svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiPackActionResultJs::err(code, msg),
         };
         let _guard = attach_wiki_progress(&mut svc);
         match svc.wiki_mount_local(Path::new(path), name) {
-            Ok((pack, report)) => ok_json(&json!({ "pack": pack, "report": report })),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok((pack, report)) => {
+                WikiPackActionResultJs::ok(WikiPackJs::from(pack), WikiSyncReportJs::from(report))
+            }
+            Err(e) => WikiPackActionResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_wiki_import_kpack(&self, path: &str) -> JsonReportResultJs {
+    pub fn info_wiki_import_kpack(&self, path: &str) -> WikiPackActionResultJs {
         let (_, mut svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiPackActionResultJs::err(code, msg),
         };
         let _guard = attach_wiki_progress(&mut svc);
         match svc.wiki_import_kpack(Path::new(path)) {
-            Ok((pack, report)) => ok_json(&json!({ "pack": pack, "report": report })),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok((pack, report)) => {
+                WikiPackActionResultJs::ok(WikiPackJs::from(pack), WikiSyncReportJs::from(report))
+            }
+            Err(e) => WikiPackActionResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -2371,70 +2296,73 @@ impl State {
         }
     }
 
-    pub fn info_wiki_sync(&self, pack_id: Option<&str>) -> JsonReportResultJs {
+    pub fn info_wiki_sync(&self, pack_id: Option<&str>) -> WikiSyncResultJs {
         let (dir, mut svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiSyncResultJs::err(code, msg),
         };
         let pm = PluginManager::new(&dir);
         let _ = sync_knowledge_packs_into_info_service(&pm, &mut svc);
         let target = pack_id.map(str::trim).filter(|s| !s.is_empty());
         let _guard = attach_wiki_progress(&mut svc);
         match svc.wiki_sync(target, false) {
-            Ok(reports) => ok_json(&reports),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(reports) => {
+                WikiSyncResultJs::ok(reports.into_iter().map(WikiSyncReportJs::from).collect())
+            }
+            Err(e) => WikiSyncResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_wiki_get_nav(&self, pack_id: &str) -> JsonReportResultJs {
+    pub fn info_wiki_get_nav(&self, pack_id: &str) -> WikiNavResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiNavResultJs::err(code, msg),
         };
         match svc.wiki_get_pack_nav(pack_id) {
-            Ok(nodes) => ok_json(&nodes),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(nodes) => WikiNavResultJs::ok(nodes.into_iter().map(WikiNavNodeJs::from).collect()),
+            Err(e) => WikiNavResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_wiki_get_doc(&self, doc_uid: &str) -> JsonReportResultJs {
+    pub fn info_wiki_get_doc(&self, doc_uid: &str) -> WikiDocResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiDocResultJs::err(code, msg),
         };
         match svc.wiki_get_doc(doc_uid) {
-            Ok(doc) => ok_json(&doc),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(doc) => WikiDocResultJs::ok(WikiDocJs::from(doc)),
+            Err(e) => WikiDocResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_wiki_resolve_path(&self, pack_id: &str, rel_path: &str) -> JsonReportResultJs {
+    pub fn info_wiki_resolve_path(&self, pack_id: &str, rel_path: &str) -> WikiResolvePathResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiResolvePathResultJs::err(code, msg),
         };
         match svc.wiki_resolve_doc_by_path(pack_id, rel_path) {
-            Ok(doc_uid) => ok_json(&json!({ "doc_uid": doc_uid })),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(doc_uid) => WikiResolvePathResultJs::ok(doc_uid),
+            Err(e) => WikiResolvePathResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_wiki_read_asset(&self, pack_id: &str, rel_path: &str) -> JsonReportResultJs {
+    pub fn info_wiki_read_asset(&self, pack_id: &str, rel_path: &str) -> WikiAssetResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiAssetResultJs::err(code, msg),
         };
         match svc.wiki_read_asset(pack_id, rel_path) {
             Ok(asset) => {
                 let b64 = base64::engine::general_purpose::STANDARD.encode(&asset.bytes);
-                ok_json(&json!({
-                    "pack_id": asset.pack_id,
-                    "rel_path": asset.rel_path,
-                    "mime_type": asset.mime_type,
-                    "base64": b64,
-                }))
+                WikiAssetResultJs::ok(WikiAssetPayloadJs {
+                    pack_id: asset.pack_id,
+                    rel_path: asset.rel_path,
+                    mime_type: asset.mime_type,
+                    data_uri: None,
+                    base64: Some(b64),
+                })
             }
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Err(e) => WikiAssetResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
@@ -2444,10 +2372,10 @@ impl State {
         pack_id: Option<&str>,
         skill_node_id: Option<&str>,
         limit: Option<usize>,
-    ) -> JsonReportResultJs {
+    ) -> WikiSearchResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiSearchResultJs::err(code, msg),
         };
         let q = WikiSearchQuery {
             query: query.to_owned(),
@@ -2462,19 +2390,21 @@ impl State {
             limit,
         };
         match svc.wiki_search(&q) {
-            Ok(hits) => ok_json(&hits),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(hits) => {
+                WikiSearchResultJs::ok(hits.into_iter().map(WikiSearchHitJs::from).collect())
+            }
+            Err(e) => WikiSearchResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
-    pub fn info_wiki_resolve_skill(&self, skill_node_id: &str) -> JsonReportResultJs {
+    pub fn info_wiki_resolve_skill(&self, skill_node_id: &str) -> WikiSkillResolutionResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiSkillResolutionResultJs::err(code, msg),
         };
         let res = match svc.wiki_resolve_skill(skill_node_id) {
             Ok(r) => r,
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+            Err(e) => return WikiSkillResolutionResultJs::err(info_err_code(&e), e.to_string()),
         };
 
         let ws = {
@@ -2482,9 +2412,9 @@ impl State {
             core.workspace.clone()
         };
 
-        let mut proficiency: Option<u8> = None;
+        let mut proficiency: Option<u32> = None;
         let mut level: Option<String> = None;
-        let mut skill_name: Option<xcpc_domain::LocalizedText> = None;
+        let mut skill_name: Option<LocalizedTextJs> = None;
         let mut node_tags: Vec<String> = Vec::new();
         let mut verified_slugs: HashSet<String> = HashSet::new();
 
@@ -2492,40 +2422,51 @@ impl State {
             && let Ok(prog) = self.compute_current_progression(None)
             && let Some(node) = prog.nodes.iter().find(|n| n.id == skill_node_id)
         {
-            proficiency = Some(node.proficiency);
+            proficiency = Some(u32::from(node.proficiency));
             level = Some(format!("{:?}", node.level).to_ascii_lowercase());
-            skill_name = Some(node.name.clone());
+            skill_name = Some(LocalizedTextJs::from(node.name.clone()));
             node_tags = node.tags.clone();
             for vs in &node.verified_snippets {
                 verified_slugs.insert(vs.slug.clone());
             }
         }
 
-        let snippets = ws
+        let snippets: Vec<WikiSkillSnippetJs> = ws
             .as_ref()
             .map(|w| {
                 find_workspace_snippets_for_skill(w, skill_node_id, &node_tags, &verified_slugs)
+                    .into_iter()
+                    .filter_map(|v| {
+                        let obj = v.as_object()?;
+                        Some(WikiSkillSnippetJs {
+                            slug: obj.get("slug")?.as_str()?.to_owned(),
+                            title: obj.get("title")?.as_str()?.to_owned(),
+                            path: obj.get("path")?.as_str()?.to_owned(),
+                            verified: obj.get("verified")?.as_bool().unwrap_or(false),
+                        })
+                    })
+                    .collect()
             })
             .unwrap_or_default();
 
-        ok_json(&json!({
-            "skill_node_id": res.skill_node_id,
-            "docs": res.docs,
-            "proficiency": proficiency,
-            "level": level,
-            "skill_name": skill_name,
-            "snippets": snippets,
-        }))
+        WikiSkillResolutionResultJs::ok(WikiSkillResolutionJs {
+            skill_node_id: res.skill_node_id,
+            docs: res.docs.into_iter().map(WikiDocTocJs::from).collect(),
+            proficiency,
+            level,
+            skill_name,
+            snippets,
+        })
     }
 
-    pub fn info_wiki_get_skill_links_for_doc(&self, doc_uid: &str) -> JsonReportResultJs {
+    pub fn info_wiki_get_skill_links_for_doc(&self, doc_uid: &str) -> WikiSkillLinksResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiSkillLinksResultJs::err(code, msg),
         };
         let links = match svc.wiki_get_skill_links_for_doc(doc_uid) {
             Ok(l) => l,
-            Err(e) => return err_json(info_err_code(&e), e.to_string()),
+            Err(e) => return WikiSkillLinksResultJs::err(info_err_code(&e), e.to_string()),
         };
 
         let ws_open = self.session.core.lock().unwrap().workspace.is_some();
@@ -2544,22 +2485,20 @@ impl State {
             HashMap::new()
         };
 
-        let enriched: Vec<Value> = links
+        let enriched: Vec<SkillWikiLinkJs> = links
             .into_iter()
             .map(|link| {
-                let mut val = serde_json::to_value(&link).unwrap_or_else(|_| json!({}));
-                if let Some((prof, lvl, name)) = prog_nodes.get(&link.skill_node_id)
-                    && let Some(obj) = val.as_object_mut()
-                {
-                    obj.insert("proficiency".to_owned(), json!(prof));
-                    obj.insert("level".to_owned(), json!(lvl));
-                    obj.insert("skill_name".to_owned(), json!(name));
+                let mut dto = SkillWikiLinkJs::from(link);
+                if let Some((prof, lvl, name)) = prog_nodes.get(&dto.skill_node_id) {
+                    dto.proficiency = Some(u32::from(*prof));
+                    dto.level = Some(lvl.clone());
+                    dto.skill_name = Some(LocalizedTextJs::from(name.clone()));
                 }
-                val
+                dto
             })
             .collect();
 
-        ok_json(&enriched)
+        WikiSkillLinksResultJs::ok(enriched)
     }
 
     /// Manually link a skill node ID to a wiki document (`origin = "user"`).
@@ -2569,26 +2508,30 @@ impl State {
         doc_uid: &str,
         anchor_hint: Option<&str>,
         link_kind: Option<&str>,
-    ) -> JsonReportResultJs {
+    ) -> WikiSkillLinkResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiSkillLinkResultJs::err(code, msg),
         };
         match svc.wiki_link_skill(skill_node_id, doc_uid, anchor_hint, link_kind) {
-            Ok(link) => ok_json(&json!({ "link": link })),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(link) => WikiSkillLinkResultJs::ok(SkillWikiLinkJs::from(link)),
+            Err(e) => WikiSkillLinkResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 
     /// Remove a user-created skill-to-wiki link (`origin = "user"`).
-    pub fn info_wiki_unlink_skill(&self, skill_node_id: &str, doc_uid: &str) -> JsonReportResultJs {
+    pub fn info_wiki_unlink_skill(
+        &self,
+        skill_node_id: &str,
+        doc_uid: &str,
+    ) -> WikiUnlinkSkillResultJs {
         let (_, svc) = match self.open_info_service() {
             Ok(pair) => pair,
-            Err((code, msg)) => return err_json(code, msg),
+            Err((code, msg)) => return WikiUnlinkSkillResultJs::err(code, msg),
         };
         match svc.wiki_unlink_skill(skill_node_id, doc_uid) {
-            Ok(deleted) => ok_json(&json!({ "deleted": deleted })),
-            Err(e) => err_json(info_err_code(&e), e.to_string()),
+            Ok(deleted) => WikiUnlinkSkillResultJs::ok(deleted),
+            Err(e) => WikiUnlinkSkillResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 }
@@ -2815,7 +2758,6 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
-    use serde_json::Value;
     use xcpc_plugin::{MemoryCredentialStore, MockHttpClient};
 
     use crate::AppController;
@@ -2936,73 +2878,56 @@ summary = "td:nth-child(3)"
         // Declarative nav pack & declarative feed should be auto-registered & enabled (no pending_trust).
         let sources_res = ctrl.info_list_sources(None, false);
         assert!(sources_res.ok, "{:?}", sources_res.error);
-        let sources: Vec<Value> =
-            serde_json::from_str(sources_res.report_json.as_deref().unwrap()).unwrap();
+        let sources = sources_res.sources;
         assert!(sources.iter().any(|s| {
-            s["id"] == "plugin:decl-info-pack/starter"
-                && s["kind"] == "plugin_nav"
-                && s["enabled"] == true
+            s.id == "plugin:decl-info-pack/starter" && s.kind.as_str() == "plugin_nav" && s.enabled
         }));
         assert!(sources.iter().any(|s| {
-            s["id"] == "plugin:decl-info-pack/ccpc-news"
-                && s["kind"] == "declarative_feed"
-                && s["enabled"] == true
+            s.id == "plugin:decl-info-pack/ccpc-news"
+                && s.kind.as_str() == "declarative_feed"
+                && s.enabled
         }));
 
         // Nav entries from declarative nav pack are immediately available.
         let nav_res = ctrl.info_list_nav(None, None, false);
         assert!(nav_res.ok);
-        let nav: Value = serde_json::from_str(nav_res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(nav["categories"][0]["entries"][0]["title"], "Codeforces");
+        let nav = nav_res.nav.unwrap();
+        assert_eq!(nav.categories[0].entries[0].title, "Codeforces");
 
         // Sync declarative feed against loopback HTTP server.
         let sync_res = ctrl.info_sync(Some("plugin:decl-info-pack/ccpc-news".to_owned()), true);
         assert!(sync_res.ok, "{:?}", sync_res.error);
-        let results: Vec<Value> =
-            serde_json::from_str(sync_res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(results[0]["status"], "updated");
-        assert_eq!(results[0]["items_upserted"], 1);
+        let results = sync_res.results;
+        assert_eq!(results[0].status.as_str(), "updated");
+        assert_eq!(results[0].items_upserted, 1);
         let _ = server.join();
 
         let items_res =
             ctrl.info_list_items(None, false, false, Some("CCPC".to_owned()), None, None);
         assert!(items_res.ok);
-        let items: Vec<Value> =
-            serde_json::from_str(items_res.report_json.as_deref().unwrap()).unwrap();
+        let items = items_res.items;
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["title"], "CCPC Final Notice");
+        assert_eq!(items[0].title, "CCPC Final Notice");
 
         // Disabling plugin marks its info sources as enabled = false.
         let dis = ctrl.state.set_plugin_enabled("decl-info-pack", false);
         assert!(dis.ok);
-        let after_dis: Vec<Value> = serde_json::from_str(
-            ctrl.info_list_sources(None, false)
-                .report_json
-                .as_deref()
-                .unwrap(),
-        )
-        .unwrap();
+        let after_dis = ctrl.info_list_sources(None, false).sources;
         assert!(
             after_dis
                 .iter()
-                .filter(|s| s["plugin_id"] == "decl-info-pack")
-                .all(|s| s["enabled"] == false)
+                .filter(|s| s.plugin_id.as_deref() == Some("decl-info-pack"))
+                .all(|s| !s.enabled)
         );
 
         // Uninstalling cleans up plugin sources.
         let uninst = ctrl.uninstall_plugin("decl-info-pack".to_owned());
         assert!(uninst.ok);
-        let after_uninst: Vec<Value> = serde_json::from_str(
-            ctrl.info_list_sources(None, false)
-                .report_json
-                .as_deref()
-                .unwrap(),
-        )
-        .unwrap();
+        let after_uninst = ctrl.info_list_sources(None, false).sources;
         assert!(
             after_uninst
                 .iter()
-                .all(|s| s["plugin_id"] != "decl-info-pack")
+                .all(|s| s.plugin_id.as_deref() != Some("decl-info-pack"))
         );
 
         let _ = std::fs::remove_dir_all(&data_dir);
@@ -3081,18 +3006,12 @@ module.exports = { fetchInfoFeed, fetchInfoNav };
         assert!(install.ok, "install failed: {:?}", install.error);
 
         // Plugin declares domains => pending_trust = true => sources are disabled until trusted.
-        let before_trust: Vec<Value> = serde_json::from_str(
-            ctrl.info_list_sources(None, false)
-                .report_json
-                .as_deref()
-                .unwrap(),
-        )
-        .unwrap();
+        let before_trust = ctrl.info_list_sources(None, false).sources;
         assert!(
             before_trust
                 .iter()
-                .filter(|s| s["plugin_id"] == "dyn-info-plugin")
-                .all(|s| s["enabled"] == false)
+                .filter(|s| s.plugin_id.as_deref() == Some("dyn-info-plugin"))
+                .all(|s| !s.enabled)
         );
 
         // Trust plugin => sources become enabled.
@@ -3111,72 +3030,52 @@ module.exports = { fetchInfoFeed, fetchInfoNav };
         );
         assert!(sync_res.ok, "{:?}", sync_res.error);
 
-        let items: Vec<Value> = serde_json::from_str(
-            ctrl.info_list_items(None, true, false, None, None, None)
-                .report_json
-                .as_deref()
-                .unwrap(),
-        )
-        .unwrap();
+        let items = ctrl
+            .info_list_items(None, true, false, None, None, None)
+            .items;
         assert_eq!(items.len(), 1);
-        let item_id = items[0]["id"].as_str().unwrap().to_owned();
+        let item_id = items[0].id.clone();
 
         // Mark item read.
         assert!(ctrl.info_mark_item_read(item_id, true).ok);
 
         // Dynamic nav entries should be ingested.
-        let nav: Value = serde_json::from_str(
-            ctrl.info_list_nav(None, None, false)
-                .report_json
-                .as_deref()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(nav["categories"][0]["entries"][0]["title"], "XCPC Board");
+        let nav = ctrl.info_list_nav(None, None, false).nav.unwrap();
+        assert_eq!(nav.categories[0].entries[0].title, "XCPC Board");
 
         // Custom nav & pin/unpin + OPML roundtrip.
-        let custom_res = ctrl.info_add_custom_nav(
-            serde_json::json!({
-                "title": "My Blog",
-                "url": "https://blog.example.com",
-                "description": "Notes",
-                "tags": ["blog"]
-            })
-            .to_string(),
-        );
+        let custom_res = ctrl.info_add_custom_nav(crate::CustomNavInputJs {
+            title: "My Blog".to_owned(),
+            url: Some("https://blog.example.com".to_owned()),
+            description: Some("Notes".to_owned()),
+            tags: vec!["blog".to_owned()],
+            ..Default::default()
+        });
         assert!(custom_res.ok, "{:?}", custom_res.error);
-        let custom: Value =
-            serde_json::from_str(custom_res.report_json.as_deref().unwrap()).unwrap();
-        let custom_id = custom["id"].as_str().unwrap().to_owned();
+        let custom = custom_res.entry.unwrap();
+        let custom_id = custom.id;
         assert!(ctrl.info_pin_nav(custom_id.clone()).ok);
-        let pinned_nav: Value = serde_json::from_str(
-            ctrl.info_list_nav(None, None, true)
-                .report_json
-                .as_deref()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(pinned_nav["pinned"].as_array().unwrap().len(), 1);
+        let pinned_nav = ctrl.info_list_nav(None, None, true).nav.unwrap();
+        assert_eq!(pinned_nav.pinned.len(), 1);
 
         // Update custom nav to add copy_value/meta/note/detail and clear url.
         let updated_res = ctrl.info_update_custom_nav(
             custom_id.clone(),
-            serde_json::json!({
-                "url": null,
-                "copy_value": "123456789",
-                "copy_label": "QQ 群",
-                "meta": "2026 赛季",
-                "note": "验证：学校+姓名",
-                "detail": "赛前通知群"
-            })
-            .to_string(),
+            crate::CustomNavPatchJs {
+                url: xcpc_domain::Patch::Clear,
+                copy_value: xcpc_domain::Patch::Set("123456789".to_owned()),
+                copy_label: xcpc_domain::Patch::Set("QQ 群".to_owned()),
+                meta: xcpc_domain::Patch::Set("2026 赛季".to_owned()),
+                note: xcpc_domain::Patch::Set("验证：学校+姓名".to_owned()),
+                detail: xcpc_domain::Patch::Set("赛前通知群".to_owned()),
+                ..Default::default()
+            },
         );
         assert!(updated_res.ok, "{:?}", updated_res.error);
-        let updated: Value =
-            serde_json::from_str(updated_res.report_json.as_deref().unwrap()).unwrap();
-        assert!(updated.get("url").is_none());
-        assert_eq!(updated["copy_value"], "123456789");
-        assert_eq!(updated["meta"], "2026 赛季");
+        let updated = updated_res.entry.unwrap();
+        assert!(updated.url.is_none());
+        assert_eq!(updated.copy_value.as_deref(), Some("123456789"));
+        assert_eq!(updated.meta.as_deref(), Some("2026 赛季"));
 
         assert!(ctrl.info_unpin_nav(custom_id.clone()).ok);
         assert!(ctrl.info_remove_custom_nav(custom_id).ok);
@@ -3192,7 +3091,7 @@ module.exports = { fetchInfoFeed, fetchInfoNav };
         let exp = ctrl.info_export_opml(None);
         assert!(exp.ok);
         assert!(
-            exp.markdown
+            exp.opml
                 .as_deref()
                 .unwrap()
                 .contains("https://codeforces.com/rss")
@@ -3260,35 +3159,36 @@ tags = ["icpc", "qq"]
 
         let nav_res = ctrl.info_list_nav(None, Some("987654321".to_owned()), false);
         assert!(nav_res.ok, "{:?}", nav_res.error);
-        let nav: Value = serde_json::from_str(nav_res.report_json.as_deref().unwrap()).unwrap();
-        let cat = &nav["categories"][0];
-        assert_eq!(cat["layout"], "table");
-        assert_eq!(cat["column_labels"]["copy"]["zh"], "群号");
-        assert_eq!(cat["column_labels"]["meta"]["en"], "Season");
-        let entry = &cat["entries"][0];
-        assert_eq!(entry["title"], "ICPC 南京站选手群");
-        assert!(entry.get("url").is_none());
-        assert_eq!(entry["copy_value"], "987654321");
-        assert_eq!(entry["copy_label"]["zh"], "QQ 群");
-        assert_eq!(entry["meta"]["zh"], "2026 秋季");
-        assert_eq!(entry["note"]["zh"], "学校+队名");
-        assert_eq!(entry["detail"]["zh"], "用于发布热身赛与正式赛通知");
+        let nav = nav_res.nav.unwrap();
+        let cat = &nav.categories[0];
+        assert_eq!(cat.layout.as_str(), "table");
+        fn loc_get<'a>(v: Option<&'a crate::LocalizedTextJs>, k: &str) -> Option<&'a str> {
+            match v {
+                Some(crate::LocalizedTextJs::Map(m)) => m.get(k).map(String::as_str),
+                _ => None,
+            }
+        }
+        let labels = cat.column_labels.as_ref().unwrap();
+        assert_eq!(loc_get(labels.copy.as_ref(), "zh"), Some("群号"));
+        assert_eq!(loc_get(labels.meta.as_ref(), "en"), Some("Season"));
+        let entry = &cat.entries[0];
+        assert_eq!(entry.title, "ICPC 南京站选手群");
+        assert!(entry.url.is_none());
+        assert_eq!(entry.copy_value.as_deref(), Some("987654321"));
+        assert_eq!(loc_get(entry.copy_label.as_ref(), "zh"), Some("QQ 群"));
+        assert_eq!(loc_get(entry.meta.as_ref(), "zh"), Some("2026 秋季"));
+        assert_eq!(loc_get(entry.note.as_ref(), "zh"), Some("学校+队名"));
+        assert_eq!(
+            loc_get(entry.detail.as_ref(), "zh"),
+            Some("用于发布热身赛与正式赛通知")
+        );
 
         // Search by meta should also match.
-        let by_meta: Value = serde_json::from_str(
-            ctrl.info_list_nav(None, Some("2026 秋季".to_owned()), false)
-                .report_json
-                .as_deref()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            by_meta["categories"][0]["entries"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
+        let by_meta = ctrl
+            .info_list_nav(None, Some("2026 秋季".to_owned()), false)
+            .nav
+            .unwrap();
+        assert_eq!(by_meta.categories[0].entries.len(), 1);
 
         let _ = std::fs::remove_dir_all(&data_dir);
         let _ = std::fs::remove_dir_all(&plugin_src);
@@ -3448,8 +3348,7 @@ module.exports = {{ fetchBoardIndex, fetchBoardContest }};
             None,
         );
         assert!(s1.ok, "{:?}", s1.error);
-        let s1_val: Value = serde_json::from_str(s1.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(s1_val["kind"], "xcpcio_board");
+        assert_eq!(s1.source.unwrap().kind.as_str(), "xcpcio_board");
 
         let s2 = ctrl.info_add_board_source(
             "https://domjudge.example.com/api/v4".to_owned(),
@@ -3458,8 +3357,7 @@ module.exports = {{ fetchBoardIndex, fetchBoardContest }};
             None,
         );
         assert!(s2.ok, "{:?}", s2.error);
-        let s2_val: Value = serde_json::from_str(s2.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(s2_val["kind"], "clics_board");
+        assert_eq!(s2.source.unwrap().kind.as_str(), "clics_board");
 
         let s3 = ctrl.info_add_board_source(
             "https://cdn.example.com/2026.srk.json".to_owned(),
@@ -3468,28 +3366,25 @@ module.exports = {{ fetchBoardIndex, fetchBoardContest }};
             None,
         );
         assert!(s3.ok, "{:?}", s3.error);
-        let s3_val: Value = serde_json::from_str(s3.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(s3_val["kind"], "srk_board");
+        assert_eq!(s3.source.unwrap().kind.as_str(), "srk_board");
 
         // 2. Local import + standings + timeline.
         let imp = ctrl.info_import_local_board(srk_file.to_str().unwrap().to_owned());
         assert!(imp.ok, "{:?}", imp.error);
-        let imp_val: Value = serde_json::from_str(imp.report_json.as_deref().unwrap()).unwrap();
-        let local_cid = imp_val["id"].as_str().unwrap().to_owned();
-        assert_eq!(imp_val["is_cached"], true);
+        let imp_board = imp.contest.unwrap();
+        let local_cid = imp_board.id;
+        assert!(imp_board.is_cached);
 
         let standings_res =
             ctrl.info_get_board_standings(local_cid.clone(), None, false, None, None, None, None);
         assert!(standings_res.ok, "{:?}", standings_res.error);
-        let st: Value =
-            serde_json::from_str(standings_res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(st["total_teams"], 3);
-        assert_eq!(st["rows"][0]["team_name"], "Alpha");
+        let st = standings_res.standings.unwrap();
+        assert_eq!(st.total_teams, 3);
+        assert_eq!(st.rows[0].team_name, "Alpha");
 
         let tl_res = ctrl.info_get_board_team_timeline(local_cid, "t1".to_owned(), None, false);
         assert!(tl_res.ok, "{:?}", tl_res.error);
-        let tl: Vec<Value> = serde_json::from_str(tl_res.report_json.as_deref().unwrap()).unwrap();
-        assert!(!tl.is_empty());
+        assert!(!tl_res.entries.is_empty());
 
         // 3. Install & trust plugin board source, sync index, lazy-load both contests.
         assert!(ctrl.state.install_plugin_from_path(&plugin_src, false).ok);
@@ -3517,10 +3412,9 @@ module.exports = {{ fetchBoardIndex, fetchBoardContest }};
             None,
         );
         assert!(boards_res.ok, "{:?}", boards_res.error);
-        let boards: Vec<Value> =
-            serde_json::from_str(boards_res.report_json.as_deref().unwrap()).unwrap();
+        let boards = boards_res.contests;
         assert_eq!(boards.len(), 2);
-        assert!(boards.iter().all(|b| b["is_cached"] == false));
+        assert!(boards.iter().all(|b| !b.is_cached));
 
         // 3a. Lazy-load plugin-protocol contest via fetchBoardContest.
         let p_st_res = ctrl.state.info_get_board_standings_with_host(
@@ -3539,10 +3433,10 @@ module.exports = {{ fetchBoardIndex, fetchBoardContest }};
             Arc::new(MemoryCredentialStore::default()),
         );
         assert!(p_st_res.ok, "{:?}", p_st_res.error);
-        let p_st: Value = serde_json::from_str(p_st_res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(p_st["total_teams"], 2);
-        assert_eq!(p_st["rows"][0]["team_name"], "PluginTeamA");
-        assert_eq!(p_st["rule_set"], "ccpc2026");
+        let p_st = p_st_res.standings.unwrap();
+        assert_eq!(p_st.total_teams, 2);
+        assert_eq!(p_st.rows[0].team_name, "PluginTeamA");
+        assert_eq!(p_st.rule_set.as_str(), "ccpc2026");
 
         // 3b. Lazy-load SRK-protocol contest via direct loopback data_url.
         let srk_st_res = ctrl.info_get_board_standings(
@@ -3555,17 +3449,14 @@ module.exports = {{ fetchBoardIndex, fetchBoardContest }};
             None,
         );
         assert!(srk_st_res.ok, "{:?}", srk_st_res.error);
-        let srk_st: Value =
-            serde_json::from_str(srk_st_res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(srk_st["total_teams"], 3);
+        let srk_st = srk_st_res.standings.unwrap();
+        assert_eq!(srk_st.total_teams, 3);
         let _ = srk_server.join();
 
         // 4. Clear cache removes cached files.
         let cleared = ctrl.info_clear_board_cache();
         assert!(cleared.ok, "{:?}", cleared.error);
-        let cleared_val: Value =
-            serde_json::from_str(cleared.report_json.as_deref().unwrap()).unwrap();
-        assert!(cleared_val["removed"].as_u64().unwrap() >= 3);
+        assert!(cleared.removed >= 3);
 
         let _ = std::fs::remove_dir_all(&data_dir);
         let _ = std::fs::remove_dir_all(&plugin_src);
@@ -3852,49 +3743,38 @@ module.exports = {{ syncSummary, syncSubmissions }};
 
         let imp = ctrl.info_import_local_board(srk_file.to_str().unwrap().to_owned());
         assert!(imp.ok, "{:?}", imp.error);
-        let contest_id = serde_json::from_str::<Value>(imp.report_json.as_deref().unwrap())
-            .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let contest_id = imp.contest.unwrap().id;
 
         // 1. Start VP session.
-        let start_res = ctrl.info_start_vp(
-            serde_json::json!({
-                "contest_id": contest_id,
-                "team_name": "DreamTeam",
-                "apply_freeze": true,
-                "rule_set": "icpc"
-            })
-            .to_string(),
-        );
+        let start_res = ctrl.info_start_vp(crate::VpStartInputJs {
+            contest_id: contest_id.clone(),
+            team_name: "DreamTeam".to_owned(),
+            apply_freeze: Some(true),
+            rule_set: Some("icpc".to_owned()),
+        });
         assert!(start_res.ok, "{:?}", start_res.error);
-        let session_id = serde_json::from_str::<Value>(start_res.report_json.as_deref().unwrap())
-            .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let session_id = start_res.session.unwrap().id;
 
         // 2. Manual run add (by label), update, delete, elapsed & settings update.
         let add_run = ctrl.info_add_vp_run(
             session_id.clone(),
-            serde_json::json!({
-                "problem_label": "C",
-                "timestamp_seconds": 600,
-                "status": "WA"
-            })
-            .to_string(),
+            crate::VpAddRunInputJs {
+                problem_label: Some("C".to_owned()),
+                timestamp_seconds: 600.0,
+                status: "WA".to_owned(),
+                ..Default::default()
+            },
         );
         assert!(add_run.ok, "{:?}", add_run.error);
-        let run_id = serde_json::from_str::<Value>(add_run.report_json.as_deref().unwrap())
-            .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let run_id = add_run.run.unwrap().id;
 
         let upd_run = ctrl.info_update_vp_run(
             run_id.clone(),
-            serde_json::json!({ "status": "TLE", "timestamp_seconds": 720 }).to_string(),
+            crate::VpUpdateRunPatchJs {
+                status: Some("TLE".to_owned()),
+                timestamp_seconds: Some(720.0),
+                ..Default::default()
+            },
         );
         assert!(upd_run.ok, "{:?}", upd_run.error);
         assert!(ctrl.info_delete_vp_run(session_id.clone(), run_id).ok);
@@ -3902,30 +3782,36 @@ module.exports = {{ syncSummary, syncSubmissions }};
         assert!(ctrl.info_update_vp_elapsed(session_id.clone(), 2400).ok);
         let upd_set = ctrl.info_update_vp_settings(
             session_id.clone(),
-            serde_json::json!({ "rule_set": "ccpc2026" }).to_string(),
+            crate::VpSettingsPatchJs {
+                rule_set: Some("ccpc2026".to_owned()),
+                ..Default::default()
+            },
         );
         assert!(upd_set.ok, "{:?}", upd_set.error);
         let renamed = ctrl.info_update_vp_settings(
             session_id.clone(),
-            serde_json::json!({ "team_name": "  Renamed Team " }).to_string(),
+            crate::VpSettingsPatchJs {
+                team_name: Some("  Renamed Team ".to_owned()),
+                ..Default::default()
+            },
         );
         assert!(renamed.ok, "{:?}", renamed.error);
-        assert!(
-            renamed
-                .report_json
-                .as_deref()
-                .unwrap_or_default()
-                .contains("\"team_name\":\"Renamed Team\"")
-        );
+        assert_eq!(renamed.session.unwrap().team_name, "Renamed Team");
         let blank = ctrl.info_update_vp_settings(
             session_id.clone(),
-            serde_json::json!({ "team_name": "   " }).to_string(),
+            crate::VpSettingsPatchJs {
+                team_name: Some("   ".to_owned()),
+                ..Default::default()
+            },
         );
         assert!(!blank.ok);
         assert!(
             ctrl.info_update_vp_settings(
                 session_id.clone(),
-                serde_json::json!({ "team_name": "DreamTeam" }).to_string(),
+                crate::VpSettingsPatchJs {
+                    team_name: Some("DreamTeam".to_owned()),
+                    ..Default::default()
+                },
             )
             .ok
         );
@@ -3933,45 +3819,40 @@ module.exports = {{ syncSummary, syncSubmissions }};
         // 3. Add manual runs (A AC + B WA).
         let add_a = ctrl.info_add_vp_run(
             session_id.clone(),
-            serde_json::json!({
-                "problem_label": "A",
-                "timestamp_seconds": 900,
-                "status": "AC"
-            })
-            .to_string(),
+            crate::VpAddRunInputJs {
+                problem_label: Some("A".to_owned()),
+                timestamp_seconds: 900.0,
+                status: "AC".to_owned(),
+                ..Default::default()
+            },
         );
         assert!(add_a.ok, "{:?}", add_a.error);
         let add_b = ctrl.info_add_vp_run(
             session_id.clone(),
-            serde_json::json!({
-                "problem_label": "B",
-                "timestamp_seconds": 1500,
-                "status": "WA"
-            })
-            .to_string(),
+            crate::VpAddRunInputJs {
+                problem_label: Some("B".to_owned()),
+                timestamp_seconds: 1500.0,
+                status: "WA".to_owned(),
+                ..Default::default()
+            },
         );
         assert!(add_b.ok, "{:?}", add_b.error);
 
         // 4. Live VP standings & finish.
         let vp_st = ctrl.info_compute_vp_standings(session_id.clone(), None, None, None);
         assert!(vp_st.ok, "{:?}", vp_st.error);
-        let vp_st_val: Value = serde_json::from_str(vp_st.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(vp_st_val["virtual_row"]["team_name"], "DreamTeam");
-        assert_eq!(vp_st_val["virtual_row"]["solved"], 1);
+        let virtual_row = vp_st.standings.unwrap().virtual_row.unwrap();
+        assert_eq!(virtual_row.team_name, "DreamTeam");
+        assert_eq!(virtual_row.solved, 1);
 
         // Finishing with a writable workspace open records the VP's AC problems silently.
         ctrl.switch(xcpc_storage::Workspace::open(&ws_dir, false).unwrap());
         let fin = ctrl.info_finish_vp(session_id.clone(), None);
         assert!(fin.ok, "{:?}", fin.error);
-        let fin_val: Value = serde_json::from_str(fin.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(fin_val["session"]["solved_count"], 1);
-        assert!(fin_val["session"]["ended_at"].is_i64());
-        assert!(
-            !fin_val["upsolve_recommendations"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        let summary = fin.summary.unwrap();
+        assert_eq!(summary.session.solved_count, 1);
+        assert!(summary.session.ended_at.is_some());
+        assert!(!summary.upsolve_recommendations.is_empty());
 
         // 5. Only the VP's AC (A) is written, keyed by its stable board identity.
         let check_ws = xcpc_storage::Workspace::open(&ws_dir, true).unwrap();
@@ -3987,19 +3868,11 @@ module.exports = {{ syncSummary, syncSubmissions }};
         assert!(ctrl.info_clear_board_cache().ok);
         let got_sess = ctrl.info_get_vp_session(session_id.clone());
         assert!(got_sess.ok);
-        let sess_val: Value =
-            serde_json::from_str(got_sess.report_json.as_deref().unwrap()).unwrap();
-        assert!(sess_val.get("notes_md").is_none());
+        assert!(got_sess.session.is_some());
 
         // Delete VP session.
         assert!(ctrl.info_delete_vp_session(session_id).ok);
-        let list_after: Vec<Value> = serde_json::from_str(
-            ctrl.info_list_vp_sessions(None, None)
-                .report_json
-                .as_deref()
-                .unwrap(),
-        )
-        .unwrap();
+        let list_after = ctrl.info_list_vp_sessions(None, None).sessions;
         assert!(list_after.is_empty());
 
         let _ = std::fs::remove_dir_all(&data_dir);
@@ -4055,10 +3928,9 @@ struct SegTree {
             Some("Mini OI-wiki".to_owned()),
         );
         assert!(mounted.ok, "{:?}", mounted.error);
-        let mounted_val: Value =
-            serde_json::from_str(mounted.report_json.as_deref().unwrap()).unwrap();
-        let pack_id = mounted_val["pack"]["pack_id"].as_str().unwrap().to_owned();
-        assert_eq!(mounted_val["pack"]["doc_count"], 1);
+        let mounted_pack = mounted.pack.unwrap();
+        let pack_id = mounted_pack.pack_id;
+        assert_eq!(mounted_pack.doc_count, 1);
 
         // 3. Scaffold and install a pure declarative `knowledge_pack` plugin (zero JS, no pending_trust).
         xcpc_plugin::init_plugin_scaffold(&plugin_src, xcpc_plugin::ScaffoldKind::KnowledgePack)
@@ -4069,59 +3941,50 @@ struct SegTree {
         // Listing packs auto-syncs the installed `knowledge_pack` plugin.
         let packs_res = ctrl.info_wiki_list_packs();
         assert!(packs_res.ok, "{:?}", packs_res.error);
-        let packs: Vec<Value> =
-            serde_json::from_str(packs_res.report_json.as_deref().unwrap()).unwrap();
+        let packs = packs_res.packs;
         assert_eq!(packs.len(), 2, "expected local + plugin pack: {packs:?}");
-        assert!(packs.iter().any(|p| p["kind"] == "plugin_pack"));
+        assert!(packs.iter().any(|p| p.kind.as_str() == "plugin_pack"));
 
         // 4. Nav, path resolution, doc read, asset read, search.
         let nav_res = ctrl.info_wiki_get_nav(pack_id.clone());
         assert!(nav_res.ok, "{:?}", nav_res.error);
         let resolved_res = ctrl.info_wiki_resolve_path(pack_id.clone(), "ds/seg.md".to_owned());
         assert!(resolved_res.ok, "{:?}", resolved_res.error);
-        let doc_uid = serde_json::from_str::<Value>(resolved_res.report_json.as_deref().unwrap())
-            .unwrap()["doc_uid"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let doc_uid = resolved_res.doc_uid.unwrap();
 
         let doc_res = ctrl.info_wiki_get_doc(doc_uid.clone());
         assert!(doc_res.ok, "{:?}", doc_res.error);
-        let doc_val: Value = serde_json::from_str(doc_res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(doc_val["title"], "线段树");
+        let doc = doc_res.doc.unwrap();
+        assert_eq!(doc.title, "线段树");
 
         let asset_res = ctrl.info_wiki_read_asset(pack_id.clone(), "assets/fig.png".to_owned());
         assert!(asset_res.ok, "{:?}", asset_res.error);
-        let asset_val: Value =
-            serde_json::from_str(asset_res.report_json.as_deref().unwrap()).unwrap();
-        assert_eq!(asset_val["mime_type"], "image/png");
-        assert!(!asset_val["base64"].as_str().unwrap().is_empty());
+        let asset = asset_res.asset.unwrap();
+        assert_eq!(asset.mime_type, "image/png");
+        assert!(!asset.base64.as_deref().unwrap().is_empty());
 
         let search_res =
             ctrl.info_wiki_search("线段树".to_owned(), Some(pack_id.clone()), None, Some(5));
         assert!(search_res.ok, "{:?}", search_res.error);
-        let hits: Vec<Value> =
-            serde_json::from_str(search_res.report_json.as_deref().unwrap()).unwrap();
+        let hits = search_res.hits;
         assert!(!hits.is_empty());
-        assert_eq!(hits[0]["doc_uid"], doc_uid);
+        assert_eq!(hits[0].doc_uid, doc_uid);
 
         // 6. Skill resolution & doc skill links enriched with workspace proficiency & snippets.
         let rw_ws = xcpc_storage::Workspace::open(&ws_dir, false).unwrap();
         ctrl.switch(rw_ws);
         let skill_res = ctrl.info_wiki_resolve_skill("segtree".to_owned());
         assert!(skill_res.ok, "{:?}", skill_res.error);
-        let skill_val: Value =
-            serde_json::from_str(skill_res.report_json.as_deref().unwrap()).unwrap();
-        assert!(skill_val["proficiency"].is_number());
+        let skill_val = skill_res.resolution.unwrap();
+        assert!(skill_val.proficiency.is_some());
 
         let links_res = ctrl.info_wiki_get_skill_links_for_doc(doc_uid.clone());
         assert!(links_res.ok, "{:?}", links_res.error);
-        let links: Vec<Value> =
-            serde_json::from_str(links_res.report_json.as_deref().unwrap()).unwrap();
+        let links = links_res.links;
         assert!(
             links
                 .iter()
-                .any(|l| l["skill_node_id"] == "segtree" && l["proficiency"].is_number())
+                .any(|l| l.skill_node_id == "segtree" && l.proficiency.is_some())
         );
 
         // 8. User manual skill link & unlink via AppController.
@@ -4132,17 +3995,13 @@ struct SegTree {
             Some("reference".to_owned()),
         );
         assert!(link_res.ok, "{:?}", link_res.error);
-        let links_after_add: Vec<Value> = serde_json::from_str(
-            ctrl.info_wiki_get_skill_links_for_doc(doc_uid.clone())
-                .report_json
-                .as_deref()
-                .unwrap(),
-        )
-        .unwrap();
+        let links_after_add = ctrl
+            .info_wiki_get_skill_links_for_doc(doc_uid.clone())
+            .links;
         assert!(links_after_add.iter().any(|l| {
-            l["skill_node_id"] == "custom-user-skill"
-                && l["origin"] == "user"
-                && l["anchor_hint"] == "sec-a"
+            l.skill_node_id == "custom-user-skill"
+                && l.origin == "user"
+                && l.anchor_hint.as_deref() == Some("sec-a")
         }));
         let unlink_res =
             ctrl.info_wiki_unlink_skill("custom-user-skill".to_owned(), doc_uid.clone());
@@ -4152,29 +4011,25 @@ struct SegTree {
         //    and re-enable restores it cleanly.
         let plugin_pack = packs
             .iter()
-            .find(|p| p["kind"] == "plugin_pack")
+            .find(|p| p.kind.as_str() == "plugin_pack")
             .expect("plugin pack installed");
-        let plugin_id = plugin_pack["plugin_id"].as_str().unwrap().to_owned();
-        let plugin_pack_id = plugin_pack["pack_id"].as_str().unwrap().to_owned();
+        let plugin_id = plugin_pack.plugin_id.clone().unwrap();
+        let plugin_pack_id = plugin_pack.pack_id.clone();
         let disable_res = ctrl.set_plugin_enabled(plugin_id.clone(), false);
         assert!(disable_res.ok, "{:?}", disable_res.error);
-        let packs_after_disable: Vec<Value> =
-            serde_json::from_str(ctrl.info_wiki_list_packs().report_json.as_deref().unwrap())
-                .unwrap();
+        let packs_after_disable = ctrl.info_wiki_list_packs().packs;
         assert!(
             !packs_after_disable
                 .iter()
-                .any(|p| p["pack_id"] == plugin_pack_id)
+                .any(|p| p.pack_id == plugin_pack_id)
         );
         let enable_res = ctrl.set_plugin_enabled(plugin_id, true);
         assert!(enable_res.ok, "{:?}", enable_res.error);
-        let packs_after_enable: Vec<Value> =
-            serde_json::from_str(ctrl.info_wiki_list_packs().report_json.as_deref().unwrap())
-                .unwrap();
+        let packs_after_enable = ctrl.info_wiki_list_packs().packs;
         assert!(
             packs_after_enable
                 .iter()
-                .any(|p| p["pack_id"] == plugin_pack_id)
+                .any(|p| p.pack_id == plugin_pack_id)
         );
 
         // 10. Remove pack.
@@ -4280,23 +4135,16 @@ struct SegTree {
             crate::State::new_with_sources(Some(data_dir.clone()), Some(&ws_dir), &data_dir);
         let imported = state.info_import_local_board(srk_path.to_str().unwrap());
         assert!(imported.ok, "{:?}", imported.error);
-        let summary: Value =
-            serde_json::from_str(imported.report_json.as_deref().unwrap()).unwrap();
-        let contest_id = summary["id"].as_str().unwrap().to_owned();
+        let contest_id = imported.contest.unwrap().id;
 
-        let started = state.info_start_vp(
-            &serde_json::json!({
-                "contest_id": contest_id,
-                "team_name": "MyVPTeam",
-                "apply_freeze": false,
-                "rule_set": "original"
-            })
-            .to_string(),
-        );
+        let started = state.info_start_vp(&crate::VpStartInputJs {
+            contest_id: contest_id.clone(),
+            team_name: "MyVPTeam".to_owned(),
+            apply_freeze: Some(false),
+            rule_set: Some("original".to_owned()),
+        });
         assert!(started.ok, "{:?}", started.error);
-        let vp_session: Value =
-            serde_json::from_str(started.report_json.as_deref().unwrap()).unwrap();
-        let session_id = vp_session["id"].as_str().unwrap().to_owned();
+        let session_id = started.session.unwrap().id;
 
         // Simulate a cold in-memory cache (e.g., fresh app start with existing .json.gz on disk).
         state.services.board_mem_cache.clear();
@@ -4349,10 +4197,11 @@ struct SegTree {
         assert!(st_edited.ok, "{:?}", st_edited.error);
         assert!(
             st_edited
-                .report_json
-                .as_deref()
+                .standings
                 .unwrap()
-                .contains("Alpha Externally Updated")
+                .rows
+                .iter()
+                .any(|r| r.team_name == "Alpha Externally Updated")
         );
         assert_eq!(
             state.services.board_mem_cache.disk_read_count(),
@@ -4370,10 +4219,11 @@ struct SegTree {
         assert!(st_reimported.ok, "{:?}", st_reimported.error);
         assert!(
             st_reimported
-                .report_json
-                .as_deref()
+                .standings
                 .unwrap()
-                .contains("Alpha Reimported")
+                .rows
+                .iter()
+                .any(|r| r.team_name == "Alpha Reimported")
         );
         assert_eq!(
             state.services.board_mem_cache.disk_read_count(),

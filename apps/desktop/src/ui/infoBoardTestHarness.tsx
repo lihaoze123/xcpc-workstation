@@ -2,87 +2,88 @@
 // medal cutoff lines, official-only, tries/min cells) and reactive `<If>` VP session transition.
 
 import { mount, signal, Text, View } from "nsh";
+import type { BoardStandingsJs } from "xcpc-workstation/native";
 import { languagePref } from "./i18n";
 import { StandingsTable } from "./info/StandingsTable";
-import type { BoardStandings } from "./info/types";
 import { Btn } from "./kit";
 import { SPACE, TYPE } from "./tokens";
 
 languagePref.set("zh-CN");
 
-const sampleStandings: BoardStandings = {
-  contest_id: "icpc-nanjing-2025",
+const sampleStandings: BoardStandingsJs = {
+  contestId: "icpc-nanjing-2025",
   title: "ICPC Nanjing 2025",
-  cutoff_seconds: 18000,
-  duration_seconds: 18000,
-  frozen_seconds: 3600,
-  is_frozen: false,
-  rule_set: "original",
-  total_teams: 3,
-  official_teams: 2,
-  unofficial_teams: 1,
-  organization_count: 2,
+  cutoffSeconds: 18000,
+  durationSeconds: 18000,
+  frozenSeconds: 3600,
+  isFrozen: false,
+  ruleSet: "original",
+  totalTeams: 3,
+  officialTeams: 2,
+  unofficialTeams: 1,
+  organizationCount: 2,
   rows: [
     {
       rank: 1,
-      official_rank: 1,
-      school_rank: 1,
-      is_unofficial: false,
-      team_id: "t1",
-      team_name: "Alpha Official",
+      officialRank: 1,
+      schoolRank: 1,
+      isUnofficial: false,
+      teamId: "t1",
+      teamName: "Alpha Official",
       organization: "Tsinghua University",
-      is_virtual: false,
+      isVirtual: false,
       solved: 2,
-      penalty_minutes: 123,
-      last_ac_seconds: 6840,
+      penaltyMinutes: 123,
+      lastAcSeconds: 6840,
       medal: "gold",
       cells: [
-        { problem_index: 0, status: "first_blood", attempts: 1, pending_attempts: 0, ac_time_seconds: 540, ac_time_minutes: 9, is_first_blood: true },
-        { problem_index: 1, status: "accepted", attempts: 2, pending_attempts: 0, ac_time_seconds: 6840, ac_time_minutes: 114, is_first_blood: false },
+        { problemIndex: 0, status: "first_blood", attempts: 1, pendingAttempts: 0, acTimeSeconds: 540, acTimeMinutes: 9, isFirstBlood: true },
+        { problemIndex: 1, status: "accepted", attempts: 2, pendingAttempts: 0, acTimeSeconds: 6840, acTimeMinutes: 114, isFirstBlood: false },
       ],
     },
     {
       rank: 2,
-      official_rank: null,
-      school_rank: null,
-      is_unofficial: true,
-      team_id: "t2",
-      team_name: "Star Observer",
+      officialRank: null,
+      schoolRank: null,
+      isUnofficial: true,
+      teamId: "t2",
+      teamName: "Star Observer",
       organization: "Guest Lab",
-      is_virtual: false,
+      isVirtual: false,
       solved: 1,
-      penalty_minutes: 45,
-      last_ac_seconds: 2700,
+      penaltyMinutes: 45,
+      lastAcSeconds: 2700,
       medal: null,
       cells: [
-        { problem_index: 0, status: "accepted", attempts: 1, pending_attempts: 0, ac_time_seconds: 2700, ac_time_minutes: 45, is_first_blood: false },
-        { problem_index: 1, status: "attempted", attempts: 2, pending_attempts: 0, is_first_blood: false },
+        { problemIndex: 0, status: "accepted", attempts: 1, pendingAttempts: 0, acTimeSeconds: 2700, acTimeMinutes: 45, isFirstBlood: false },
+        { problemIndex: 1, status: "attempted", attempts: 2, pendingAttempts: 0, isFirstBlood: false },
       ],
     },
     {
       rank: 3,
-      official_rank: 2,
-      school_rank: null,
-      is_unofficial: false,
-      team_id: "t3",
-      team_name: "Beta Official",
+      officialRank: 2,
+      schoolRank: null,
+      isUnofficial: false,
+      teamId: "t3",
+      teamName: "Beta Official",
       organization: "Tsinghua University",
-      is_virtual: false,
+      isVirtual: false,
       solved: 1,
-      penalty_minutes: 60,
-      last_ac_seconds: 3600,
+      penaltyMinutes: 60,
+      lastAcSeconds: 3600,
       medal: "silver",
       cells: [
-        { problem_index: 0, status: "accepted", attempts: 1, pending_attempts: 0, ac_time_seconds: 3600, ac_time_minutes: 60, is_first_blood: false },
-        { problem_index: 1, status: "frozen", attempts: 0, pending_attempts: 1, is_first_blood: false },
+        { problemIndex: 0, status: "accepted", attempts: 1, pendingAttempts: 0, acTimeSeconds: 3600, acTimeMinutes: 60, isFirstBlood: false },
+        { problemIndex: 1, status: "frozen", attempts: 0, pendingAttempts: 1, isFirstBlood: false },
       ],
     },
   ],
-  problem_stats: [
-    { problem_index: 0, label: "A", solved_count: 3, attempted_teams: 3, total_submissions: 3, solve_rate: 1 },
-    { problem_index: 1, label: "B", solved_count: 1, attempted_teams: 3, total_submissions: 5, solve_rate: 0.33 },
+  problemStats: [
+    { problemIndex: 0, label: "A", solvedCount: 3, attemptedTeams: 3, totalSubmissions: 3, solveRate: 1 },
+    { problemIndex: 1, label: "B", solvedCount: 1, attemptedTeams: 3, totalSubmissions: 5, solveRate: 0.33 },
   ],
-  medal_lines: { gold: { medal: "gold", cutoff_rank: 1, solved: 2, penalty_minutes: 123 } },
+  medalLines: { gold: { medal: "gold", cutoffRank: 1, solved: 2, penaltyMinutes: 123 } },
+  upsolveRecommendations: [],
 };
 
 export default function InfoBoardTestHarness() {
@@ -119,7 +120,7 @@ export default function InfoBoardTestHarness() {
             teamQuery={teamQuery()}
             onTeamQueryChange={(v) => teamQuery.set(v)}
             selectedTeamId={pickedTeam()}
-            onSelectTeam={(row) => pickedTeam.set(row.team_id)}
+            onSelectTeam={(row) => pickedTeam.set(row.teamId)}
           />
           <Text style={TYPE.caption} class="text-foreground">
             {`Picked: ${pickedTeam() ?? ""}`}

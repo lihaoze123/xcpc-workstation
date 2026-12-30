@@ -1,16 +1,17 @@
 import { mount, View } from "nsh";
+import type { WikiDocJs } from "xcpc-workstation/native";
 import { languagePref } from "../i18n";
-import type { WikiDoc } from "./types";
 import { WikiReader } from "./WikiReader";
 
 languagePref.set("zh-CN");
 
-const SYMBOLS_DOC: WikiDoc = {
-  doc_uid: "doc-symbols",
-  pack_id: "oi-wiki",
-  rel_path: "math/symbols.md",
+const SYMBOLS_DOC: WikiDocJs = {
+  docUid: "doc-symbols",
+  packId: "oi-wiki",
+  relPath: "math/symbols.md",
   title: "数学符号表",
-  body_md: "",
+  tags: [],
+  bodyMd: "",
   render: {
     sections: [
       {
@@ -114,7 +115,7 @@ const SYMBOLS_DOC: WikiDoc = {
       },
     ],
   },
-  skill_links: [],
+  skillLinks: [],
 };
 
 function Harness() {

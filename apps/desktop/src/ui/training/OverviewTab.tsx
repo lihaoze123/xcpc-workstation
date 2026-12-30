@@ -4,7 +4,7 @@
 // sections are separated by space (48) and titled by `SectionTitle` (O-1).
 
 import { cleanup, computed, Scroll, signal, Text, View, type JSX } from "nsh";
-import { Preview } from "xcpc-workstation/native";
+import { Preview, type VpSessionJs } from "xcpc-workstation/native";
 import { ErrorDisplay } from "../ErrorDisplay";
 import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
@@ -12,7 +12,6 @@ import { Btn, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { showErrorToast } from "../Toast";
 import { PageLoading, PanelAnchorSpacer } from "../layout";
 import { colorTransition, CONTROL, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
-import type { VpSession } from "../info/types";
 import { DifficultyCard } from "./DifficultyCard";
 import { TagDistributionCard } from "./DistributionsRow";
 import { HeatmapCard } from "./HeatmapCard";
@@ -150,7 +149,7 @@ type NextProblemCandidate = {
  */
 export function resolveOverviewNextProblem(
   practice: PracticeView | undefined,
-  _runningVp: VpSession | null | undefined,
+  _runningVp: VpSessionJs | null | undefined,
   progression: TrainingProgression | undefined,
 ): NextProblemCandidate | undefined {
   // 1. Most recently active unfinished VP or official contest group head unsolved problem
@@ -272,7 +271,7 @@ export function resolveOverviewNextProblem(
 function ProgressBand(props: {
   progression: TrainingProgression;
   practice?: PracticeView;
-  runningVp?: VpSession | null;
+  runningVp?: VpSessionJs | null;
   onOpenSkillTree?: (opts?: { domainId?: string; nodeId?: string }) => void;
   onOpenAchievements?: () => void;
   onOpenVp?: (sessionId: string) => void;
@@ -399,7 +398,7 @@ export function OverviewTab(props: {
   data: AsyncData<TrainingDashboardData>;
   progression?: TrainingProgression;
   practice?: PracticeView;
-  runningVp?: VpSession | null;
+  runningVp?: VpSessionJs | null;
   ojSources?: readonly OnboardingOjSource[];
   hasConfiguredAccounts?: boolean;
   window: TimeWindow;

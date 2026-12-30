@@ -1,26 +1,26 @@
 // Minimal headless test harness for Directory table layout, copy-only entries, and inline detail expansion.
 
 import { mount, Scroll, View } from "nsh";
+import type { NavCategoryGroupJs, NavEntryJs } from "xcpc-workstation/native";
 import { languagePref } from "./i18n";
 import { NavTableSection, NavTile } from "./info/NavView";
-import type { NavCategoryGroup, NavEntry } from "./info/types";
 import { SPACE } from "./tokens";
 
 languagePref.set("zh-CN");
 
-const copyOnlyRow: NavEntry = {
+const copyOnlyRow: NavEntryJs = {
   id: "qq-group",
   category: "groups",
-  category_label: { zh: "交流群", en: "Groups" },
+  categoryLabel: { zh: "交流群", en: "Groups" },
   title: "区域赛选手交流群",
   url: null,
   description: "",
   tags: ["icpc", "community"],
-  sort_order: 0,
-  is_pinned: false,
-  is_custom: false,
-  copy_value: "123456789",
-  copy_label: { zh: "群号", en: "Group ID" },
+  sortOrder: 0,
+  isPinned: false,
+  isCustom: false,
+  copyValue: "123456789",
+  copyLabel: { zh: "群号", en: "Group ID" },
   meta: { zh: "ICPC 社区", en: "ICPC Community" },
   note: { zh: "备注学校+ID", en: "Include school + handle" },
   detail: {
@@ -29,18 +29,18 @@ const copyOnlyRow: NavEntry = {
   },
 };
 
-const longNoteRow: NavEntry = {
+const longNoteRow: NavEntryJs = {
   id: "long-note",
   category: "groups",
-  category_label: { zh: "交流群", en: "Groups" },
+  categoryLabel: { zh: "交流群", en: "Groups" },
   title: "省赛交流群",
   url: "https://example.com/group",
   description: "",
   tags: [],
-  sort_order: 1,
-  is_pinned: false,
-  is_custom: false,
-  copy_value: "987654321",
+  sortOrder: 1,
+  isPinned: false,
+  isCustom: false,
+  copyValue: "987654321",
   meta: { zh: "省赛组委会", en: "Committee" },
   note: {
     zh: "入群请备注学校、姓名与队伍名称，管理员会在比赛前一周统一审核，审核通过后再发放热身赛账号与正式赛座位表，请耐心等待。",
@@ -48,12 +48,12 @@ const longNoteRow: NavEntry = {
   },
 };
 
-const tableGroup: NavCategoryGroup = {
+const tableGroup: NavCategoryGroupJs = {
   id: "groups",
   label: { zh: "交流群", en: "Groups" },
   order: 1,
   layout: "table",
-  column_labels: {
+  columnLabels: {
     copy: { zh: "群号", en: "Group ID" },
     meta: { zh: "主办方", en: "Organizer" },
     note: { zh: "入群备注", en: "Join Note" },
@@ -61,19 +61,19 @@ const tableGroup: NavCategoryGroup = {
   entries: [copyOnlyRow, longNoteRow],
 };
 
-const gridEntry: NavEntry = {
+const gridEntry: NavEntryJs = {
   id: "mirror-tile",
   category: "mirrors",
-  category_label: { zh: "镜像", en: "Mirrors" },
+  categoryLabel: { zh: "镜像", en: "Mirrors" },
   title: "QOJ 镜像入口",
   url: "https://qoj.ac",
   description: { zh: "国内高速镜像与题库入口", en: "Fast mirror & archive" },
   tags: ["qoj"],
-  sort_order: 0,
-  is_pinned: false,
-  is_custom: false,
-  copy_value: "qoj-2026",
-  copy_label: { zh: "邀请码", en: "Invite" },
+  sortOrder: 0,
+  isPinned: false,
+  isCustom: false,
+  copyValue: "qoj-2026",
+  copyLabel: { zh: "邀请码", en: "Invite" },
   detail: { zh: "注册时填写邀请码即可免审核通过。", en: "Enter invite code during sign-up." },
 };
 

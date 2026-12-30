@@ -2051,9 +2051,11 @@ pub struct PickedPathsJs {
     pub error: Option<String>,
 }
 
-/// Generic JSON + optional Markdown report payload returned by Phase 3D Core operations
-/// (`loadSanitizerReport`, `sanitizeProblem`, `runExternalProblemSolutions`,
-/// `runExternalContestSolutions`, `auditContest`).
+/// Opaque JSON + optional Markdown report payload reserved strictly for the 4 dynamic
+/// plugin execution endpoints (`plugin_run_tool`, `plugin_run_command`,
+/// `plugin_run_importer`, `plugin_run_exporter`), whose output schemas vary by plugin.
+///
+/// All fixed-schema Core IPC endpoints MUST use typed `#[derive(JsObject)]` DTOs instead.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 pub struct JsonReportResultJs {

@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 
 use crate::ai_types::AiPickImageResultJs;
+use crate::info_types::InfoOpmlImportResultJs;
 use crate::state::State;
-use crate::types::{JsonReportResultJs, PluginPickedFileJs};
+use crate::types::PluginPickedFileJs;
 
 /// Maximum image attachment size for multimodal AI composer uploads (5 MiB).
 pub const MAX_IMAGE_ATTACH_BYTES: u64 = 5 * 1024 * 1024;
@@ -159,16 +160,10 @@ pub fn read_opml_file(path: &Path) -> Result<String, (&'static str, String)> {
 }
 
 /// Reads an OPML/XML file (capped at 2 MiB) and imports its feeds into `state`.
-pub fn import_opml_from_path(state: &State, path: &Path) -> JsonReportResultJs {
+pub fn import_opml_from_path(state: &State, path: &Path) -> InfoOpmlImportResultJs {
     match read_opml_file(path) {
         Ok(content) => state.info_import_opml(&content),
-        Err((code, msg)) => JsonReportResultJs {
-            ok: false,
-            report_json: None,
-            markdown: None,
-            error: Some(msg),
-            code: Some(code.to_owned()),
-        },
+        Err((code, msg)) => InfoOpmlImportResultJs::err(code, msg),
     }
 }
 

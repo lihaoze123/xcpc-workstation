@@ -3,14 +3,14 @@
 // `elapsed_seconds` is throttled and written back to Core every 15 ticks (and on pause/adjust/unmount).
 
 import { computed, signal } from "nsh";
+import type { VpSessionJs } from "xcpc-workstation/native";
 import { preview } from "../store";
-import { isVpFinished, parseInfoReport, vpRemainingSeconds } from "../info/infoLogic";
-import type { VpSession } from "../info/types";
+import { isVpFinished, vpRemainingSeconds } from "../info/infoLogic";
 
 const PERSIST_EVERY_TICKS = 15;
 const DEFAULT_DURATION_SEC = 18000;
 
-export const runningVpSession = signal<VpSession | null>(null);
+export const runningVpSession = signal<VpSessionJs | null>(null);
 export const runningVpElapsed = signal<number>(0);
 export const runningVpDuration = signal<number>(DEFAULT_DURATION_SEC);
 export const runningVpPaused = signal<boolean>(false);
@@ -48,7 +48,7 @@ function notifyTickListeners() {
   }
 }
 
-export function persistVpElapsed(nextSec?: number): VpSession | null {
+export function persistVpElapsed(nextSec?: number): VpSessionJs | null {
   const s = runningVpSession();
   if (!s || isVpFinished(s)) return null;
   const dur = runningVpDuration();
@@ -58,7 +58,7 @@ export function persistVpElapsed(nextSec?: number): VpSession | null {
     try {
       const res = preview.infoUpdateVpElapsed(s.id, clamped);
       if (res.ok) {
-        const updated = parseInfoReport<VpSession | null>(res, null);
+        const updated = res.session ?? null;
         if (updated) runningVpSession.set(updated);
         lastPersistedElapsed = clamped;
         return updated ?? s;
@@ -102,7 +102,7 @@ function ensureTimer() {
 }
 
 /** Attaches an in-progress VP session to the background clock without rewinding an already-running clock. */
-export function attachVpSession(session: VpSession, durationSeconds?: number): void {
+export function attachVpSession(session: VpSessionJs, durationSeconds?: number): void {
   if (isVpFinished(session)) {
     if (runningVpSession()?.id === session.id) {
       markVpFinished(session);
@@ -115,9 +115,9 @@ export function attachVpSession(session: VpSession, durationSeconds?: number): v
     if (durationSeconds && durationSeconds > 0) {
       runningVpDuration.set(durationSeconds);
     }
-    if (session.elapsed_seconds > runningVpElapsed()) {
-      runningVpElapsed.set(session.elapsed_seconds);
-      lastPersistedElapsed = session.elapsed_seconds;
+    if (session.elapsedSeconds > runningVpElapsed()) {
+      runningVpElapsed.set(session.elapsedSeconds);
+      lastPersistedElapsed = session.elapsedSeconds;
     }
     ensureTimer();
     return;
@@ -127,8 +127,8 @@ export function attachVpSession(session: VpSession, durationSeconds?: number): v
   }
   stopTimer();
   runningVpSession.set(session);
-  runningVpElapsed.set(session.elapsed_seconds);
-  lastPersistedElapsed = session.elapsed_seconds;
+  runningVpElapsed.set(session.elapsedSeconds);
+  lastPersistedElapsed = session.elapsedSeconds;
   runningVpDuration.set(durationSeconds && durationSeconds > 0 ? durationSeconds : DEFAULT_DURATION_SEC);
   runningVpPaused.set(false);
   runningVpSpeed.set(1);
@@ -160,13 +160,13 @@ export function adjustVpElapsed(sessionId: string, nextSec: number): void {
   persistVpElapsed(nextSec);
 }
 
-export function markVpFinished(session: VpSession): void {
+export function markVpFinished(session: VpSessionJs): void {
   if (runningVpSession()?.id === session.id) {
     stopTimer();
     runningVpSession.set(null);
     runningVpPaused.set(false);
-    runningVpElapsed.set(session.elapsed_seconds);
-    lastPersistedElapsed = session.elapsed_seconds;
+    runningVpElapsed.set(session.elapsedSeconds);
+    lastPersistedElapsed = session.elapsedSeconds;
   }
 }
 

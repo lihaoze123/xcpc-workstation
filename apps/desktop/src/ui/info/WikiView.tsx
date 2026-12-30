@@ -63,7 +63,7 @@ import {
 } from "../tokens";
 import { fetchTrainingProgression } from "../training/progressionBridge";
 import type { SkillNodeState } from "../training/progressionLogic";
-import type { SkillWikiLink, WikiDoc, WikiNavNode, WikiPack, WikiSearchHit } from "./types";
+import type { SkillWikiLinkJs, WikiDocJs, WikiNavNodeJs, WikiPackJs, WikiSearchHitJs } from "xcpc-workstation/native";
 import { WikiPackManager } from "./WikiPackManager";
 import { WikiReader, type WikiLinkedSnippet } from "./WikiReader";
 import {
@@ -139,19 +139,19 @@ function saveLastReadWiki(docUid: string, scrollY: number): void {
 // ── Navigation tree ──────────────────────────────────────────────────────────
 
 function WikiNavTreeNode(props: {
-  node: WikiNavNode;
+  node: WikiNavNodeJs;
   depth: number;
   index: number;
   activeDocUid: string | null;
   onSelectedRow: (row: ViewRef) => void;
   expandedKeys: () => ReadonlySet<string>;
   onToggleExpand: (key: string) => void;
-  onSelectDoc: (node: WikiNavNode, newTab?: boolean) => void;
+  onSelectDoc: (node: WikiNavNodeJs, newTab?: boolean) => void;
 }) {
   const hasChildren = () => Boolean(props.node.children && props.node.children.length > 0);
   const nodeKey = () => wikiNavKey(props.node, props.depth, props.index);
   const expanded = () => props.expandedKeys().has(nodeKey());
-  const isSelected = () => Boolean(props.node.doc_uid && props.node.doc_uid === props.activeDocUid);
+  const isSelected = () => Boolean(props.node.docUid && props.node.docUid === props.activeDocUid);
   let rowRef: ViewRef | null = null;
   let suppressNextPress = false;
   effect(() => {
@@ -163,7 +163,7 @@ function WikiNavTreeNode(props: {
       suppressNextPress = false;
       return;
     }
-    if (props.node.doc_uid || props.node.rel_path) {
+    if (props.node.docUid || props.node.relPath) {
       props.onSelectDoc(props.node, false);
     } else if (hasChildren()) {
       props.onToggleExpand(nodeKey());
@@ -201,7 +201,7 @@ function WikiNavTreeNode(props: {
           testID={`wiki-toc-node-${nodeKey()}`}
           onPress={handlePress}
           onMouseUp={(e) => {
-            if (!(props.node.doc_uid || props.node.rel_path)) return;
+            if (!(props.node.docUid || props.node.relPath)) return;
             if (e.button === "middle") {
               props.onSelectDoc(props.node, true);
               return;
@@ -282,21 +282,21 @@ function MatchedText(props: { text: string; query: string }): JSX.Element {
 }
 
 /** The section path of a hit below its title (`Title / A / B` → `A / B`), when it adds anything. */
-function hitSectionPath(hit: WikiSearchHit): string {
-  if (hit.match_kind !== "heading" && hit.match_kind !== "body") return "";
-  const path = hit.heading_path.trim();
+function hitSectionPath(hit: WikiSearchHitJs): string {
+  if (hit.matchKind !== "heading" && hit.matchKind !== "body") return "";
+  const path = hit.headingPath.trim();
   const title = hit.title.trim();
   const rest = path.startsWith(`${title} / `) ? path.slice(title.length + 3) : path;
   return rest === title ? "" : rest;
 }
 
-function SearchHitRow(props: { hit: WikiSearchHit; query: string; showPack: boolean; onOpen: () => void }) {
+function SearchHitRow(props: { hit: WikiSearchHitJs; query: string; showPack: boolean; onOpen: () => void }) {
   const section = () => hitSectionPath(props.hit);
-  const excerpt = () => (props.hit.match_kind === "body" ? props.hit.excerpt.trim() : "");
-  const more = () => props.hit.more_matches ?? 0;
+  const excerpt = () => (props.hit.matchKind === "body" ? props.hit.excerpt.trim() : "");
+  const more = () => props.hit.moreMatches ?? 0;
   return (
     <View
-      testID={`wiki-search-hit-${props.hit.doc_uid}`}
+      testID={`wiki-search-hit-${props.hit.docUid}`}
       onPress={props.onOpen}
       class={`hover:bg-muted/70 ${FOCUS_RING}`}
       style={{ paddingHorizontal: SPACE[8], paddingVertical: SPACE[6], borderRadius: RADIUS.sm, gap: SPACE[2], ...colorTransition() }}
@@ -310,7 +310,7 @@ function SearchHitRow(props: { hit: WikiSearchHit; query: string; showPack: bool
         </TruncText>
         <If when={props.showPack}>
           <Text style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
-            {props.hit.pack_name}
+            {props.hit.packName}
           </Text>
         </If>
       </View>
@@ -372,9 +372,9 @@ function RecentReads(props: { onOpen: (docUid: string) => void }) {
   const docs = computed(() =>
     wikiRecent()
       .map((uid) => wikiGetDoc(uid))
-      .filter((d): d is WikiDoc => Boolean(d)),
+      .filter((d): d is WikiDocJs => Boolean(d)),
   );
-  const packName = (packId: string) => wikiListPacks().find((p) => p.pack_id === packId)?.name ?? "";
+  const packName = (packId: string) => wikiListPacks().find((p) => p.packId === packId)?.name ?? "";
   // Top-aligned like every page with content (Phase 9D G-3): the prompt sits where the list starts.
   return (
     <If
@@ -402,11 +402,11 @@ function RecentReads(props: { onOpen: (docUid: string) => void }) {
           {t("info.wiki.recent")}
         </Text>
         <View>
-          <Each of={docs()} key={(d) => d.doc_uid}>
+          <Each of={docs()} key={(d) => d.docUid}>
             {(d) => (
               <View
-                testID={`wiki-recent-${d().doc_uid}`}
-                onPress={() => props.onOpen(d().doc_uid)}
+                testID={`wiki-recent-${d().docUid}`}
+                onPress={() => props.onOpen(d().docUid)}
                 class={`hover:bg-muted/70 ${FOCUS_RING}`}
                 style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], height: ROW.menu, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, ...colorTransition() }}
               >
@@ -414,7 +414,7 @@ function RecentReads(props: { onOpen: (docUid: string) => void }) {
                   {d().title}
                 </TruncText>
                 <Text style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
-                  {packName(d().pack_id)}
+                  {packName(d().packId)}
                 </Text>
               </View>
             )}
@@ -428,9 +428,9 @@ function RecentReads(props: { onOpen: (docUid: string) => void }) {
 // ── The view ─────────────────────────────────────────────────────────────────
 
 export function WikiView(props: { active: boolean }) {
-  const packs = signal<WikiPack[]>([]);
+  const packs = signal<WikiPackJs[]>([]);
   const activePackId = signal<string | null>(null);
-  const navTree = signal<WikiNavNode[]>([]);
+  const navTree = signal<WikiNavNodeJs[]>([]);
   const expandedKeys = signal<ReadonlySet<string>>(new Set());
 
   // Layout: the sidebar docks when the reading column keeps its minimum width, else floats.
@@ -441,20 +441,20 @@ export function WikiView(props: { active: boolean }) {
 
   // Search (every pack)
   const searchQuery = signal("");
-  const searchHits = signal<WikiSearchHit[]>([]);
+  const searchHits = signal<WikiSearchHitJs[]>([]);
 
   // Tabs and the page shown
   const tabs = signal<WikiTab[]>([]);
   const activeTabId = signal<string | null>(null);
-  const currentDoc = signal<WikiDoc | null>(null);
+  const currentDoc = signal<WikiDocJs | null>(null);
   effect(() => {
-    const uid = currentDoc()?.doc_uid ?? null;
+    const uid = currentDoc()?.docUid ?? null;
     untracked(() => activeWikiDocUid.set(uid));
   });
   cleanup(() => {
     activeWikiDocUid.set(undefined);
   });
-  const docSkillLinks = signal<SkillWikiLink[]>([]);
+  const docSkillLinks = signal<SkillWikiLinkJs[]>([]);
   /** Bumped to ask the reader to open in-page find. */
   const findRequest = signal(0);
   /** Where each tab's page was left (scroll offset by tab and page). */
@@ -471,23 +471,23 @@ export function WikiView(props: { active: boolean }) {
 
   let treeScrollBox: ViewRef | null = null;
 
-  const activePack = computed(() => packs().find((p) => p.pack_id === activePackId()) ?? packs()[0]);
-  const docPack = computed(() => packs().find((p) => p.pack_id === currentDoc()?.pack_id) ?? activePack());
+  const activePack = computed(() => packs().find((p) => p.packId === activePackId()) ?? packs()[0]);
+  const docPack = computed(() => packs().find((p) => p.packId === currentDoc()?.packId) ?? activePack());
   const activeTab = computed(() => tabs().find((tb) => tb.id === activeTabId()) ?? null);
   const activeAnchor = computed(() => activeTab()?.anchor ?? null);
-  const viewKey = computed(() => `${activeTabId() ?? ""}:${currentDoc()?.doc_uid ?? ""}`);
+  const viewKey = computed(() => `${activeTabId() ?? ""}:${currentDoc()?.docUid ?? ""}`);
 
   /** Ancestors of the page in the navigation tree (the page itself is the title). */
   const ancestors = computed<WikiBreadcrumb[]>(() => {
     const doc = currentDoc();
     if (!doc) return [];
-    return buildWikiBreadcrumbs(navTree(), doc.doc_uid, doc.rel_path).slice(0, -1);
+    return buildWikiBreadcrumbs(navTree(), doc.docUid, doc.relPath).slice(0, -1);
   });
 
   const navPages = computed(() => flattenWikiNav(navTree()));
   const neighbours = computed(() => {
     const doc = currentDoc();
-    return doc ? wikiNeighbours(navPages(), doc.doc_uid, doc.rel_path) : { prev: null, next: null };
+    return doc ? wikiNeighbours(navPages(), doc.docUid, doc.relPath) : { prev: null, next: null };
   });
 
   const linkedWorkspaceSnippets = computed<WikiLinkedSnippet[]>(() => {
@@ -495,7 +495,7 @@ export function WikiView(props: { active: boolean }) {
     if (!doc) return [];
     const allSnips = workspaceSnippets();
     if (allSnips.length === 0) return [];
-    const linkedSkillIds = new Set(docSkillLinks().map((l) => l.skill_node_id.toLowerCase()));
+    const linkedSkillIds = new Set(docSkillLinks().map((l) => l.skillNodeId.toLowerCase()));
     const titleLower = doc.title.toLowerCase();
     return allSnips
       .filter((s) => {
@@ -532,8 +532,8 @@ export function WikiView(props: { active: boolean }) {
   }
 
   /** Expands the ancestors of the page shown (the user's other collapses stay). */
-  function expandToDoc(doc: WikiDoc) {
-    const keys = wikiAncestorKeys(navTree(), doc.doc_uid, doc.rel_path);
+  function expandToDoc(doc: WikiDocJs) {
+    const keys = wikiAncestorKeys(navTree(), doc.docUid, doc.relPath);
     if (keys.length === 0) return;
     const cur = untracked(expandedKeys);
     if (keys.every((k) => cur.has(k))) return;
@@ -551,7 +551,7 @@ export function WikiView(props: { active: boolean }) {
       return;
     }
     const cur = untracked(activePackId);
-    const targetId = cur && list.some((p) => p.pack_id === cur) ? cur : list[0].pack_id;
+    const targetId = cur && list.some((p) => p.packId === cur) ? cur : list[0].packId;
     if (targetId !== cur || untracked(navTree).length === 0) {
       activePackId.set(targetId);
       loadNavForPack(targetId);
@@ -587,18 +587,18 @@ export function WikiView(props: { active: boolean }) {
     const doc = wikiGetDoc(docUid);
     if (!doc) return;
 
-    if (doc.pack_id && doc.pack_id !== activePackId()) {
-      activePackId.set(doc.pack_id);
-      loadNavForPack(doc.pack_id);
+    if (doc.packId && doc.packId !== activePackId()) {
+      activePackId.set(doc.packId);
+      loadNavForPack(doc.packId);
     }
 
     const tabRes = openDocInTabs(
       tabs(),
       activeTabId(),
-      { docUid: doc.doc_uid, packId: doc.pack_id, title: doc.title, anchor: opts?.anchor ?? null },
+      { docUid: doc.docUid, packId: doc.packId, title: doc.title, anchor: opts?.anchor ?? null },
       { newTab: opts?.newTab },
     );
-    const nextViewKey = `${tabRes.activeTabId}:${doc.doc_uid}`;
+    const nextViewKey = `${tabRes.activeTabId}:${doc.docUid}`;
     if (typeof opts?.restoreScrollY === "number" && opts.restoreScrollY > 0) {
       tabScrollY.set(nextViewKey, opts.restoreScrollY);
     }
@@ -606,11 +606,11 @@ export function WikiView(props: { active: boolean }) {
     activeTabId.set(tabRes.activeTabId);
     currentDoc.set(doc);
     expandToDoc(doc);
-    pushWikiRecent(doc.doc_uid);
-    saveLastReadWiki(doc.doc_uid, tabScrollY.get(nextViewKey) ?? 0);
+    pushWikiRecent(doc.docUid);
+    saveLastReadWiki(doc.docUid, tabScrollY.get(nextViewKey) ?? 0);
     if (!docked()) floatingOpen.set(false);
 
-    const links = doc.skill_links && doc.skill_links.length > 0 ? doc.skill_links : wikiGetSkillLinksForDoc(doc.doc_uid);
+    const links = doc.skillLinks && doc.skillLinks.length > 0 ? doc.skillLinks : wikiGetSkillLinksForDoc(doc.docUid);
     docSkillLinks.set(links);
   }
 
@@ -628,9 +628,9 @@ export function WikiView(props: { active: boolean }) {
     openPage({ title: crumb.title, docUid: crumb.docUid ?? null, relPath: crumb.relPath ?? null });
   }
 
-  function handleSelectNavNode(node: WikiNavNode, newTab = false) {
-    if (node.doc_uid) loadDocument(node.doc_uid, { newTab });
-    else if (node.rel_path && activePackId()) openByPath(activePackId()!, node.rel_path, null, newTab);
+  function handleSelectNavNode(node: WikiNavNodeJs, newTab = false) {
+    if (node.docUid) loadDocument(node.docUid, { newTab });
+    else if (node.relPath && activePackId()) openByPath(activePackId()!, node.relPath, null, newTab);
   }
 
   function showNoPage() {
@@ -695,12 +695,12 @@ export function WikiView(props: { active: boolean }) {
     }
   }
 
-  function afterPackChange(pack: WikiPack | undefined) {
+  function afterPackChange(pack: WikiPackJs | undefined) {
     loadPacks();
     bumpInfoRevision();
     if (pack) {
-      activePackId.set(pack.pack_id);
-      loadNavForPack(pack.pack_id);
+      activePackId.set(pack.packId);
+      loadNavForPack(pack.packId);
     }
   }
 
@@ -724,16 +724,16 @@ export function WikiView(props: { active: boolean }) {
     if (res.pack) showToast({ tone: "success", text: t("info.wiki.imported", { name: res.pack.name }) });
   }
 
-  async function handleRelocate(pack: WikiPack) {
-    busyPackId.set(pack.pack_id);
+  async function handleRelocate(pack: WikiPackJs) {
+    busyPackId.set(pack.packId);
     try {
-      const res = await withProgress(() => wikiRelocatePackDialog(pack.pack_id));
+      const res = await withProgress(() => wikiRelocatePackDialog(pack.packId));
       if (!res.ok) {
         if (!res.cancelled) showPackErrorToast(res);
         return;
       }
       afterPackChange(res.pack ?? pack);
-      markJustSynced(pack.pack_id);
+      markJustSynced(pack.packId);
     } finally {
       busyPackId.set(null);
     }
@@ -751,16 +751,16 @@ export function WikiView(props: { active: boolean }) {
   function reloadShownDoc() {
     const cur = untracked(currentDoc);
     if (!cur) return;
-    const fresh = wikiGetDoc(cur.doc_uid);
+    const fresh = wikiGetDoc(cur.docUid);
     if (fresh) currentDoc.set(fresh);
   }
 
-  async function handleSync(pack: WikiPack) {
+  async function handleSync(pack: WikiPackJs) {
     if (busyPackId()) return;
-    busyPackId.set(pack.pack_id);
+    busyPackId.set(pack.packId);
     try {
       const res = await withProgress(async () => {
-        const r = await wikiSyncPack(pack.pack_id);
+        const r = await wikiSyncPack(pack.packId);
         const out: WikiPackDialogResult = r.ok ? { ok: true } : { ok: false, error: r.error, code: null };
         return out;
       });
@@ -770,20 +770,20 @@ export function WikiView(props: { active: boolean }) {
       }
       loadPacks();
       reloadShownDoc();
-      markJustSynced(pack.pack_id);
+      markJustSynced(pack.packId);
     } finally {
       busyPackId.set(null);
     }
   }
 
-  function handleRemove(pack: WikiPack) {
-    const res = wikiRemovePack(pack.pack_id);
+  function handleRemove(pack: WikiPackJs) {
+    const res = wikiRemovePack(pack.packId);
     if (!res.ok) {
       if (res.error) showErrorToast(res, { fallbackKey: "info.wiki.error.generic" });
       return;
     }
-    if (currentDoc()?.pack_id === pack.pack_id) showNoPage();
-    tabs.set(tabs().filter((tb) => tb.packId !== pack.pack_id));
+    if (currentDoc()?.packId === pack.packId) showNoPage();
+    tabs.set(tabs().filter((tb) => tb.packId !== pack.packId));
     if (!tabs().some((tb) => tb.id === activeTabId())) activeTabId.set(tabs()[0]?.id ?? null);
     loadPacks();
     bumpInfoRevision();
@@ -793,9 +793,9 @@ export function WikiView(props: { active: boolean }) {
   function handleLinkSkill(skillNodeId: string) {
     const doc = currentDoc();
     if (!doc) return;
-    const res = wikiLinkSkill(skillNodeId, doc.doc_uid);
+    const res = wikiLinkSkill(skillNodeId, doc.docUid);
     if (res.ok) {
-      docSkillLinks.set(wikiGetSkillLinksForDoc(doc.doc_uid));
+      docSkillLinks.set(wikiGetSkillLinksForDoc(doc.docUid));
       bumpInfoRevision();
     } else {
       showErrorToast(res, { fallbackKey: "info.wiki.error.generic" });
@@ -805,9 +805,9 @@ export function WikiView(props: { active: boolean }) {
   function handleUnlinkSkill(skillNodeId: string) {
     const doc = currentDoc();
     if (!doc) return;
-    const res = wikiUnlinkSkill(skillNodeId, doc.doc_uid);
+    const res = wikiUnlinkSkill(skillNodeId, doc.docUid);
     if (res.ok) {
-      docSkillLinks.set(wikiGetSkillLinksForDoc(doc.doc_uid));
+      docSkillLinks.set(wikiGetSkillLinksForDoc(doc.docUid));
       bumpInfoRevision();
     } else {
       showErrorToast(res, { fallbackKey: "info.wiki.error.generic" });
@@ -848,7 +848,7 @@ export function WikiView(props: { active: boolean }) {
         backgroundSyncDone = true;
         void wikiSyncPack(null).then((res) => {
           if (!res.ok) return;
-          const parsed = res.reports.reduce((n, r) => n + (r.files_parsed ?? 0), 0);
+          const parsed = res.reports.reduce((n, r) => n + (r.filesParsed ?? 0), 0);
           loadPacks();
           if (parsed > 0) {
             const pid = untracked(activePackId);
@@ -898,10 +898,10 @@ export function WikiView(props: { active: boolean }) {
         loadNavForPack(req.packId);
       } else if (req.pluginId) {
         loadPacks();
-        const match = untracked(packs).find((p) => p.plugin_id === req.pluginId);
+        const match = untracked(packs).find((p) => p.pluginId === req.pluginId);
         if (match) {
-          activePackId.set(match.pack_id);
-          loadNavForPack(match.pack_id);
+          activePackId.set(match.packId);
+          loadNavForPack(match.packId);
         }
       }
     });
@@ -957,11 +957,11 @@ export function WikiView(props: { active: boolean }) {
 
   const packMenuEntries = computed((): MenuEntry[] =>
     packs().map((p) => ({
-      id: p.pack_id,
+      id: p.packId,
       label: p.name,
       icon: p.kind === "local_dir" ? "folder" : "package",
-      checked: p.pack_id === activePack()?.pack_id,
-      note: t("info.wiki.docCount", { count: p.doc_count }),
+      checked: p.packId === activePack()?.packId,
+      note: t("info.wiki.docCount", { count: p.docCount }),
     })),
   );
 
@@ -1005,7 +1005,7 @@ export function WikiView(props: { active: boolean }) {
             }
           />
         </View>
-        <If when={Boolean(activePack()?.root_missing)}>
+        <If when={Boolean(activePack()?.rootMissing)}>
           <IconBtn
             testID="wiki-pack-missing"
             size="sm"
@@ -1047,7 +1047,7 @@ export function WikiView(props: { active: boolean }) {
                     node={n()}
                     depth={0}
                     index={i()}
-                    activeDocUid={currentDoc()?.doc_uid ?? null}
+                    activeDocUid={currentDoc()?.docUid ?? null}
                     onSelectedRow={revealTreeRow}
                     expandedKeys={expandedKeys}
                     onToggleExpand={toggleExpand}
@@ -1061,13 +1061,13 @@ export function WikiView(props: { active: boolean }) {
               when={searchHits().length > 0}
               else={<FilterEmpty message={t("info.wiki.searchEmpty")} onClear={() => searchQuery.set("")} clearLabel={t("common.clear")} />}
             >
-              <Each of={searchHits()} key={(h) => h.doc_uid}>
+              <Each of={searchHits()} key={(h) => h.docUid}>
                 {(h) => (
                   <SearchHitRow
                     hit={h()}
                     query={searchQuery()}
                     showPack={packs().length > 1}
-                    onOpen={() => loadDocument(h().doc_uid, { anchor: h().section_id !== "intro" ? h().section_id : null })}
+                    onOpen={() => loadDocument(h().docUid, { anchor: h().sectionId !== "intro" ? h().sectionId : null })}
                   />
                 )}
               </Each>
@@ -1185,7 +1185,7 @@ export function WikiView(props: { active: boolean }) {
               onScrollY={(y) => {
                 tabScrollY.set(untracked(viewKey), y);
                 const doc = untracked(currentDoc);
-                if (doc) saveLastReadWiki(doc.doc_uid, y);
+                if (doc) saveLastReadWiki(doc.docUid, y);
               }}
               findRequest={findRequest()}
               onOpenSnippet={(slug) => jumpToSnippet(slug)}

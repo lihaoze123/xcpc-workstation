@@ -4,11 +4,17 @@
 import "./theme";
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Menu as DesktopMenu, type MenuItem } from "nsh/desktop";
+import type {
+  BoardContestSummaryJs,
+  BoardStandingsJs,
+  InfoSourceJs,
+  VpRunJs,
+  VpSessionJs,
+} from "xcpc-workstation/native";
 import { languagePref } from "./i18n";
 import { BoardView } from "./info/BoardView";
 import { SourceManagerModal } from "./info/SourceManagerModal";
 import { VpView } from "./info/VpView";
-import type { BoardContestSummary, BoardStandings, InfoSource, VpRun, VpSession } from "./info/types";
 import { Btn } from "./kit";
 import { boardOpenContestId, preview } from "./store";
 import { ToastHost } from "./Toast";
@@ -24,134 +30,135 @@ languagePref.set("zh-CN");
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 
-const BOARD_CONTEST: BoardContestSummary = {
+const BOARD_CONTEST: BoardContestSummaryJs = {
   id: "icpc-nanjing-2025",
-  source_id: "board-1",
+  sourceId: "board-1",
   title: "2025 ICPC 南京站",
   year: 2025,
-  start_time: 1_760_000_000,
-  duration_seconds: 18000,
-  frozen_seconds: 3600,
-  problem_count: 2,
+  startTime: 1_760_000_000,
+  durationSeconds: 18000,
+  frozenSeconds: 3600,
+  problemCount: 2,
   meta: {
     id: "icpc-nanjing-2025",
-    source_id: "board-1",
+    sourceId: "board-1",
     title: "2025 ICPC 南京站",
     year: 2025,
     group: ["ICPC", "2025"],
-    short_title: "南京站",
-    start_time: 1_760_000_000,
-    duration_seconds: 18000,
-    frozen_seconds: 3600,
-    problem_count: 2,
-    problem_labels: ["A", "B"],
-    penalty_minutes: 20,
+    shortTitle: "南京站",
+    startTime: 1_760_000_000,
+    durationSeconds: 18000,
+    frozenSeconds: 3600,
+    problemCount: 2,
+    problemLabels: ["A", "B"],
+    penaltyMinutes: 20,
   },
-  is_cached: true,
+  isCached: true,
 };
 
-const INITIAL_BOARD_SESSIONS: VpSession[] = [
+const INITIAL_BOARD_SESSIONS: VpSessionJs[] = [
   {
     id: "vp-1",
-    contest_id: "icpc-nanjing-2025",
-    contest_title: "2025 ICPC 南京站",
-    team_name: "Alpha Team",
-    started_at: 1_760_000_000,
-    ended_at: 1_760_018_000,
-    elapsed_seconds: 18000,
-    apply_freeze: true,
-    rule_set: "original",
-    final_rank: 12,
-    final_medal: "gold",
-    solved_count: 2,
-    penalty_minutes: 120,
+    contestId: "icpc-nanjing-2025",
+    contestTitle: "2025 ICPC 南京站",
+    teamName: "Alpha Team",
+    startedAt: 1_760_000_000,
+    endedAt: 1_760_018_000,
+    elapsedSeconds: 18000,
+    applyFreeze: true,
+    ruleSet: "original",
+    finalRank: 12,
+    finalMedal: "gold",
+    solvedCount: 2,
+    penaltyMinutes: 120,
   },
 ];
 
-const LIVE_VP_SESSION: VpSession = {
+const LIVE_VP_SESSION: VpSessionJs = {
   id: "vp-live-1",
-  contest_id: "icpc-nanjing-2025",
-  contest_title: "2025 ICPC 南京站",
-  team_name: "Alpha Team",
-  started_at: 1_760_000_000,
-  ended_at: null,
-  elapsed_seconds: 600,
-  apply_freeze: true,
-  rule_set: "original",
-  final_rank: null,
-  final_medal: null,
-  solved_count: 1,
-  penalty_minutes: 2,
+  contestId: "icpc-nanjing-2025",
+  contestTitle: "2025 ICPC 南京站",
+  teamName: "Alpha Team",
+  startedAt: 1_760_000_000,
+  endedAt: null,
+  elapsedSeconds: 600,
+  applyFreeze: true,
+  ruleSet: "original",
+  finalRank: null,
+  finalMedal: null,
+  solvedCount: 1,
+  penaltyMinutes: 2,
 };
 
-const INITIAL_VP_RUNS: VpRun[] = [
+const INITIAL_VP_RUNS: VpRunJs[] = [
   {
     id: "run-1",
-    session_id: "vp-live-1",
-    problem_index: 0,
-    timestamp_seconds: 125,
+    sessionId: "vp-live-1",
+    problemIndex: 0,
+    timestampSeconds: 125,
     status: "AC",
     source: "manual",
   },
 ];
 
-function makeLiveStandings(runs: readonly VpRun[]): BoardStandings {
-  const solvedA = runs.some((r) => r.problem_index === 0 && r.status === "AC");
+function makeLiveStandings(runs: readonly VpRunJs[]): BoardStandingsJs {
+  const solvedA = runs.some((r) => r.problemIndex === 0 && r.status === "AC");
   return {
-    contest_id: "icpc-nanjing-2025",
+    contestId: "icpc-nanjing-2025",
     title: "2025 ICPC 南京站",
-    cutoff_seconds: 600,
-    duration_seconds: 18000,
-    frozen_seconds: 3600,
-    is_frozen: false,
-    rule_set: "original",
-    total_teams: 1,
-    official_teams: 1,
-    unofficial_teams: 0,
-    organization_count: 1,
+    cutoffSeconds: 600,
+    durationSeconds: 18000,
+    frozenSeconds: 3600,
+    isFrozen: false,
+    ruleSet: "original",
+    totalTeams: 1,
+    officialTeams: 1,
+    unofficialTeams: 0,
+    organizationCount: 1,
     rows: [],
-    virtual_row: {
+    virtualRow: {
       rank: 1,
-      official_rank: 1,
-      school_rank: 1,
-      is_unofficial: false,
-      team_id: "virtual",
-      team_name: "Alpha Team",
+      officialRank: 1,
+      schoolRank: 1,
+      isUnofficial: false,
+      teamId: "virtual",
+      teamName: "Alpha Team",
       organization: null,
-      is_virtual: true,
+      isVirtual: true,
       solved: solvedA ? 1 : 0,
-      penalty_minutes: solvedA ? 2 : 0,
-      last_ac_seconds: solvedA ? 125 : 0,
+      penaltyMinutes: solvedA ? 2 : 0,
+      lastAcSeconds: solvedA ? 125 : 0,
       medal: null,
       cells: [
         {
-          problem_index: 0,
+          problemIndex: 0,
           status: solvedA ? "accepted" : "untried",
           attempts: solvedA ? 1 : 0,
-          pending_attempts: 0,
-          ac_time_seconds: solvedA ? 125 : undefined,
-          ac_time_minutes: solvedA ? 2 : undefined,
-          is_first_blood: false,
+          pendingAttempts: 0,
+          acTimeSeconds: solvedA ? 125 : undefined,
+          acTimeMinutes: solvedA ? 2 : undefined,
+          isFirstBlood: false,
         },
       ],
     },
-    problem_stats: [
-      { problem_index: 0, label: "A", solved_count: solvedA ? 1 : 0, attempted_teams: solvedA ? 1 : 0, total_submissions: runs.length, solve_rate: solvedA ? 1 : 0 },
+    problemStats: [
+      { problemIndex: 0, label: "A", solvedCount: solvedA ? 1 : 0, attemptedTeams: solvedA ? 1 : 0, totalSubmissions: runs.length, solveRate: solvedA ? 1 : 0 },
     ],
-    medal_lines: {},
+    medalLines: {},
+    upsolveRecommendations: [],
   };
 }
 
-const INITIAL_SOURCES: InfoSource[] = [
+const INITIAL_SOURCES: InfoSourceJs[] = [
   {
     id: "feed-1",
     kind: "feed_url",
     name: "选手博客",
     url: "https://blog.example.com/feed.xml",
     enabled: true,
-    ttl_seconds: 1800,
-    consecutive_failures: 0,
-    created_at: 1700000000,
+    ttlSeconds: 1800,
+    consecutiveFailures: 0,
+    createdAt: 1700000000,
   },
 ];
 
@@ -205,15 +212,15 @@ function makeInitialPractice(): PracticeView {
 
 // ── Shared reactive test state & native stubs ─────────────────────────────────
 
-const boardSessions = signal<VpSession[]>([...INITIAL_BOARD_SESSIONS]);
+const boardSessions = signal<VpSessionJs[]>([...INITIAL_BOARD_SESSIONS]);
 const deletedSessionIds = signal<string[]>([]);
 
-const vpRuns = signal<VpRun[]>([...INITIAL_VP_RUNS]);
+const vpRuns = signal<VpRunJs[]>([...INITIAL_VP_RUNS]);
 const deletedRunIds = signal<string[]>([]);
 const standingsCalls = signal(0);
 const vpBackCalls = signal(0);
 
-const sourcesList = signal<InfoSource[]>([...INITIAL_SOURCES]);
+const sourcesList = signal<InfoSourceJs[]>([...INITIAL_SOURCES]);
 const removedSourceIds = signal<string[]>([]);
 const sourceChangedCalls = signal(0);
 const sourceCloseCalls = signal(0);
@@ -251,32 +258,32 @@ function flattenMenuItems(items: readonly MenuItem[]): CapturedItem[] {
 };
 
 const p = preview as unknown as Record<string, (...args: unknown[]) => unknown>;
-p.infoListBoards = () => ({ ok: true, reportJson: JSON.stringify([BOARD_CONTEST]), error: null, code: null });
-p.infoListVpSessions = () => ({ ok: true, reportJson: JSON.stringify(boardSessions()), error: null, code: null });
+p.infoListBoards = () => ({ ok: true, contests: [BOARD_CONTEST], error: null, code: null });
+p.infoListVpSessions = () => ({ ok: true, sessions: boardSessions(), error: null, code: null });
 p.infoDeleteVpSession = (id: unknown) => {
   const sid = String(id);
   deletedSessionIds.set([...deletedSessionIds(), sid]);
   boardSessions.set(boardSessions().filter((s) => s.id !== sid));
-  return { ok: true, reportJson: "null", error: null, code: null };
+  return { ok: true, deleted: true, error: null, code: null };
 };
-p.infoGetVpSession = () => ({ ok: true, reportJson: JSON.stringify({ ...LIVE_VP_SESSION }), error: null, code: null });
-p.infoListVpRuns = () => ({ ok: true, reportJson: JSON.stringify(vpRuns()), error: null, code: null });
+p.infoGetVpSession = () => ({ ok: true, session: { ...LIVE_VP_SESSION }, error: null, code: null });
+p.infoListVpRuns = () => ({ ok: true, runs: vpRuns(), error: null, code: null });
 p.infoComputeVpStandingsAsync = async () => {
   standingsCalls.set(standingsCalls() + 1);
-  return { ok: true, reportJson: JSON.stringify(makeLiveStandings(vpRuns())), error: null, code: null };
+  return { ok: true, standings: makeLiveStandings(vpRuns()), error: null, code: null };
 };
 p.infoDeleteVpRun = (_sessionId: unknown, runId: unknown) => {
   const rid = String(runId);
   deletedRunIds.set([...deletedRunIds(), rid]);
   vpRuns.set(vpRuns().filter((r) => r.id !== rid));
-  return { ok: true, reportJson: "null", error: null, code: null };
+  return { ok: true, deleted: true, error: null, code: null };
 };
-p.infoUpdateVpElapsed = () => ({ ok: true, reportJson: JSON.stringify({ ...LIVE_VP_SESSION }), error: null, code: null });
+p.infoUpdateVpElapsed = () => ({ ok: true, session: { ...LIVE_VP_SESSION }, error: null, code: null });
 p.infoRemoveSource = (id: unknown) => {
   const sid = String(id);
   removedSourceIds.set([...removedSourceIds(), sid]);
   sourcesList.set(sourcesList().filter((s) => s.id !== sid));
-  return { ok: true, reportJson: "null", error: null, code: null };
+  return { ok: true, deleted: true, error: null, code: null };
 };
 p.trainingPractice = () => ({ ok: false, view: null, error: null, code: null });
 p.trainingContestBindingAsync = async () => ({ ok: true, binding: null, error: null, code: null });

@@ -1279,25 +1279,25 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     try {
       const liveSession = {
         id: "vp-bg-1",
-        contest_id: "icpc-2025",
-        contest_title: "ICPC 2025 Regional",
-        team_name: "My Team",
-        started_at: 1700000000,
-        ended_at: null,
-        elapsed_seconds: 120,
-        apply_freeze: true,
-        rule_set: "icpc" as const,
-        solved_count: 1,
-        penalty_minutes: 30,
+        contestId: "icpc-2025",
+        contestTitle: "ICPC 2025 Regional",
+        teamName: "My Team",
+        startedAt: 1700000000,
+        endedAt: null,
+        elapsedSeconds: 120,
+        applyFreeze: true,
+        ruleSet: "icpc" as const,
+        solvedCount: 1,
+        penaltyMinutes: 30,
       };
       attachVpSession(liveSession, 18000);
       expect(hasRunningVp()).toBe(true);
       expect(runningVpElapsed()).toBe(120);
       expect(runningVpRemaining()).toBe(17880);
 
-      // Re-attaching with a stale lower elapsed_seconds must not rewind the clock.
+      // Re-attaching with a stale lower elapsedSeconds must not rewind the clock.
       runningVpElapsed.set(200);
-      attachVpSession({ ...liveSession, elapsed_seconds: 120 }, 18000);
+      attachVpSession({ ...liveSession, elapsedSeconds: 120 }, 18000);
       expect(runningVpElapsed()).toBe(200);
 
       setVpPaused(true);
@@ -1305,7 +1305,7 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       setVpPaused(false);
       expect(runningVpPaused()).toBe(false);
 
-      markVpFinished({ ...liveSession, ended_at: 1700018000, elapsed_seconds: 18000 });
+      markVpFinished({ ...liveSession, endedAt: 1700018000, elapsedSeconds: 18000 });
       expect(hasRunningVp()).toBe(false);
     } finally {
       clearRunningVp();
@@ -1391,16 +1391,16 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       withGroups,
       {
         id: "vp-live",
-        contest_id: "c1",
-        contest_title: "ICPC Xian",
-        team_name: "Team",
-        started_at: 1700000000,
-        ended_at: null,
-        elapsed_seconds: 60,
-        apply_freeze: true,
-        rule_set: "icpc",
-        solved_count: 0,
-        penalty_minutes: 0,
+        contestId: "c1",
+        contestTitle: "ICPC Xian",
+        teamName: "Team",
+        startedAt: 1700000000,
+        endedAt: null,
+        elapsedSeconds: 60,
+        applyFreeze: true,
+        ruleSet: "icpc",
+        solvedCount: 0,
+        penaltyMinutes: 0,
       },
       prog,
     );

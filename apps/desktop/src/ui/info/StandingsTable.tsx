@@ -37,8 +37,14 @@ import {
   TYPE,
   type AnchorPlacement,
 } from "../tokens";
+import type {
+  BoardMedalJs,
+  BoardMedalLineJs,
+  BoardProblemCellJs,
+  BoardRowJs,
+  BoardStandingsJs,
+} from "xcpc-workstation/native";
 import { filterStandingsRows, formatBoardCellCompact } from "./infoLogic";
-import type { BoardMedal, BoardMedalLine, BoardProblemCell, BoardRow, BoardStandings } from "./types";
 
 const COL_RANK_W = 48;
 const COL_TEAM_W = 232;
@@ -53,7 +59,7 @@ const HEADER_H = 44;
 const FILTER_BAR_H = CONTROL.lg + SPACE[8];
 const MEDAL_TIERS = ["gold", "silver", "bronze"] as const;
 
-export function medalLabel(medal: BoardMedal | null | undefined): string {
+export function medalLabel(medal: BoardMedalJs | null | undefined): string {
   switch (medal) {
     case "gold":
       return t("info.board.medal.gold");
@@ -69,12 +75,12 @@ export function medalLabel(medal: BoardMedal | null | undefined): string {
 }
 
 /** Gold, silver or bronze: the medals worth naming in a summary (not 「优胜」). */
-export function isPodiumMedal(medal: BoardMedal | null | undefined): boolean {
+export function isPodiumMedal(medal: BoardMedalJs | null | undefined): boolean {
   return medal === "gold" || medal === "silver" || medal === "bronze";
 }
 
 export function medalAccentStyle(
-  medal: BoardMedal | null | undefined,
+  medal: BoardMedalJs | null | undefined,
   dark = colorScheme() === "dark",
 ): { bg: string; fg: string; bar: string } | null {
   switch (medal) {
@@ -107,7 +113,7 @@ interface CellPalette {
 }
 
 /** Text color per cell state (light and dark); only a first blood has a fill. */
-export function standingsCellPalette(cell: BoardProblemCell, dark: boolean): CellPalette {
+export function standingsCellPalette(cell: BoardProblemCellJs, dark: boolean): CellPalette {
   switch (cell.status) {
     case "first_blood": {
       const bg = oklchToHex({ l: dark ? 0.46 : 0.48, c: 0.12, h: 158 });
@@ -126,19 +132,19 @@ export function standingsCellPalette(cell: BoardProblemCell, dark: boolean): Cel
 }
 
 /** The `#` column: `*` for a star team, else the official rank (the overall one when absent). */
-export function displayRank(row: BoardRow): string {
-  if (row.is_unofficial && !row.is_virtual) return "*";
-  const r = row.official_rank ?? row.rank;
+export function displayRank(row: BoardRowJs): string {
+  if (row.isUnofficial && !row.isVirtual) return "*";
+  const r = row.officialRank ?? row.rank;
   return r != null ? String(r) : "—";
 }
 
 /** Index of the last official medalist of each tier in `rows` (where its cutoff line goes). */
-export function medalCutoffIndices(rows: readonly BoardRow[]): Map<number, BoardMedal> {
-  const out = new Map<number, BoardMedal>();
+export function medalCutoffIndices(rows: readonly BoardRowJs[]): Map<number, BoardMedalJs> {
+  const out = new Map<number, BoardMedalJs>();
   for (const tier of MEDAL_TIERS) {
     let last = -1;
     rows.forEach((r, i) => {
-      if (r.medal === tier && !r.is_unofficial && !r.is_virtual) last = i;
+      if (r.medal === tier && !r.isUnofficial && !r.isVirtual) last = i;
     });
     if (last >= 0) out.set(last, tier);
   }
@@ -147,7 +153,7 @@ export function medalCutoffIndices(rows: readonly BoardRow[]): Map<number, Board
 
 /** The pinned VP row: the team's own status and its scoring popovers. */
 export interface PinnedRowConfig {
-  row: BoardRow;
+  row: BoardRowJs;
   /** Muted second line under the team name (the medal gap). */
   subtitle?: string;
   onRename?: (name: string) => void;
@@ -158,7 +164,7 @@ export interface PinnedRowConfig {
   renderPopover?: (index: number) => JSX.Element;
 }
 
-function ProblemCell(props: { cell: BoardProblemCell | undefined; dark: boolean; placeholder?: boolean; hoverable?: boolean }) {
+function ProblemCell(props: { cell: BoardProblemCellJs | undefined; dark: boolean; placeholder?: boolean; hoverable?: boolean }) {
   const palette = () => (props.cell ? standingsCellPalette(props.cell, props.dark) : {});
   const text = () => (props.cell ? formatBoardCellCompact(props.cell) : "");
   const empty = () => !text();
@@ -240,14 +246,14 @@ function CellPopover(props: {
   );
 }
 
-function TeamCell(props: { row: BoardRow; pinned?: PinnedRowConfig | null }) {
+function TeamCell(props: { row: BoardRowJs; pinned?: PinnedRowConfig | null }) {
   const editing = signal(false);
   const draft = signal("");
   const commit = () => {
     if (!editing()) return;
     editing.set(false);
     const next = draft().trim();
-    if (next && next !== props.row.team_name) props.pinned?.onRename?.(next);
+    if (next && next !== props.row.teamName) props.pinned?.onRename?.(next);
   };
   const subtitle = () => props.pinned?.subtitle ?? props.row.organization ?? "";
   return (
@@ -261,7 +267,7 @@ function TeamCell(props: { row: BoardRow; pinned?: PinnedRowConfig | null }) {
               onPress={
                 props.pinned?.onRename
                   ? () => {
-                      draft.set(props.row.team_name);
+                      draft.set(props.row.teamName);
                       editing.set(true);
                     }
                   : undefined
@@ -276,7 +282,7 @@ function TeamCell(props: { row: BoardRow; pinned?: PinnedRowConfig | null }) {
               }}
               class="text-foreground"
             >
-              {props.row.team_name}
+              {props.row.teamName}
             </TruncText>
           }
         >
@@ -339,23 +345,23 @@ function LeftBlock(props: { stick?: StickLeft; tint?: string; padded?: boolean; 
 }
 
 function StandingsRowView(props: {
-  row: BoardRow;
+  row: BoardRowJs;
   rowIndex: number;
   dark: boolean;
   stick?: StickLeft;
   pinned?: PinnedRowConfig | null;
   selected?: boolean;
-  onSelectTeam?: (row: BoardRow) => void;
+  onSelectTeam?: (row: BoardRowJs) => void;
 }) {
   const row = () => props.row;
-  const medalBar = () => (!row().is_unofficial && !row().is_virtual ? medalAccentStyle(row().medal, props.dark)?.bar : undefined);
-  const clickable = () => Boolean(props.onSelectTeam && !row().is_virtual);
-  const zebra = () => !props.pinned && !props.selected && !row().is_virtual && props.rowIndex % 2 === 1;
-  const tint = () => (props.pinned || row().is_virtual ? "bg-accent" : props.selected ? "bg-accent" : zebra() ? "bg-muted/25" : undefined);
+  const medalBar = () => (!row().isUnofficial && !row().isVirtual ? medalAccentStyle(row().medal, props.dark)?.bar : undefined);
+  const clickable = () => Boolean(props.onSelectTeam && !row().isVirtual);
+  const zebra = () => !props.pinned && !props.selected && !row().isVirtual && props.rowIndex % 2 === 1;
+  const tint = () => (props.pinned || row().isVirtual ? "bg-accent" : props.selected ? "bg-accent" : zebra() ? "bg-muted/25" : undefined);
 
   return (
     <View
-      testID={props.pinned ? "vp-pinned-row" : `board-row-${row().team_id}`}
+      testID={props.pinned ? "vp-pinned-row" : `board-row-${row().teamId}`}
       class={tint() ? `${tint()} border-b border-border` : "border-b border-border hover:bg-muted/45"}
       style={{
         flexDirection: "row",
@@ -368,13 +374,13 @@ function StandingsRowView(props: {
     >
       <LeftBlock stick={props.stick} tint={tint()} padded>
         <View
-          class={row().is_virtual || props.pinned ? "bg-primary" : undefined}
+          class={row().isVirtual || props.pinned ? "bg-primary" : undefined}
           style={{
             width: ACCENT_W,
             alignSelf: "stretch",
             borderTopRightRadius: RADIUS.xs,
             borderBottomRightRadius: RADIUS.xs,
-            backgroundColor: row().is_virtual || props.pinned ? undefined : medalBar(),
+            backgroundColor: row().isVirtual || props.pinned ? undefined : medalBar(),
             flexShrink: 0,
           }}
         />
@@ -383,12 +389,12 @@ function StandingsRowView(props: {
           <Text
             style={{
               fontSize: FONT_SIZE.caption,
-              fontWeight: row().is_virtual || props.pinned ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+              fontWeight: row().isVirtual || props.pinned ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
               fontVariant: ["tabular-nums"],
               numberOfLines: 1,
               textOverflow: "ellipsis",
             }}
-            class={row().is_unofficial && !row().is_virtual ? "text-muted-foreground" : "text-foreground"}
+            class={row().isUnofficial && !row().isVirtual ? "text-muted-foreground" : "text-foreground"}
           >
             {displayRank(row())}
           </Text>
@@ -411,7 +417,7 @@ function StandingsRowView(props: {
           style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], numberOfLines: 1, textOverflow: "ellipsis" }}
           class="text-muted-foreground"
         >
-          {String(row().penalty_minutes)}
+          {String(row().penaltyMinutes)}
         </Text>
       </View>
 
@@ -440,7 +446,7 @@ function StandingsRowView(props: {
   );
 }
 
-function MedalCutoffLine(props: { tier: BoardMedal; line: BoardMedalLine | null | undefined; dark: boolean }) {
+function MedalCutoffLine(props: { tier: BoardMedalJs; line: BoardMedalLineJs | null | undefined; dark: boolean }) {
   const style = () => medalAccentStyle(props.tier, props.dark);
   return (
     <View
@@ -456,7 +462,7 @@ function MedalCutoffLine(props: { tier: BoardMedal; line: BoardMedalLine | null 
         <Text
           style={{ fontSize: FONT_SIZE.micro, lineHeight: LINE_HEIGHT.micro, fontVariant: ["tabular-nums"], color: style()?.fg, numberOfLines: 1 }}
         >
-          {t("info.board.medalLineDetail", { solved: props.line.solved, penalty: props.line.penalty_minutes })}
+          {t("info.board.medalLineDetail", { solved: props.line.solved, penalty: props.line.penaltyMinutes })}
         </Text>
       ) : null}
       <View style={{ flex: 1, height: 1, backgroundColor: style()?.bar, opacity: 0.6 }} />
@@ -465,14 +471,14 @@ function MedalCutoffLine(props: { tier: BoardMedal; line: BoardMedalLine | null 
 }
 
 export function StandingsTable(props: {
-  standings: BoardStandings;
+  standings: BoardStandingsJs;
   officialOnly: boolean;
   onOfficialOnlyChange: (next: boolean) => void;
   teamQuery: string;
   onTeamQueryChange: (next: string) => void;
   loading?: boolean;
   selectedTeamId?: string | null;
-  onSelectTeam?: (row: BoardRow) => void;
+  onSelectTeam?: (row: BoardRowJs) => void;
   pinned?: PinnedRowConfig | null;
   /** Optional map of problem label -> bound external OJ URL (Phase 10.5 §1.2). */
   problemUrls?: Readonly<Record<string, string>>;
@@ -485,14 +491,14 @@ export function StandingsTable(props: {
   const stick: StickLeft = { x: scrollX, backing: scrollX.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }) };
   const listItems = computed(() => {
     const filtered = filterStandingsRows(props.standings.rows, props.officialOnly, props.teamQuery).filter(
-      (r) => !(props.pinned && r.is_virtual),
+      (r) => !(props.pinned && r.isVirtual),
     );
     const hasQuery = props.teamQuery.trim().length > 0;
-    const cutoffs = hasQuery ? new Map<number, BoardMedal>() : medalCutoffIndices(filtered);
+    const cutoffs = hasQuery ? new Map<number, BoardMedalJs>() : medalCutoffIndices(filtered);
     return filtered.map((row, index) => ({ row, cutoffTier: cutoffs.get(index) ?? null }));
   });
   const minTableWidth = () =>
-    ACCENT_W + COL_RANK_W + COL_TEAM_W + COL_SOLVED_W + COL_PENALTY_W + props.standings.problem_stats.length * (COL_PROB_W + SPACE[4]) + SPACE[48];
+    ACCENT_W + COL_RANK_W + COL_TEAM_W + COL_SOLVED_W + COL_PENALTY_W + props.standings.problemStats.length * (COL_PROB_W + SPACE[4]) + SPACE[48];
 
   return (
     <View style={{ flex: 1, minHeight: 0 }} testID="board-standings-table">
@@ -556,7 +562,7 @@ export function StandingsTable(props: {
               </Text>
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4] }}>
-              {props.standings.problem_stats.map((stat) => {
+              {props.standings.problemStats.map((stat) => {
                 const url = props.problemUrls?.[stat.label];
                 const canOpen = Boolean(url && props.onOpenProblemUrl);
                 return (
@@ -588,7 +594,7 @@ export function StandingsTable(props: {
                       style={{ fontSize: FONT_SIZE.micro, lineHeight: LINE_HEIGHT.micro, fontVariant: ["tabular-nums"], numberOfLines: 1 }}
                       class="text-muted-foreground"
                     >
-                      {String(stat.solved_count)}
+                      {String(stat.solvedCount)}
                     </Text>
                   </View>
                 );
@@ -600,7 +606,7 @@ export function StandingsTable(props: {
             <StandingsRowView row={props.pinned.row} rowIndex={0} dark={dark()} stick={stick} pinned={props.pinned} />
           ) : null}
 
-          <List each={listItems()} keyExtractor={(it) => it.row.team_id} style={{ flex: 1, minHeight: 0 }}>
+          <List each={listItems()} keyExtractor={(it) => it.row.teamId} style={{ flex: 1, minHeight: 0 }}>
             {(item, idx) => (
               <View style={{ flexDirection: "column" }}>
                 <StandingsRowView
@@ -608,13 +614,13 @@ export function StandingsTable(props: {
                   rowIndex={idx()}
                   dark={dark()}
                   stick={stick}
-                  selected={props.selectedTeamId === item().row.team_id}
+                  selected={props.selectedTeamId === item().row.teamId}
                   onSelectTeam={props.onSelectTeam}
                 />
                 <If when={item().cutoffTier !== null}>
                   <MedalCutoffLine
                     tier={item().cutoffTier!}
-                    line={props.standings.medal_lines[item().cutoffTier as "gold" | "silver" | "bronze"]}
+                    line={props.standings.medalLines[item().cutoffTier as "gold" | "silver" | "bronze"]}
                     dark={dark()}
                   />
                 </If>

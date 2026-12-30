@@ -52,7 +52,7 @@ import {
 import { MONO, popoverShadow, token } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import type { SkillNodeState } from "../training/progressionLogic";
-import type { SkillWikiLink, TaslAttribution, WikiDoc, WikiPack } from "./types";
+import type { SkillWikiLinkJs, TaslAttributionJs, WikiDocJs, WikiPackJs } from "xcpc-workstation/native";
 import { wikiReadAsset } from "./wikiBridge";
 import { NotesEntry } from "../notes/NotesEntry";
 import {
@@ -288,7 +288,7 @@ function SnippetsEntry(props: { snippets: WikiLinkedSnippet[]; onOpenSnippet: (s
 
 function SkillLinksRow(props: {
   docUid: string;
-  links: SkillWikiLink[];
+  links: SkillWikiLinkJs[];
   nodes: Map<string, SkillNodeState>;
   snippets: WikiLinkedSnippet[];
   onOpenSnippet: (slug: string) => void;
@@ -299,7 +299,7 @@ function SkillLinksRow(props: {
   const query = signal("");
   let inputRef: InputRef | null = null;
 
-  const linkedIds = computed(() => new Set(props.links.map((l) => l.skill_node_id)));
+  const linkedIds = computed(() => new Set(props.links.map((l) => l.skillNodeId)));
   const candidates = computed(() => {
     const q = query().trim().toLowerCase();
     const linked = linkedIds();
@@ -333,17 +333,17 @@ function SkillLinksRow(props: {
   return (
     <View style={{ gap: SPACE[8] }}>
       <View testID="wiki-doc-meta" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: SPACE[16], rowGap: SPACE[6] }}>
-        <Each of={props.links} key={(lk) => lk.skill_node_id}>
+        <Each of={props.links} key={(lk) => lk.skillNodeId}>
           {(lk) => {
-            const node = () => props.nodes.get(lk().skill_node_id);
-            const name = () => (node() ? resolveLocalized(node()!.name) || lk().skill_node_id : lk().skill_node_id);
+            const node = () => props.nodes.get(lk().skillNodeId);
+            const name = () => (node() ? resolveLocalized(node()!.name) || lk().skillNodeId : lk().skillNodeId);
             const proficiency = () => Math.round(node()?.proficiency ?? 0);
             const isUser = () => lk().origin === "user";
             return (
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], height: CONTROL.sm }}>
                 <View
-                  testID={`wiki-skill-badge-${lk().skill_node_id}`}
-                  onPress={() => jumpToSkillNode(lk().skill_node_id, node()?.domain)}
+                  testID={`wiki-skill-badge-${lk().skillNodeId}`}
+                  onPress={() => jumpToSkillNode(lk().skillNodeId, node()?.domain)}
                   class={`group ${FOCUS_RING}`}
                   style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], height: CONTROL.sm }}
                 >
@@ -359,12 +359,12 @@ function SkillLinksRow(props: {
                 </View>
                 <If when={isUser() && Boolean(props.onUnlinkSkill)}>
                   <IconBtn
-                    testID={`wiki-skill-unlink-${lk().skill_node_id}`}
+                    testID={`wiki-skill-unlink-${lk().skillNodeId}`}
                     size="sm"
                     icon="x"
                     tone="muted-foreground"
                     tooltip={tip(t("info.wiki.skillUnlink"))}
-                    onPress={() => props.onUnlinkSkill?.(lk().skill_node_id)}
+                    onPress={() => props.onUnlinkSkill?.(lk().skillNodeId)}
                   />
                 </If>
               </View>
@@ -475,11 +475,11 @@ function SkillLinksRow(props: {
 
 // ── Attribution & previous / next ────────────────────────────────────────────
 
-function WikiFooter(props: { doc: WikiDoc; pack: WikiPack | undefined }) {
-  const attr = computed<TaslAttribution | null>(() => props.doc.attribution ?? props.pack?.attribution ?? null);
+function WikiFooter(props: { doc: WikiDocJs; pack: WikiPackJs | undefined }) {
+  const attr = computed<TaslAttributionJs | null>(() => props.doc.attribution ?? props.pack?.attribution ?? null);
   const license = computed(() => props.doc.license || props.pack?.license || "CC BY-SA 4.0");
-  const upstreamUrl = computed(() => props.doc.upstream_url || props.pack?.upstream_repo || attr()?.source || null);
-  const licenseUrl = computed(() => attr()?.license_url ?? null);
+  const upstreamUrl = computed(() => props.doc.upstreamUrl || props.pack?.upstreamRepo || attr()?.source || null);
+  const licenseUrl = computed(() => attr()?.licenseUrl ?? null);
   const credits = computed(() => {
     const out: string[] = [];
     if (attr()?.author) out.push(attr()!.author);
@@ -505,16 +505,16 @@ function WikiFooter(props: { doc: WikiDoc; pack: WikiPack | undefined }) {
         </Each>
         <If when={Boolean(upstreamUrl() && isSafeExternalUrl(upstreamUrl()))}>
           <Text onPress={() => openExternalSafe(upstreamUrl())} style={TYPE.caption} class={`text-ring hover:underline ${FOCUS_RING}`}>
-            {attr()?.sata_notice ? t("info.wiki.footer.starUpstream") : t("info.wiki.footer.openUpstream")}
+            {attr()?.sataNotice ? t("info.wiki.footer.starUpstream") : t("info.wiki.footer.openUpstream")}
           </Text>
         </If>
       </View>
-      <If when={Boolean(attr()?.sata_notice)}>
+      <If when={Boolean(attr()?.sataNotice)}>
         <Text style={TYPE.caption} class="text-muted-foreground">
-          {attr()!.sata_notice!}
+          {attr()!.sataNotice!}
         </Text>
       </If>
-      <Each of={attr()?.extra_credits ?? []} key={(_c, i) => `ec-${i}`}>
+      <Each of={attr()?.extraCredits ?? []} key={(_c, i) => `ec-${i}`}>
         {(c) => (
           <Text style={TYPE.caption} class="text-muted-foreground">
             {c()}
@@ -559,13 +559,13 @@ export interface WikiReaderProps {
   /** Whether the reader is currently visible (gates `<TextView>` KaTeX mount & theme remounts, B38). */
   active?: boolean;
   /** The page shown; `null` for a tab without one (the reader stays mounted: see below). */
-  doc: WikiDoc | null;
+  doc: WikiDocJs | null;
   /** Shown in place of a page when `doc` is null. */
   empty: JSX.Element;
-  pack: WikiPack | undefined;
+  pack: WikiPackJs | undefined;
   /** Ancestors in the navigation tree (the page itself excluded). */
   ancestors: WikiBreadcrumb[];
-  skillLinks: SkillWikiLink[];
+  skillLinks: SkillWikiLinkJs[];
   skillNodes: Map<string, SkillNodeState>;
   /** Workspace snippets linked to the page (the header's library entry, shown when any). */
   snippets: WikiLinkedSnippet[];
@@ -729,7 +729,7 @@ export function WikiReader(props: WikiReaderProps) {
     }
     const wiki = parseWikiUri(url);
     if (wiki) {
-      if (wiki.packId === props.doc?.pack_id && wiki.relPath === props.doc?.rel_path) {
+      if (wiki.packId === props.doc?.packId && wiki.relPath === props.doc?.relPath) {
         scrollToSection(wiki.anchor ?? null);
       } else {
         props.onOpenWikiLink(wiki.packId, wiki.relPath, wiki.anchor ?? null);
@@ -1031,7 +1031,7 @@ export function WikiReader(props: WikiReaderProps) {
             </Text>
             <If when={props.skillLinks.length > 0 || props.snippets.length > 0 || (props.skillNodes.size > 0 && Boolean(props.onLinkSkill)) || notesEnabled()}>
               <SkillLinksRow
-                docUid={props.doc!.doc_uid}
+                docUid={props.doc!.docUid}
                 links={props.skillLinks}
                 nodes={props.skillNodes}
                 snippets={props.snippets}
@@ -1045,7 +1045,7 @@ export function WikiReader(props: WikiReaderProps) {
           {/* Body: one TextView per section (visibility-gated + scheme-keyed for GTK4 KaTeX, B38) */}
           <If when={hasActivated()}>
             <View testID="wiki-reader-body">
-              <Each of={found().sections} key={(_s, i) => `${activeScheme()}:${props.doc!.doc_uid}:${sections()[i]?.anchor ?? i}`}>
+              <Each of={found().sections} key={(_s, i) => `${activeScheme()}:${props.doc!.docUid}:${sections()[i]?.anchor ?? i}`}>
                 {(sec, i) => (
                   <View
                     ref={(r) => {
@@ -1072,7 +1072,7 @@ export function WikiReader(props: WikiReaderProps) {
                   <Each of={[activeScheme()]} key={(k) => k}>
                     {() => (
                       <TextView
-                        document={{ blocks: [], footnotes: footnotes() }}
+                        document={{ blocks: [], footnotes: footnotes() as never }}
                         selectable
                         classes={textClasses}
                         styles={textStyles}

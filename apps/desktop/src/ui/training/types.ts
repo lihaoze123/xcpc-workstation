@@ -17,7 +17,6 @@ import type {
   PracticeLogItemJs,
   PracticeViewJs,
   PracticeVpGroupJs,
-  PracticeVpSessionJs,
   RatingPointJs,
   RecentContestProblemJs,
   RecentOfficialContestJs,
@@ -27,6 +26,7 @@ import type {
   TrainingDashboardJs,
   TrainingKpiJs,
   TrainingProblemSourceJs,
+  VpSessionJs,
   WorkspaceBacklogItemJs,
 } from "xcpc-workstation/native";
 import { hexToOklch, oklchToHex } from "../oklch";
@@ -70,7 +70,7 @@ export type RecentContestProblem = RecentContestProblemJs;
 export type RecentOfficialContest = RecentOfficialContestJs;
 export type ImportContestUpsolveResult = ImportContestUpsolveResultJs;
 export type PracticeBoardProblem = PracticeBoardProblemJs;
-export type PracticeVpSession = PracticeVpSessionJs;
+export type PracticeVpSession = VpSessionJs;
 export type PracticeVpGroup = PracticeVpGroupJs;
 export type PracticeView = PracticeViewJs;
 export type DerivedContest = DerivedContestJs;

@@ -1,42 +1,36 @@
-// Pure logic for Info Hub: JSON parsing, source classification, relative timestamps,
+// Pure logic for Info Hub: source classification, relative timestamps,
 // safe URL validation, and cleaned Markdown block/inline tokenization for the reader.
 
-import type { JsonReportResultJs } from "xcpc-workstation/native";
-import { resolveLocalized, type Locale } from "../i18n";
 import type {
-  BoardContestSummary,
-  BoardProblemCell,
-  BoardRow,
-  BoardStandings,
-  InfoSource,
-  NavCategoryGroup,
-  NavEntry,
-  SourceKind,
-  VpSession,
-} from "./types";
+  BoardContestSummaryJs,
+  BoardProblemCellJs,
+  BoardRowJs,
+  BoardStandingsJs,
+  InfoSourceJs,
+  NavCategoryGroupJs,
+  NavEntryJs,
+  SourceKindJs,
+  VpSessionJs,
+} from "xcpc-workstation/native";
+import { resolveLocalized, type Locale } from "../i18n";
 
-export function parseInfoReport<T>(res: JsonReportResultJs | undefined | null, fallback: T): T {
-  if (!res || !res.ok || !res.reportJson) return fallback;
-  try {
-    return JSON.parse(res.reportJson) as T;
-  } catch {
-    return fallback;
-  }
-}
+export type InfoSubTab = "schedule" | "board" | "wiki" | "feed" | "nav";
+export type FeedStatusFilter = "all" | "unread" | "starred";
+export type BoardSourceKindInput = "auto" | "xcpcio" | "clics" | "srk";
 
-export function isFeedSourceKind(kind: SourceKind): boolean {
+export function isFeedSourceKind(kind: SourceKindJs): boolean {
   return kind === "feed_url" || kind === "declarative_feed" || kind === "plugin_feed";
 }
 
-export function isNavSourceKind(kind: SourceKind): boolean {
+export function isNavSourceKind(kind: SourceKindJs): boolean {
   return kind === "nav_url" || kind === "plugin_nav";
 }
 
-export function isPluginSourceKind(kind: SourceKind): boolean {
+export function isPluginSourceKind(kind: SourceKindJs): boolean {
   return kind === "plugin_feed" || kind === "plugin_nav" || kind === "plugin_board";
 }
 
-export function isBoardSourceKind(kind: SourceKind): boolean {
+export function isBoardSourceKind(kind: SourceKindJs): boolean {
   return (
     kind === "xcpcio_board" ||
     kind === "clics_board" ||
@@ -46,28 +40,28 @@ export function isBoardSourceKind(kind: SourceKind): boolean {
   );
 }
 
-export function isRefreshableBoardSourceKind(kind: SourceKind): boolean {
+export function isRefreshableBoardSourceKind(kind: SourceKindJs): boolean {
   return kind === "xcpcio_board" || kind === "clics_board" || kind === "srk_board" || kind === "plugin_board";
 }
 
-export function isNativeSource(src: InfoSource): boolean {
-  return !src.plugin_id && !isPluginSourceKind(src.kind);
+export function isNativeSource(src: InfoSourceJs): boolean {
+  return !src.pluginId && !isPluginSourceKind(src.kind);
 }
 
-export function hasEnabledFeedSources(sources: readonly InfoSource[]): boolean {
+export function hasEnabledFeedSources(sources: readonly InfoSourceJs[]): boolean {
   return sources.some((s) => s.enabled && isFeedSourceKind(s.kind));
 }
 
-export function hasEnabledNavSources(sources: readonly InfoSource[]): boolean {
+export function hasEnabledNavSources(sources: readonly InfoSourceJs[]): boolean {
   return sources.some((s) => s.enabled && isNavSourceKind(s.kind));
 }
 
-export function hasEnabledBoardSources(sources: readonly InfoSource[]): boolean {
+export function hasEnabledBoardSources(sources: readonly InfoSourceJs[]): boolean {
   return sources.some((s) => s.enabled && isBoardSourceKind(s.kind));
 }
 
 /** Directory sources a refresh can change: remote / local manifests (plugin packs are static). */
-export function hasRefreshableNavSources(sources: readonly InfoSource[]): boolean {
+export function hasRefreshableNavSources(sources: readonly InfoSourceJs[]): boolean {
   return sources.some((s) => s.enabled && s.kind === "nav_url");
 }
 
@@ -76,7 +70,7 @@ import { isSafeExternalUrl } from "../markdown";
 
 export { formatRelativeTime, isSafeExternalUrl };
 
-export function hasRefreshableBoardSources(sources: readonly InfoSource[]): boolean {
+export function hasRefreshableBoardSources(sources: readonly InfoSourceJs[]): boolean {
   return sources.some((s) => s.enabled && isRefreshableBoardSourceKind(s.kind));
 }
 
@@ -85,8 +79,8 @@ export function hasRefreshableBoardSources(sources: readonly InfoSource[]): bool
  * instead of deferring to the empty-state CTAs.
  */
 export function hasInfoTabContent(
-  tab: "schedule" | "board" | "wiki" | "feed" | "nav",
-  sources: readonly InfoSource[],
+  tab: InfoSubTab,
+  sources: readonly InfoSourceJs[],
   navHasEntries: boolean,
 ): boolean {
   if (tab === "feed") return hasEnabledFeedSources(sources);
@@ -143,15 +137,15 @@ export interface NavTableColumns {
  * Optional columns (`copy`, `meta`, `description`, `note`) are automatically hidden when empty
  * across all rows in the category.
  */
-export function resolveNavTableColumns(group: NavCategoryGroup, loc: "zh-CN" | "en"): NavTableColumns {
+export function resolveNavTableColumns(group: NavCategoryGroupJs, loc: "zh-CN" | "en"): NavTableColumns {
   const zh = loc === "zh-CN";
   const entries = group.entries;
-  const showCopy = entries.some((e) => Boolean(e.copy_value && e.copy_value.trim().length > 0));
+  const showCopy = entries.some((e) => Boolean(e.copyValue && e.copyValue.trim().length > 0));
   const showMeta = entries.some((e) => resolveLocalized(e.meta, loc).trim().length > 0);
   const showDescription = entries.some((e) => resolveLocalized(e.description, loc).trim().length > 0);
   const showNote = entries.some((e) => resolveLocalized(e.note, loc).trim().length > 0);
 
-  const customLabels = group.column_labels;
+  const customLabels = group.columnLabels;
   return {
     showCopy,
     showMeta,
@@ -198,15 +192,15 @@ export function fitNavTableColumns(cols: NavTableColumns, width: number | undefi
   return next;
 }
 
-/** Client-side instant search matcher covering title, description, URL, tags, copy_value, copy_label, meta, note, detail. */
-export function matchesNavQuery(entry: NavEntry, rawQuery: string, loc: "zh-CN" | "en"): boolean {
+/** Client-side instant search matcher covering title, description, URL, tags, copyValue, copyLabel, meta, note, detail. */
+export function matchesNavQuery(entry: NavEntryJs, rawQuery: string, loc: "zh-CN" | "en"): boolean {
   const q = rawQuery.trim().toLowerCase();
   if (!q) return true;
   const haystacks = [
     entry.title,
     entry.url ?? "",
-    entry.copy_value ?? "",
-    resolveLocalized(entry.copy_label, loc),
+    entry.copyValue ?? "",
+    resolveLocalized(entry.copyLabel, loc),
     resolveLocalized(entry.description, loc),
     resolveLocalized(entry.meta, loc),
     resolveLocalized(entry.note, loc),
@@ -217,7 +211,7 @@ export function matchesNavQuery(entry: NavEntry, rawQuery: string, loc: "zh-CN" 
 }
 
 /** True when a directory entry has expandable detail fields beyond its title. */
-export function hasNavDetailContent(entry: NavEntry, loc: "zh-CN" | "en"): boolean {
+export function hasNavDetailContent(entry: NavEntryJs, loc: "zh-CN" | "en"): boolean {
   return (
     resolveLocalized(entry.detail, loc).trim().length > 0 ||
     resolveLocalized(entry.description, loc).trim().length > 0 ||
@@ -229,15 +223,15 @@ export function hasNavDetailContent(entry: NavEntry, loc: "zh-CN" | "en"): boole
 
 export type CustomNavValidationError = "title_required" | "url_or_copy_required" | "url_invalid";
 
-/** Validates custom directory entry form inputs: requires title and at least one of url or copy_value. */
+/** Validates custom directory entry form inputs: requires title and at least one of url or copyValue. */
 export function validateCustomNavForm(input: {
   title: string;
   url?: string;
-  copy_value?: string;
+  copyValue?: string;
 }): CustomNavValidationError | null {
   if (!input.title.trim()) return "title_required";
   const url = (input.url ?? "").trim();
-  const copy = (input.copy_value ?? "").trim();
+  const copy = (input.copyValue ?? "").trim();
   if (!url && !copy) return "url_or_copy_required";
   if (url && !isSafeExternalUrl(url)) return "url_invalid";
   return null;
@@ -250,7 +244,7 @@ export function validateCustomNavForm(input: {
  * `img:<url>`, otherwise the entry URL's origin (icons belong to a site, not a page). `null`
  * when the icon is already inline (`data:` URI) or the entry has no web URL.
  */
-export function navIconKey(entry: Pick<NavEntry, "icon" | "url">): string | null {
+export function navIconKey(entry: Pick<NavEntryJs, "icon" | "url">): string | null {
   const icon = entry.icon?.trim();
   if (icon?.startsWith("data:")) return null;
   if (icon?.startsWith("https://")) return `img:${icon}`;
@@ -317,24 +311,24 @@ export interface NavSidebarSource {
 export const NAV_PINNED = "__pinned__";
 
 /** The source a directory category belongs to; personal entries form their own source. */
-export function navGroupSourceKey(group: NavCategoryGroup): string {
+export function navGroupSourceKey(group: NavCategoryGroupJs): string {
   const first = group.entries[0];
   if (!first) return "";
-  return first.is_custom ? "__custom__" : (first.source_id ?? "");
+  return first.isCustom ? "__custom__" : (first.sourceId ?? "");
 }
 
 /**
  * Groups directory categories by source for the sidebar, keeping the Core order (sources by
  * rank, then category order). `customLabel` names personal entries.
  */
-export function buildNavSidebar(groups: readonly NavCategoryGroup[], loc: Locale, customLabel: string): NavSidebarSource[] {
+export function buildNavSidebar(groups: readonly NavCategoryGroupJs[], loc: Locale, customLabel: string): NavSidebarSource[] {
   const sources = new Map<string, NavSidebarSource>();
   for (const g of groups) {
     if (g.entries.length === 0) continue;
     const key = navGroupSourceKey(g);
     let src = sources.get(key);
     if (!src) {
-      const label = key === "__custom__" ? customLabel : resolveLocalized(g.entries[0].source_name, loc).trim() || key;
+      const label = key === "__custom__" ? customLabel : resolveLocalized(g.entries[0].sourceName, loc).trim() || key;
       src = { key, label, count: 0, categories: [] };
       sources.set(key, src);
     }
@@ -346,7 +340,7 @@ export function buildNavSidebar(groups: readonly NavCategoryGroup[], loc: Locale
 }
 
 /** The view shown when nothing valid is selected: pinned entries first, else the first category. */
-export function defaultNavSelection(pinnedCount: number, groups: readonly NavCategoryGroup[]): string | null {
+export function defaultNavSelection(pinnedCount: number, groups: readonly NavCategoryGroupJs[]): string | null {
   if (pinnedCount > 0) return NAV_PINNED;
   return groups.find((g) => g.entries.length > 0)?.id ?? null;
 }
@@ -370,17 +364,17 @@ export function classifySyncError(message: string | null | undefined): SyncError
 }
 
 /** True when a table row has something its columns cannot show: a long `detail` or tags. */
-export function hasNavTableDetail(entry: NavEntry, loc: "zh-CN" | "en", folded?: NavTableColumns["folded"]): boolean {
+export function hasNavTableDetail(entry: NavEntryJs, loc: "zh-CN" | "en", folded?: NavTableColumns["folded"]): boolean {
   if (folded?.description && resolveLocalized(entry.description, loc).trim()) return true;
   if (folded?.note && resolveLocalized(entry.note, loc).trim()) return true;
   return resolveLocalized(entry.detail, loc).trim().length > 0 || entry.tags.length > 0;
 }
 
 /** Stable ranking for search results: exact title, then title prefix, then title substring, then the rest. */
-export function rankNavMatches(entries: readonly NavEntry[], rawQuery: string): NavEntry[] {
+export function rankNavMatches(entries: readonly NavEntryJs[], rawQuery: string): NavEntryJs[] {
   const q = rawQuery.trim().toLowerCase();
   if (!q) return [...entries];
-  const rank = (e: NavEntry) => {
+  const rank = (e: NavEntryJs) => {
     const title = e.title.toLowerCase();
     if (title === q) return 0;
     if (title.startsWith(q)) return 1;
@@ -403,15 +397,15 @@ export interface BoardFilterCriteria {
 
 /** Filters indexed board contests client-side by keyword (title, id, group, short name), year, and cache state. */
 export function filterBoardContests(
-  contests: readonly BoardContestSummary[],
+  contests: readonly BoardContestSummaryJs[],
   criteria: BoardFilterCriteria,
-): BoardContestSummary[] {
+): BoardContestSummaryJs[] {
   const q = (criteria.query ?? "").trim().toLowerCase();
   return contests.filter((c) => {
-    if (criteria.cachedOnly && !c.is_cached) return false;
+    if (criteria.cachedOnly && !c.isCached) return false;
     if (criteria.year != null && c.year !== criteria.year) return false;
     if (q) {
-      const hay = `${c.title} ${c.id} ${(c.meta.group ?? []).join(" ")} ${c.meta.short_title ?? ""} ${c.year ?? ""}`.toLowerCase();
+      const hay = `${c.title} ${c.id} ${(c.meta.group ?? []).join(" ")} ${c.meta.shortTitle ?? ""} ${c.year ?? ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -419,7 +413,7 @@ export function filterBoardContests(
 }
 
 /** Extracts sorted distinct years (descending) from indexed board contests. */
-export function extractBoardYears(contests: readonly BoardContestSummary[]): number[] {
+export function extractBoardYears(contests: readonly BoardContestSummaryJs[]): number[] {
   const set = new Set<number>();
   for (const c of contests) {
     if (typeof c.year === "number" && Number.isFinite(c.year)) set.add(c.year);
@@ -463,37 +457,37 @@ export function formatVpRemainingHm(totalSeconds: number): string {
   return `${h}:${String(m).padStart(2, "0")}`;
 }
 
-/** True once a VP session has been finished (`ended_at != null`). */
-export function isVpFinished(session: Pick<VpSession, "ended_at"> | null | undefined): boolean {
-  return session != null && session.ended_at != null;
+/** True once a VP session has been finished (`endedAt != null`). */
+export function isVpFinished(session: Pick<VpSessionJs, "endedAt"> | null | undefined): boolean {
+  return session != null && session.endedAt != null;
 }
 
 /**
  * Anti-spoiler guard for active VP sessions: verifies that computed standings do not reveal
- * submissions past `session.elapsed_seconds` and honor freeze when inside the freeze window.
+ * submissions past `session.elapsedSeconds` and honor freeze when inside the freeze window.
  */
 export function isVpStandingsSpoilerSafe(
-  session: Pick<VpSession, "ended_at" | "elapsed_seconds" | "apply_freeze">,
-  standings: Pick<BoardStandings, "cutoff_seconds" | "duration_seconds" | "is_frozen">,
+  session: Pick<VpSessionJs, "endedAt" | "elapsedSeconds" | "applyFreeze">,
+  standings: Pick<BoardStandingsJs, "cutoffSeconds" | "durationSeconds" | "isFrozen">,
   frozenSeconds = 3600,
 ): boolean {
   if (isVpFinished(session)) return true;
-  if (standings.cutoff_seconds > session.elapsed_seconds) return false;
-  const freezeStart = Math.max(0, standings.duration_seconds - frozenSeconds);
-  if (session.apply_freeze && session.elapsed_seconds >= freezeStart && frozenSeconds > 0 && !standings.is_frozen) {
+  if (standings.cutoffSeconds > session.elapsedSeconds) return false;
+  const freezeStart = Math.max(0, standings.durationSeconds - frozenSeconds);
+  if (session.applyFreeze && session.elapsedSeconds >= freezeStart && frozenSeconds > 0 && !standings.isFrozen) {
     return false;
   }
   return true;
 }
 
 /** Formats a scoreboard problem cell's compact primary indicator (`+`, `+2`, `-3`, `?1`, `""`). */
-export function formatBoardCellPrimary(cell: BoardProblemCell): string {
+export function formatBoardCellPrimary(cell: BoardProblemCellJs): string {
   if (cell.status === "accepted" || cell.status === "first_blood") {
     const wrong = Math.max(0, cell.attempts - 1);
     return wrong > 0 ? `+${wrong}` : "+";
   }
   if (cell.status === "frozen") {
-    const total = cell.pending_attempts + cell.attempts;
+    const total = cell.pendingAttempts + cell.attempts;
     return total > 0 ? `?${total}` : "?";
   }
   if (cell.status === "attempted") {
@@ -503,14 +497,14 @@ export function formatBoardCellPrimary(cell: BoardProblemCell): string {
 }
 
 /** Formats a scoreboard problem cell in compact `tries/min` form (`1/9`, `2/114`, `-2`, `2?`, `""`). */
-export function formatBoardCellCompact(cell: BoardProblemCell): string {
+export function formatBoardCellCompact(cell: BoardProblemCellJs): string {
   if (cell.status === "accepted" || cell.status === "first_blood") {
     const tries = Math.max(1, cell.attempts);
-    const mins = cell.ac_time_minutes != null ? Math.max(0, Math.floor(cell.ac_time_minutes)) : 0;
+    const mins = cell.acTimeMinutes != null ? Math.max(0, Math.floor(cell.acTimeMinutes)) : 0;
     return `${tries}/${mins}`;
   }
   if (cell.status === "frozen") {
-    const total = cell.pending_attempts + cell.attempts;
+    const total = cell.pendingAttempts + cell.attempts;
     return total > 0 ? `${total}?` : "?";
   }
   if (cell.status === "attempted") {
@@ -525,18 +519,18 @@ export function formatBoardCellCompact(cell: BoardProblemCell): string {
  * terms must each match at least one of those fields).
  */
 export function filterStandingsRows(
-  rows: readonly BoardRow[],
+  rows: readonly BoardRowJs[],
   officialOnly: boolean,
   teamQuery = "",
-): BoardRow[] {
+): BoardRowJs[] {
   const terms = teamQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!officialOnly && terms.length === 0) return rows as BoardRow[];
+  if (!officialOnly && terms.length === 0) return rows as BoardRowJs[];
   return rows.filter((r) => {
-    if (officialOnly && r.is_unofficial && !r.is_virtual) return false;
+    if (officialOnly && r.isUnofficial && !r.isVirtual) return false;
     if (terms.length === 0) return true;
-    const name = r.team_name.toLowerCase();
+    const name = r.teamName.toLowerCase();
     const org = (r.organization ?? "").toLowerCase();
-    const id = r.team_id.toLowerCase();
+    const id = r.teamId.toLowerCase();
     return terms.every((term) => name.includes(term) || org.includes(term) || id.includes(term));
   });
 }
@@ -552,7 +546,7 @@ export function boardDisplayTitle(title: string): string {
 }
 
 /** True when a contest is a warmup (`…-warmup` key or a title ending in 「热身赛」/ "warmup"). */
-export function isWarmupContest(c: Pick<BoardContestSummary, "id" | "title">): boolean {
+export function isWarmupContest(c: Pick<BoardContestSummaryJs, "id" | "title">): boolean {
   return WARMUP_KEY.test(c.id) || WARMUP_SUFFIX.test(c.title.trim());
 }
 
@@ -562,8 +556,8 @@ function warmupBaseTitle(title: string): string {
 
 /** One row of the contest picker: a contest and the warmup folded under it, if any. */
 export interface BoardListEntry {
-  contest: BoardContestSummary;
-  warmup: BoardContestSummary | null;
+  contest: BoardContestSummaryJs;
+  warmup: BoardContestSummaryJs | null;
 }
 
 /**
@@ -571,22 +565,22 @@ export interface BoardListEntry {
  * `-warmup` suffix or the same title without 「热身赛」/「正式赛」. Warmups without a pair stay
  * as rows of their own.
  */
-export function pairBoardWarmups(contests: readonly BoardContestSummary[]): BoardListEntry[] {
-  const formalById = new Map<string, BoardContestSummary>();
-  const formalByTitle = new Map<string, BoardContestSummary>();
+export function pairBoardWarmups(contests: readonly BoardContestSummaryJs[]): BoardListEntry[] {
+  const formalById = new Map<string, BoardContestSummaryJs>();
+  const formalByTitle = new Map<string, BoardContestSummaryJs>();
   for (const c of contests) {
     if (isWarmupContest(c)) continue;
     formalById.set(c.id, c);
-    formalByTitle.set(`${c.source_id}\u0000${warmupBaseTitle(c.title)}`, c);
+    formalByTitle.set(`${c.sourceId}\u0000${warmupBaseTitle(c.title)}`, c);
   }
-  const warmupOf = new Map<string, BoardContestSummary>();
+  const warmupOf = new Map<string, BoardContestSummaryJs>();
   const standalone = new Set<string>();
   for (const c of contests) {
     if (!isWarmupContest(c)) continue;
     const byId = formalById.get(c.id.replace(WARMUP_KEY, ""));
     const formal =
-      (byId && byId.source_id === c.source_id ? byId : undefined) ??
-      formalByTitle.get(`${c.source_id}\u0000${warmupBaseTitle(c.title)}`);
+      (byId && byId.sourceId === c.sourceId ? byId : undefined) ??
+      formalByTitle.get(`${c.sourceId}\u0000${warmupBaseTitle(c.title)}`);
     if (formal && !warmupOf.has(formal.id)) warmupOf.set(formal.id, c);
     else standalone.add(c.id);
   }
@@ -610,8 +604,8 @@ export function boardTypeDisplay(key: string): { label: string; tooltip?: string
 }
 
 /** The name a contest goes by in its section: the source's short name, else the title without 「- 正式赛」. */
-export function boardShortName(c: Pick<BoardContestSummary, "title" | "meta">): string {
-  const short = c.meta.short_title?.trim();
+export function boardShortName(c: Pick<BoardContestSummaryJs, "title" | "meta">): string {
+  const short = c.meta.shortTitle?.trim();
   return short || boardDisplayTitle(c.title);
 }
 
@@ -636,7 +630,7 @@ export interface BoardTypeTab {
  * (`undatedLabel` without a year).
  */
 export function boardGroupPath(
-  c: Pick<BoardContestSummary, "year" | "meta">,
+  c: Pick<BoardContestSummaryJs, "year" | "meta">,
   otherLabel: string,
   undatedLabel: string,
 ): { type: string; section: string | null; fallback: boolean } {
@@ -709,9 +703,9 @@ export function buildBoardTree(entries: readonly BoardListEntry[], otherLabel: s
   };
   entries.forEach((e, i) => {
     const path = boardGroupPath(e.contest, otherLabel, undatedLabel);
-    // Without `index_order` (a native source), the list position stands in.
-    const order = e.contest.meta.index_order ?? i;
-    const source = e.contest.source_id;
+    // Without `indexOrder` (a native source), the list position stands in.
+    const order = e.contest.meta.indexOrder ?? i;
+    const source = e.contest.sourceId;
     let t = types.get(path.type);
     if (!t) {
       t = { fallback: path.fallback, count: 0, sections: new Map(), sectionOrder: new Map(), sectionSeen: new Map() };
@@ -730,7 +724,7 @@ export function buildBoardTree(entries: readonly BoardListEntry[], otherLabel: s
     note(t.sectionOrder, skey, source, order);
     sec.entries.push(e);
   });
-  const startOf = (e: BoardListEntry) => e.contest.start_time ?? Number.NEGATIVE_INFINITY;
+  const startOf = (e: BoardListEntry) => e.contest.startTime ?? Number.NEGATIVE_INFINITY;
   const typeRank = new Map(mergeSourceOrders(typeOrder, typeSeen).map((k, i) => [k, i]));
   const typeTier = (key: string, t: TypeAcc): number => (t.fallback ? 2 : BOARD_TYPE_ORDER.includes(key) ? 0 : 1);
   return [...types.entries()]
@@ -855,9 +849,9 @@ export function formatScheduleRunningRemaining(endTimeSec: number, nowSec: numbe
  * fallback), the full date elsewhere (a province or school spans years); the bare year when the
  * day is unknown.
  */
-export function boardRowDate(c: Pick<BoardContestSummary, "start_time" | "year">, sectionLabel: string | null): string {
-  if (!c.start_time || c.start_time <= 0) return c.year ? String(c.year) : "";
-  return sectionLabel && /\b(19|20)\d{2}\b/.test(sectionLabel) ? formatContestMonthDay(c.start_time) : formatContestDate(c.start_time);
+export function boardRowDate(c: Pick<BoardContestSummaryJs, "startTime" | "year">, sectionLabel: string | null): string {
+  if (!c.startTime || c.startTime <= 0) return c.year ? String(c.year) : "";
+  return sectionLabel && /\b(19|20)\d{2}\b/.test(sectionLabel) ? formatContestMonthDay(c.startTime) : formatContestDate(c.startTime);
 }
 
 export interface VpProgressGeometry {

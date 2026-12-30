@@ -15,6 +15,7 @@ pub mod file_transfer;
 #[cfg(feature = "vello-preview")]
 pub mod gpu_docs;
 pub mod info;
+pub mod info_types;
 pub mod library;
 pub mod notes;
 pub mod notes_types;
@@ -50,6 +51,7 @@ use xcpc_storage::Workspace;
 pub use crate::ai_types::*;
 pub use crate::cache::{CancelToken, LayerKind, PIXELS, PixelCache, RgbaPixels};
 pub use crate::env_settings_types::*;
+pub use crate::info_types::*;
 pub use crate::notes_types::*;
 pub use crate::plugin_tools_types::*;
 pub use crate::practice_types::*;
@@ -2317,7 +2319,7 @@ impl AppController {
         &self,
         kind: Option<String>,
         enabled_only: bool,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourcesResultJs {
         self.state.info_list_sources(kind, enabled_only)
     }
 
@@ -2327,7 +2329,7 @@ impl AppController {
         url: String,
         name: Option<String>,
         ttl_seconds: Option<i64>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         self.state
             .info_add_feed_source(&url, name.as_deref(), ttl_seconds)
     }
@@ -2338,7 +2340,7 @@ impl AppController {
         url_or_path: String,
         name: Option<String>,
         ttl_seconds: Option<i64>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         self.state
             .info_add_nav_source(&url_or_path, name.as_deref(), ttl_seconds)
     }
@@ -2350,7 +2352,7 @@ impl AppController {
         name: Option<String>,
         ttl_seconds: Option<i64>,
         enabled: Option<bool>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         self.state
             .info_update_source(&id, name.as_deref(), ttl_seconds, enabled)
     }
@@ -2361,7 +2363,7 @@ impl AppController {
         id: String,
         exclude_keywords: Vec<String>,
         include_keywords: Vec<String>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         self.state
             .info_set_source_filter(&id, exclude_keywords, include_keywords)
     }
@@ -2373,7 +2375,7 @@ impl AppController {
 
     /// Syncs one or all info sources (native feeds, nav URLs, declarative feeds, and
     /// enabled/trusted QuickJS plugin sources) with bounded concurrency.
-    pub fn info_sync(&self, source_id: Option<String>, force: bool) -> JsonReportResultJs {
+    pub fn info_sync(&self, source_id: Option<String>, force: bool) -> InfoSyncResultsJs {
         self.state.info_sync(source_id.as_deref(), force)
     }
 
@@ -2386,7 +2388,7 @@ impl AppController {
         query: Option<String>,
         limit: Option<u32>,
         offset: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> InfoItemsResultJs {
         self.state.info_list_items(
             source_id.as_deref(),
             unread_only,
@@ -2398,7 +2400,7 @@ impl AppController {
     }
 
     /// Fetches a single dynamic feed item with its body built for the reader.
-    pub fn info_render_item(&self, id: String) -> JsonReportResultJs {
+    pub fn info_render_item(&self, id: String) -> InfoRenderedItemResultJs {
         self.state.info_render_item(&id)
     }
 
@@ -2408,7 +2410,7 @@ impl AppController {
     }
 
     /// Marks all dynamic feed items (or all items of one source) as read.
-    pub fn info_mark_all_read(&self, source_id: Option<String>) -> JsonReportResultJs {
+    pub fn info_mark_all_read(&self, source_id: Option<String>) -> InfoMarkAllReadResultJs {
         self.state.info_mark_all_read(source_id.as_deref())
     }
 
@@ -2423,25 +2425,29 @@ impl AppController {
         category: Option<String>,
         query: Option<String>,
         pinned_only: bool,
-    ) -> JsonReportResultJs {
+    ) -> InfoNavListResultJs {
         self.state
             .info_list_nav(category.as_deref(), query.as_deref(), pinned_only)
     }
 
     /// Cached site icons (no network); see [`State::info_icons_cached`].
-    pub fn info_icons_cached(&self, keys: Vec<String>) -> JsonReportResultJs {
+    pub fn info_icons_cached(&self, keys: Vec<String>) -> InfoIconsResultJs {
         self.state.info_icons_cached(&keys)
     }
 
-    /// Adds a personal custom navigation link or directory item (`CustomNavInput` JSON).
-    pub fn info_add_custom_nav(&self, input_json: String) -> JsonReportResultJs {
-        self.state.info_add_custom_nav(&input_json)
+    /// Adds a personal custom navigation link or directory item.
+    pub fn info_add_custom_nav(&self, input: CustomNavInputJs) -> CustomNavEntryResultJs {
+        self.state.info_add_custom_nav(&input)
     }
 
-    /// Updates a personal custom navigation link or directory item (`CustomNavPatch` JSON;
-    /// `null` clears optional fields `url`/`copy_value`/`copy_label`/`meta`/`note`/`detail`).
-    pub fn info_update_custom_nav(&self, id: String, patch_json: String) -> JsonReportResultJs {
-        self.state.info_update_custom_nav(&id, &patch_json)
+    /// Updates a personal custom navigation link or directory item (`null` clears optional
+    /// nullable fields `url`/`copyValue`/`copyLabel`/`meta`/`note`/`detail`).
+    pub fn info_update_custom_nav(
+        &self,
+        id: String,
+        patch: CustomNavPatchJs,
+    ) -> CustomNavEntryResultJs {
+        self.state.info_update_custom_nav(&id, &patch)
     }
 
     /// Removes a personal custom navigation link.
@@ -2460,12 +2466,12 @@ impl AppController {
     }
 
     /// Imports RSS/Atom feed sources from OPML 2.0 XML text.
-    pub fn info_import_opml(&self, opml_content: String) -> JsonReportResultJs {
+    pub fn info_import_opml(&self, opml_content: String) -> InfoOpmlImportResultJs {
         self.state.info_import_opml(&opml_content)
     }
 
     /// Exports native `feed_url` sources to OPML 2.0 XML text.
-    pub fn info_export_opml(&self, title: Option<String>) -> JsonReportResultJs {
+    pub fn info_export_opml(&self, title: Option<String>) -> InfoOpmlExportResultJs {
         self.state.info_export_opml(title.as_deref())
     }
 
@@ -2478,18 +2484,18 @@ impl AppController {
         kind: Option<String>,
         name: Option<String>,
         ttl_seconds: Option<i64>,
-    ) -> JsonReportResultJs {
+    ) -> InfoSourceResultJs {
         self.state
             .info_add_board_source(&url, kind.as_deref(), name.as_deref(), ttl_seconds)
     }
 
     /// Imports a local board file (`.srk.json`, `.zip`) or directory (XCPCIO / CLICS).
-    pub fn info_import_local_board(&self, path: String) -> JsonReportResultJs {
+    pub fn info_import_local_board(&self, path: String) -> BoardContestSummaryResultJs {
         self.state.info_import_local_board(&path)
     }
 
     /// Clears all cached board contest payloads without touching VP session history.
-    pub fn info_clear_board_cache(&self) -> JsonReportResultJs {
+    pub fn info_clear_board_cache(&self) -> BoardCacheClearResultJs {
         self.state.info_clear_board_cache()
     }
 
@@ -2504,7 +2510,7 @@ impl AppController {
         cached_only: bool,
         limit: Option<u32>,
         offset: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> BoardContestsResultJs {
         self.state.info_list_boards(
             source_id.as_deref(),
             query.as_deref(),
@@ -2527,7 +2533,7 @@ impl AppController {
         group_filter: Option<String>,
         team_query: Option<String>,
         org_query: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> BoardStandingsResultJs {
         self.state.info_get_board_standings(
             &contest_id,
             cutoff_seconds,
@@ -2546,18 +2552,18 @@ impl AppController {
         team_id: String,
         cutoff_seconds: Option<u64>,
         apply_freeze: bool,
-    ) -> JsonReportResultJs {
+    ) -> BoardTeamTimelineResultJs {
         self.state
             .info_get_board_team_timeline(&contest_id, &team_id, cutoff_seconds, apply_freeze)
     }
 
-    /// Starts a new local Virtual Participation (VP) session (`VpStartInput` JSON).
-    pub fn info_start_vp(&self, input_json: String) -> JsonReportResultJs {
-        self.state.info_start_vp(&input_json)
+    /// Starts a new local Virtual Participation (VP) session.
+    pub fn info_start_vp(&self, input: VpStartInputJs) -> VpSessionResultJs {
+        self.state.info_start_vp(&input)
     }
 
     /// Fetches a single VP session by ID.
-    pub fn info_get_vp_session(&self, session_id: String) -> JsonReportResultJs {
+    pub fn info_get_vp_session(&self, session_id: String) -> VpSessionResultJs {
         self.state.info_get_vp_session(&session_id)
     }
 
@@ -2566,13 +2572,13 @@ impl AppController {
         &self,
         contest_id: Option<String>,
         limit: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> VpSessionsResultJs {
         self.state
             .info_list_vp_sessions(contest_id.as_deref(), limit)
     }
 
     /// Lists all recorded runs (manual + OJ-synced) for a VP session.
-    pub fn info_list_vp_runs(&self, session_id: String) -> JsonReportResultJs {
+    pub fn info_list_vp_runs(&self, session_id: String) -> VpRunsResultJs {
         self.state.info_list_vp_runs(&session_id)
     }
 
@@ -2581,28 +2587,28 @@ impl AppController {
         &self,
         session_id: String,
         elapsed_seconds: u64,
-    ) -> JsonReportResultJs {
+    ) -> VpSessionResultJs {
         self.state
             .info_update_vp_elapsed(&session_id, elapsed_seconds)
     }
 
-    /// Updates a VP session's settings (`apply_freeze`, `rule_set`, `team_name`) via `VpSettingsPatch` JSON.
+    /// Updates a VP session's settings (`apply_freeze`, `rule_set`, `team_name`).
     pub fn info_update_vp_settings(
         &self,
         session_id: String,
-        patch_json: String,
-    ) -> JsonReportResultJs {
-        self.state.info_update_vp_settings(&session_id, &patch_json)
+        patch: VpSettingsPatchJs,
+    ) -> VpSessionResultJs {
+        self.state.info_update_vp_settings(&session_id, &patch)
     }
 
-    /// Adds a manual (or custom) submission run to a VP session (`VpAddRunInput` JSON).
-    pub fn info_add_vp_run(&self, session_id: String, input_json: String) -> JsonReportResultJs {
-        self.state.info_add_vp_run(&session_id, &input_json)
+    /// Adds a manual (or custom) submission run to a VP session.
+    pub fn info_add_vp_run(&self, session_id: String, input: VpAddRunInputJs) -> VpRunResultJs {
+        self.state.info_add_vp_run(&session_id, &input)
     }
 
-    /// Updates an existing VP run (`VpUpdateRunPatch` JSON).
-    pub fn info_update_vp_run(&self, run_id: String, patch_json: String) -> JsonReportResultJs {
-        self.state.info_update_vp_run(&run_id, &patch_json)
+    /// Updates an existing VP run.
+    pub fn info_update_vp_run(&self, run_id: String, patch: VpUpdateRunPatchJs) -> VpRunResultJs {
+        self.state.info_update_vp_run(&run_id, &patch)
     }
 
     /// Deletes a VP run by ID (scoped to `session_id` when non-empty).
@@ -2617,7 +2623,7 @@ impl AppController {
         group_filter: Option<String>,
         team_query: Option<String>,
         org_query: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> BoardStandingsResultJs {
         self.state.info_compute_vp_standings(
             &session_id,
             group_filter.as_deref(),
@@ -2631,7 +2637,7 @@ impl AppController {
         &self,
         session_id: String,
         elapsed_seconds: Option<u64>,
-    ) -> JsonReportResultJs {
+    ) -> VpFinishSummaryResultJs {
         self.state.info_finish_vp(&session_id, elapsed_seconds)
     }
 
@@ -2643,22 +2649,26 @@ impl AppController {
     // ---- Phase 9C: Offline Algorithm Wiki & Knowledge Packs ----------------------------
 
     /// Lists all mounted local directories, imported `.kpack.tar.zst` archives, and plugin wiki packs.
-    pub fn info_wiki_list_packs(&self) -> JsonReportResultJs {
+    pub fn info_wiki_list_packs(&self) -> WikiPacksResultJs {
         self.state.info_wiki_list_packs()
     }
 
     /// Mounts a local Markdown / MkDocs / Git checkout directory directly (zero-copy) and syncs it.
-    pub fn info_wiki_mount_local(&self, path: String, name: Option<String>) -> JsonReportResultJs {
+    pub fn info_wiki_mount_local(
+        &self,
+        path: String,
+        name: Option<String>,
+    ) -> WikiPackActionResultJs {
         self.state.info_wiki_mount_local(&path, name.as_deref())
     }
 
     /// Points a mounted wiki pack at its folder's new location and syncs it (keeps notes).
-    pub fn info_wiki_relocate_pack(&self, pack_id: String, path: String) -> JsonReportResultJs {
+    pub fn info_wiki_relocate_pack(&self, pack_id: String, path: String) -> WikiPackActionResultJs {
         self.state.info_wiki_relocate_pack(&pack_id, &path)
     }
 
     /// Progress of the wiki sync running now: `{ active, done, total }`.
-    pub fn info_wiki_progress(&self) -> JsonReportResultJs {
+    pub fn info_wiki_progress(&self) -> WikiProgressJs {
         self.state.info_wiki_progress()
     }
 
@@ -2668,27 +2678,31 @@ impl AppController {
     }
 
     /// Incrementally syncs one wiki pack (or all packs when `pack_id` is `None`).
-    pub fn info_wiki_sync(&self, pack_id: Option<String>) -> JsonReportResultJs {
+    pub fn info_wiki_sync(&self, pack_id: Option<String>) -> WikiSyncResultJs {
         self.state.info_wiki_sync(pack_id.as_deref())
     }
 
     /// Returns the navigation tree for a mounted / installed wiki pack.
-    pub fn info_wiki_get_nav(&self, pack_id: String) -> JsonReportResultJs {
+    pub fn info_wiki_get_nav(&self, pack_id: String) -> WikiNavResultJs {
         self.state.info_wiki_get_nav(&pack_id)
     }
 
     /// Returns a full rendered wiki document for the desktop reader.
-    pub fn info_wiki_get_doc(&self, doc_uid: String) -> JsonReportResultJs {
+    pub fn info_wiki_get_doc(&self, doc_uid: String) -> WikiDocResultJs {
         self.state.info_wiki_get_doc(&doc_uid)
     }
 
     /// Resolves a `xcpc-wiki://<pack_id>/<rel_path>` target to its `doc_uid`.
-    pub fn info_wiki_resolve_path(&self, pack_id: String, rel_path: String) -> JsonReportResultJs {
+    pub fn info_wiki_resolve_path(
+        &self,
+        pack_id: String,
+        rel_path: String,
+    ) -> WikiResolvePathResultJs {
         self.state.info_wiki_resolve_path(&pack_id, &rel_path)
     }
 
-    /// Safely reads a local image/asset inside a mounted wiki pack (`{ mime_type, base64 }`).
-    pub fn info_wiki_read_asset(&self, pack_id: String, rel_path: String) -> JsonReportResultJs {
+    /// Safely reads a local image/asset inside a mounted wiki pack.
+    pub fn info_wiki_read_asset(&self, pack_id: String, rel_path: String) -> WikiAssetResultJs {
         self.state.info_wiki_read_asset(&pack_id, &rel_path)
     }
 
@@ -2699,18 +2713,18 @@ impl AppController {
         pack_id: Option<String>,
         skill_node_id: Option<String>,
         limit: Option<usize>,
-    ) -> JsonReportResultJs {
+    ) -> WikiSearchResultJs {
         self.state
             .info_wiki_search(&query, pack_id.as_deref(), skill_node_id.as_deref(), limit)
     }
 
     /// Resolves a skill node to its linked wiki docs, workspace proficiency, and snippets.
-    pub fn info_wiki_resolve_skill(&self, skill_node_id: String) -> JsonReportResultJs {
+    pub fn info_wiki_resolve_skill(&self, skill_node_id: String) -> WikiSkillResolutionResultJs {
         self.state.info_wiki_resolve_skill(&skill_node_id)
     }
 
     /// Lists skill links for a wiki document, enriched with workspace proficiency when open.
-    pub fn info_wiki_get_skill_links_for_doc(&self, doc_uid: String) -> JsonReportResultJs {
+    pub fn info_wiki_get_skill_links_for_doc(&self, doc_uid: String) -> WikiSkillLinksResultJs {
         self.state.info_wiki_get_skill_links_for_doc(&doc_uid)
     }
 
@@ -2721,7 +2735,7 @@ impl AppController {
         doc_uid: String,
         anchor_hint: Option<String>,
         link_kind: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> WikiSkillLinkResultJs {
         self.state.info_wiki_link_skill(
             &skill_node_id,
             &doc_uid,
@@ -2735,7 +2749,7 @@ impl AppController {
         &self,
         skill_node_id: String,
         doc_uid: String,
-    ) -> JsonReportResultJs {
+    ) -> WikiUnlinkSkillResultJs {
         self.state.info_wiki_unlink_skill(&skill_node_id, &doc_uid)
     }
 
