@@ -22,28 +22,48 @@ use nsh_gpu::GpuRegistry;
 pub use crate::page_image::{PageImage, PageImageProps};
 pub use crate::types::{CliStatusJs, WebviewSandboxStatusJs};
 pub use xcpc_app::{
-    AboutInfoJs, ActionResult, AddedTestResultJs, AdoptSolutionResultJs, AggregatedRepoPluginJs,
-    AppPrefsJs, AssetReferenceJs, BatchDeleteItemJs, BatchDeleteResultJs, BatchExportRequestJs,
-    BatchItemResultJs, BatchMutationResultJs, BatchStartResultJs, BatchTaskEventJs,
-    BatchTaskItemJs, BatchTaskSnapshotJs, CleanUnusedAssetsResultJs, ColdStartSnapshotJs,
-    ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs, ContestStatsJs,
-    CreateProblemFromUrlResultJs, DetectedCompilerJs, DialogLabelsJs, ExportBookStatusJs,
+    AboutInfoJs, AchievementStateJs, AchievementSummaryJs, AchievementTierUnlockJs, ActionResult,
+    AddedTestResultJs, AdoptSolutionResultJs, AggregatedRepoPluginJs, AppPrefsJs, AssetReferenceJs,
+    BatchDeleteItemJs, BatchDeleteResultJs, BatchExportRequestJs, BatchItemResultJs,
+    BatchMutationResultJs, BatchStartResultJs, BatchTaskEventJs, BatchTaskItemJs,
+    BatchTaskSnapshotJs, BindContestReportJs, BindContestResultJs, BindProblemResultJs,
+    BoundProblemJs, BoundSheetSectionRefJs, CleanUnusedAssetsResultJs, ColdStartSnapshotJs,
+    ConfigFileIssueJs, ContestBindingJs, ContestBindingProblemJs, ContestBindingViewJs,
+    ContestCalendarItemJs, ContestDetailJs, ContestItemDetailJs, ContestMetaPatchJs,
+    ContestStatsJs, CorePlatformDisplayInfoJs, CreateProblemFromUrlResultJs,
+    CreateWorkspaceSheetRequestJs, DerivedContestJs, DetectedCompilerJs, DialogLabelsJs,
+    DifficultyDistributionJs, DifficultySpecJs, DifficultyTierSpecJs, ExportBookStatusJs,
     ExportOjResultJs, ExportPluginResultJs, FreezeResultJs, FuzzyHitJs, GroupSummaryJs,
-    InstallPluginResultJs, JsonReportResultJs, LimitsJs, ManualLogResultJs, MarkdownSpanJs,
-    NormalizeDirtyResultJs, OverridePatchJs, PackageBuildStatusJs, PackageCreateResultJs,
-    PackageFileContentJs, PackageInitResultJs, PackageInspectionResultJs, PackageWarningJs,
-    PdfFreshnessJs, PickedFolder, PickedPathsJs, PlatformSyncReportJs, PluginCredentialFieldJs,
-    PluginKvResultJs, PluginPickFileResultJs, PluginPickFilesResultJs, PluginPickedFileJs,
-    PluginRenderPngResultJs, PluginRepoCatalogJs, PluginRepoConfigJs, PluginSummaryJs,
-    PluginUiHtmlJs, PluginWatchEventJs, PluginWorkspaceResultJs, PluginsOverviewJs,
-    PolygonImportResultJs, PreviewDiagnostic, PreviewLayer, PreviewPage, PreviewRequest,
-    PreviewResult, PreviewStart, PreviewView, ProblemAssetJs, ProblemDetailJs, ProblemMetaPatchJs,
-    ProblemSearchQuery, ProblemSourceJs, ProblemSummaryJs, RepoCatalogResultJs, RepoFetchErrorJs,
+    HeatmapCellJs, ImportContestUpsolveDataJs, ImportContestUpsolveResultJs, InstallPluginResultJs,
+    JsonReportResultJs, LimitsJs, LocalizedTextJs, ManualLogRequestJs, ManualLogResultJs,
+    MarkdownSpanJs, MatchedProblemRefJs, MatchedSnippetRefJs, NewlyUnlockedAchievementJs,
+    NextLevelGapJs, NormalizeDirtyResultJs, OjMetaSpecJs, OjPlatformMetadataJs,
+    OjPlatformsMetadataResultJs, OjWebLoginSpecJs, OverridePatchJs, PackageBuildStatusJs,
+    PackageCreateResultJs, PackageFileContentJs, PackageInitResultJs, PackageInspectionResultJs,
+    PackageWarningJs, PdfFreshnessJs, PickedFolder, PickedPathsJs, PlatformAccountMetricJs,
+    PlatformDisplayTableResultJs, PlatformRatingSeriesJs, PlatformSyncReportJs,
+    PluginCredentialFieldJs, PluginKvResultJs, PluginPickFileResultJs, PluginPickFilesResultJs,
+    PluginPickedFileJs, PluginRenderPngResultJs, PluginRepoCatalogJs, PluginRepoConfigJs,
+    PluginSummaryJs, PluginUiHtmlJs, PluginWatchEventJs, PluginWorkspaceResultJs,
+    PluginsOverviewJs, PolygonImportResultJs, PracticeBoardProblemJs, PracticeContestGroupJs,
+    PracticeCustomGroupJs, PracticeGroupsEditJs, PracticeGroupsResultJs, PracticeLogItemJs,
+    PracticeViewJs, PracticeVpGroupJs, PracticeVpSessionJs, PreviewDiagnostic, PreviewLayer,
+    PreviewPage, PreviewRequest, PreviewResult, PreviewStart, PreviewView, ProblemAssetJs,
+    ProblemDetailJs, ProblemMetaPatchJs, ProblemSearchQuery, ProblemSheetItemInputJs,
+    ProblemSheetItemStateJs, ProblemSheetSectionInputJs, ProblemSheetSectionStateJs,
+    ProblemSheetStateJs, ProblemSourceJs, ProblemSummaryJs, ProgressionPresetOptionJs,
+    RatingPointJs, RatingSpecJs, RatingTierSpecJs, RecentContestProblemJs, RecentOfficialContestJs,
+    RecentOfficialContestsResultJs, RecommendedProblemJs, RepoCatalogResultJs, RepoFetchErrorJs,
     RepoPluginEntryJs, RepoPluginPermissionJs, ResolvedProblemUrlJs, SamplePairJs,
-    SavePackageFileResultJs, SaveReportResultJs, SaveResult, SyncReportJs, TagCountJs,
-    TestCasePreviewJs, ThemeColorEntryJs, ThemeOverridesJs, ToolchainStatusJs, TraceExportResultJs,
-    TraceStatusJs, TrainingSubmissionsQueryJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs,
-    VerifyPluginResultJs, WatchEventJs, WebFetchRequestJs, WorkspaceContest, WorkspaceFacets,
+    SavePackageFileResultJs, SaveReportResultJs, SaveResult, SheetAttributionJs,
+    SkillDomainStateJs, SkillNodeStateJs, SkillTreeSummaryJs, SubmissionViewRowJs,
+    SubmissionsPageJs, SyncReportJs, TagCountJs, TagStatJs, TestCasePreviewJs, ThemeColorEntryJs,
+    ThemeOverridesJs, ToggleSheetItemAcRequestJs, ToolchainStatusJs, TraceExportResultJs,
+    TraceStatusJs, TrainingContestBindingResultJs, TrainingContestsResultJs, TrainingDashboardJs,
+    TrainingDashboardResultJs, TrainingKpiJs, TrainingPracticeResultJs, TrainingProblemSourceJs,
+    TrainingProgressionJs, TrainingProgressionResultJs, TrainingSubmissionsQueryJs,
+    TrainingSubmissionsResultJs, UnfreezeDiffResultJs, UnfreezeProblemDiffJs, VerifyPluginResultJs,
+    WatchEventJs, WebFetchRequestJs, WorkspaceBacklogItemJs, WorkspaceContest, WorkspaceFacets,
     WorkspaceFile, WorkspaceInfo, WorkspaceItem, WorkspaceProblem,
 };
 
@@ -1748,13 +1768,13 @@ impl Preview {
 
     // ---- Phase 4B: Training Dashboard, Contests Calendar, Submissions & Ingest ---------
 
-    /// Computes the training dashboard analytics payload (returned as JSON in `reportJson`).
+    /// Computes the training dashboard analytics payload.
     pub fn training_dashboard(
         &self,
         window: Option<String>,
         heatmap_year: Option<i32>,
         tag_min_difficulty: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> TrainingDashboardResultJs {
         self.app
             .training_dashboard(window, heatmap_year, tag_min_difficulty)
     }
@@ -1766,7 +1786,7 @@ impl Preview {
         window: Option<String>,
         heatmap_year: Option<i32>,
         tag_min_difficulty: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> TrainingDashboardResultJs {
         bridge::training::training_dashboard_async(this, window, heatmap_year, tag_min_difficulty)
             .await
     }
@@ -1776,24 +1796,28 @@ impl Preview {
     pub async fn training_progression_async(
         this: Instance<Self>,
         preset: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> TrainingProgressionResultJs {
         bridge::training::training_progression_async(this, preset).await
     }
 
     /// Sets or clears a manual status override (`auto | learning | proficient`) for a skill node
-    /// in `training/skill-states.toml` and returns the updated `TrainingProgression` JSON.
-    pub fn training_skill_set(&self, node_id: String, status: String) -> JsonReportResultJs {
+    /// in `training/skill-states.toml` and returns the updated `TrainingProgression`.
+    pub fn training_skill_set(
+        &self,
+        node_id: String,
+        status: String,
+    ) -> TrainingProgressionResultJs {
         self.app.training_skill_set(node_id, status)
     }
 
     /// Batch-updates manual status overrides (`auto | learning | proficient`) for all nodes in a
     /// skill domain inside `training/skill-states.toml` and returns the updated
-    /// `TrainingProgression` JSON.
+    /// `TrainingProgression`.
     pub fn training_domain_skill_set(
         &self,
         domain_id: String,
         status: String,
-    ) -> JsonReportResultJs {
+    ) -> TrainingProgressionResultJs {
         self.app.training_domain_skill_set(domain_id, status)
     }
 
@@ -1802,56 +1826,77 @@ impl Preview {
         self.app.training_achievements_mark_seen()
     }
 
-    /// Toggles local AC status for a problem sheet item in `training/logs.jsonl` and returns updated progression JSON.
-    pub fn training_sheet_toggle_ac(&self, req_json: String) -> JsonReportResultJs {
-        self.app.toggle_sheet_item_ac(req_json)
+    /// Toggles local AC status for a problem sheet item in `training/logs.jsonl` and returns updated progression.
+    pub fn training_sheet_toggle_ac(
+        &self,
+        req: ToggleSheetItemAcRequestJs,
+    ) -> TrainingProgressionResultJs {
+        self.app.toggle_sheet_item_ac(req)
     }
 
-    /// Creates a new editable workspace problem sheet (`training/sheets/<id>.toml`) and returns updated progression JSON.
-    pub fn training_sheet_create(&self, req_json: String) -> JsonReportResultJs {
-        self.app.create_workspace_problem_sheet(req_json)
+    /// Creates a new editable workspace problem sheet (`training/sheets/<id>.toml`) and returns updated progression.
+    pub fn training_sheet_create(
+        &self,
+        req: CreateWorkspaceSheetRequestJs,
+    ) -> TrainingProgressionResultJs {
+        self.app.create_workspace_problem_sheet(req)
     }
 
-    /// Upserts a section inside a workspace problem sheet and returns updated progression JSON.
+    /// Upserts a section inside a workspace problem sheet and returns updated progression.
     pub fn training_sheet_upsert_section(
         &self,
         sheet_id: String,
-        section_json: String,
-    ) -> JsonReportResultJs {
-        self.app
-            .upsert_workspace_sheet_section(sheet_id, section_json)
+        section: ProblemSheetSectionInputJs,
+    ) -> TrainingProgressionResultJs {
+        self.app.upsert_workspace_sheet_section(sheet_id, section)
     }
 
-    /// Adds a problem item to a section inside a workspace problem sheet and returns updated progression JSON.
+    /// Adds a problem item to a section inside a workspace problem sheet and returns updated progression.
     pub fn training_sheet_add_item(
         &self,
         sheet_id: String,
         section_id: String,
-        item_json: String,
-    ) -> JsonReportResultJs {
+        item: ProblemSheetItemInputJs,
+    ) -> TrainingProgressionResultJs {
         self.app
-            .add_workspace_sheet_item(sheet_id, section_id, item_json)
+            .add_workspace_sheet_item(sheet_id, section_id, item)
     }
 
-    /// Queries aggregated upcoming / running (and optional finished) OJ contests as JSON.
+    /// Queries aggregated upcoming / running (and optional finished) OJ contests.
     pub fn training_contests(
         &self,
         platform: Option<String>,
         include_finished: bool,
-    ) -> JsonReportResultJs {
+    ) -> TrainingContestsResultJs {
         self.app.training_contests(platform, include_finished)
     }
 
-    /// Queries synced submissions (raw or deduplicated per problem) as JSON, enriched with
+    /// Queries synced submissions (raw or deduplicated per problem), enriched with
     /// `library_problem_id` from the open workspace.
-    pub fn training_submissions(&self, query: TrainingSubmissionsQueryJs) -> JsonReportResultJs {
+    pub fn training_submissions(
+        &self,
+        query: TrainingSubmissionsQueryJs,
+    ) -> TrainingSubmissionsResultJs {
         self.app.training_submissions(query)
     }
 
-    /// Returns JSON metadata for all discovered `oj_source` plugins (`[difficulty]`, `[rating]`,
+    /// Returns typed metadata for all discovered `oj_source` plugins (`[difficulty]`, `[rating]`,
     /// `[oj]`), used to show native difficulty as a reference.
-    pub fn oj_platforms_metadata(&self) -> JsonReportResultJs {
+    pub fn oj_platforms_metadata(&self) -> OjPlatformsMetadataResultJs {
         self.app.oj_platforms_metadata()
+    }
+
+    /// Matches a raw difficulty value against a plugin `[difficulty]` spec using Rust Core rules.
+    pub fn match_difficulty_tier(
+        spec: DifficultySpecJs,
+        raw_rating: i32,
+    ) -> Option<DifficultyTierSpecJs> {
+        xcpc_app::AppController::match_difficulty_tier(spec, raw_rating)
+    }
+
+    /// Matches a user/contest rating against a plugin `[rating]` spec using Rust Core rules.
+    pub fn match_rating_tier(spec: RatingSpecJs, rating: i32) -> Option<RatingTierSpecJs> {
+        xcpc_app::AppController::match_rating_tier(spec, rating)
     }
 
     /// Sets (or clears, with `null`) the self-rated difficulty (`1..=5`) of training keys
@@ -1866,8 +1911,8 @@ impl Preview {
 
     /// Records a manual training log entry (workspace check-in or standalone) into
     /// `training/logs.jsonl`, optionally creating a linked library problem.
-    pub fn training_log_record(&self, req_json: String) -> ManualLogResultJs {
-        self.app.training_log_record(req_json)
+    pub fn training_log_record(&self, req: ManualLogRequestJs) -> ManualLogResultJs {
+        self.app.training_log_record(req)
     }
 
     /// 笔记: the timeline (`{ query?, tag?, link?, limit? }` as JSON), tag counts and link names.
@@ -1944,12 +1989,12 @@ impl Preview {
     }
 
     /// 训练 → 做题: VP groups (status per problem) and loose problems.
-    pub fn training_practice(&self) -> JsonReportResultJs {
+    pub fn training_practice(&self) -> TrainingPracticeResultJs {
         self.app.training_practice()
     }
 
     /// Async variant of `training_practice` so large problem sets never block the UI thread.
-    pub async fn training_practice_async(this: Instance<Self>) -> JsonReportResultJs {
+    pub async fn training_practice_async(this: Instance<Self>) -> TrainingPracticeResultJs {
         bridge::training::training_practice_async(this).await
     }
 
@@ -1957,7 +2002,7 @@ impl Preview {
     pub async fn training_contest_binding_async(
         this: Instance<Self>,
         contest_id: String,
-    ) -> JsonReportResultJs {
+    ) -> TrainingContestBindingResultJs {
         bridge::training::training_contest_binding_async(this, contest_id).await
     }
 
@@ -1967,12 +2012,15 @@ impl Preview {
     }
 
     /// Edits the custom 做题 groups (`{ op: create|rename|delete|move, … }`) → `{ groups }`.
-    pub fn training_practice_groups_edit(&self, req_json: String) -> JsonReportResultJs {
-        self.app.training_practice_groups_edit(req_json)
+    pub fn training_practice_groups_edit(
+        &self,
+        req: PracticeGroupsEditJs,
+    ) -> PracticeGroupsResultJs {
+        self.app.training_practice_groups_edit(req)
     }
 
     /// Binds a VP'd contest to an OJ contest URL (empty URL unbinds).
-    pub fn training_bind_contest(&self, contest_id: String, url: String) -> JsonReportResultJs {
+    pub fn training_bind_contest(&self, contest_id: String, url: String) -> BindContestResultJs {
         self.app.training_bind_contest(contest_id, url)
     }
 
@@ -1982,7 +2030,7 @@ impl Preview {
         contest_id: String,
         label: String,
         url: String,
-    ) -> JsonReportResultJs {
+    ) -> BindProblemResultJs {
         self.app.training_bind_problem(contest_id, label, url)
     }
 
@@ -2153,9 +2201,17 @@ impl Preview {
         platform: String,
         contest_id: String,
         contest_name: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> ImportContestUpsolveResultJs {
         self.app
             .training_import_contest_upsolve(platform, contest_id, contest_name)
+    }
+
+    /// Lists recent official OJ contests with per-problem upsolve status.
+    pub fn training_recent_official_contests(
+        &self,
+        limit: Option<u32>,
+    ) -> RecentOfficialContestsResultJs {
+        self.app.training_recent_official_contests(limit)
     }
 
     /// Opens an external `http://` or `https://` URL in the user's default browser.
@@ -2392,9 +2448,9 @@ impl Preview {
         self.app.suggest_slug(title, kind)
     }
 
-    /// Returns the Core platform display table (full & short names) as JSON.
-    pub fn platform_display_table_json(&self) -> JsonReportResultJs {
-        self.app.platform_display_table_json()
+    /// Returns the Core platform display table (full & short names).
+    pub fn platform_display_table(&self) -> PlatformDisplayTableResultJs {
+        self.app.platform_display_table()
     }
 
     /// Partially updates `snippets/<slug>/snippet.toml` via `toml_edit`.

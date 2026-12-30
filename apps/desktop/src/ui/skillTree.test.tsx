@@ -16,17 +16,17 @@ function makeNode(overrides: Partial<SkillNodeState> = {}): SkillNodeState {
     prereqs: [],
     tags: ["bit"],
     level: "untouched",
-    proven_level: "untouched",
+    provenLevel: "untouched",
     proficiency: 0,
-    proficiency_source: "none",
+    proficiencySource: "none",
     solves: 0,
-    manual_status: "auto",
+    manualStatus: "auto",
     inferred: false,
-    self_assessed: false,
-    recommended_next: false,
-    recent_problems: [],
-    verified_snippets: [],
-    bound_sections: [],
+    selfAssessed: false,
+    recommendedNext: false,
+    recentProblems: [],
+    verifiedSnippets: [],
+    boundSections: [],
     ...overrides,
   };
 }
@@ -67,7 +67,7 @@ describe("SkillTreePane v0.12 P3: grayscale nodes, left-rail recommendations & i
 
     // Recommended next (unselected): brand border focus stroke even on untouched/learning nodes.
     for (const level of ["untouched", "learning"] as const) {
-      const recNode = makeNode({ level, recommended_next: true });
+      const recNode = makeNode({ level, recommendedNext: true });
       const recStyle = nodeCardSurfaceStyle(recNode, false);
       expect(recStyle.borderColor).toBe(brand);
       expect(recStyle.borderWidth).toBe(1.5);

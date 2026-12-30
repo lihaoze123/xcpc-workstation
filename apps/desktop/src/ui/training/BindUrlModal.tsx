@@ -3,13 +3,19 @@
 
 import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import type {
+  BindContestReportJs,
+  BindContestResultJs,
+  BindProblemResultJs,
+  BoundProblemJs,
+  ContestBindingJs,
+} from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Btn, FieldLabel } from "../kit";
 import { DialogHeader, Modal } from "../Modal";
 import { bumpInfoRevision, preview, refresh } from "../store";
 import { showToast } from "../Toast";
 import { CONTROL, FONT_SIZE, RADIUS, SPACE } from "../tokens";
-import type { BindContestReport } from "./types";
 
 export type BindTarget = {
   kind: "contest" | "problem";
@@ -18,27 +24,9 @@ export type BindTarget = {
   current: string;
 };
 
-export type BindResult = {
-  ok: boolean;
-  error?: string | null;
-  reportJson?: string | null;
-};
-
-export interface BoundProblemEntry {
-  url: string;
-  platform?: string | null;
-  id?: string | null;
-  manual?: boolean;
-}
-
-export interface ContestBindingPayload {
-  url: string;
-  problems: Record<string, BoundProblemEntry>;
-}
-
-export interface ParsedBindContestReport extends BindContestReport {
-  binding?: ContestBindingPayload | null;
-}
+export type BoundProblemEntry = BoundProblemJs;
+export type ContestBindingPayload = ContestBindingJs;
+export type ParsedBindContestReport = BindContestReportJs;
 
 export interface BindToastNotice {
   tone: "success" | "info";
@@ -46,8 +34,8 @@ export interface BindToastNotice {
 }
 
 export interface BindExecutionDeps {
-  bindContest?: (contestId: string, url: string) => BindResult;
-  bindProblem?: (contestId: string, label: string, url: string) => BindResult;
+  bindContest?: (contestId: string, url: string) => BindContestResultJs;
+  bindProblem?: (contestId: string, label: string, url: string) => BindProblemResultJs;
   notify?: (notice: BindToastNotice) => void;
   onRefresh?: () => void;
 }
@@ -57,23 +45,6 @@ export interface BindExecutionOutcome {
   error?: string;
   url: string;
   report: ParsedBindContestReport | null;
-}
-
-/** Parses `trainingBindContest`'s `reportJson` defensively. */
-export function parseBindContestReport(reportJson: string | null | undefined): ParsedBindContestReport | null {
-  if (!reportJson) return null;
-  try {
-    const parsed = JSON.parse(reportJson) as Partial<ParsedBindContestReport>;
-    if (typeof parsed.matched !== "number" || typeof parsed.total !== "number") return null;
-    return {
-      matched: parsed.matched,
-      total: parsed.total,
-      unmatched_labels: Array.isArray(parsed.unmatched_labels) ? parsed.unmatched_labels : [],
-      binding: parsed.binding ?? null,
-    };
-  } catch {
-    return null;
-  }
 }
 
 /** Computes the toast notice for a contest bind / unbind result (full match, partial match, or unbind). */
@@ -102,22 +73,29 @@ export function executeBindTarget(
   deps: BindExecutionDeps = {},
 ): BindExecutionOutcome {
   const url = rawUrl.trim();
-  const res =
-    target.kind === "contest"
-      ? (deps.bindContest ?? ((c, u) => preview.trainingBindContest(c, u)))(target.contestId, url)
-      : (deps.bindProblem ?? ((c, l, u) => preview.trainingBindProblem(c, l, u)))(
-          target.contestId,
-          target.label ?? "",
-          url,
-        );
-  if (!res.ok) {
-    return { ok: false, error: res.error || t("training.practice.bindFailed"), url, report: null };
-  }
-  let report: ParsedBindContestReport | null = null;
   if (target.kind === "contest") {
-    report = parseBindContestReport(res.reportJson);
+    const res = (deps.bindContest ?? ((c, u) => preview.trainingBindContest(c, u)))(target.contestId, url);
+    if (!res.ok) {
+      return { ok: false, error: res.error || t("training.practice.bindFailed"), url, report: null };
+    }
+    const report = res.report ?? null;
     const notice = bindContestToastNotice(url, report);
     if (notice) (deps.notify ?? showToast)(notice);
+    if (deps.onRefresh) {
+      deps.onRefresh();
+    } else {
+      refresh();
+      bumpInfoRevision();
+    }
+    return { ok: true, url, report };
+  }
+  const res = (deps.bindProblem ?? ((c, l, u) => preview.trainingBindProblem(c, l, u)))(
+    target.contestId,
+    target.label ?? "",
+    url,
+  );
+  if (!res.ok) {
+    return { ok: false, error: res.error || t("training.practice.bindFailed"), url, report: null };
   }
   if (deps.onRefresh) {
     deps.onRefresh();
@@ -125,15 +103,15 @@ export function executeBindTarget(
     refresh();
     bumpInfoRevision();
   }
-  return { ok: true, url, report };
+  return { ok: true, url, report: null };
 }
 
 /** Shared URL prompt for 「关联 OJ 比赛」 and 「改链接」 on a VP problem. */
 export function BindUrlModal(props: {
   target: BindTarget | null;
   onClose: () => void;
-  bindContest?: (contestId: string, url: string) => BindResult;
-  bindProblem?: (contestId: string, label: string, url: string) => BindResult;
+  bindContest?: (contestId: string, url: string) => BindContestResultJs;
+  bindProblem?: (contestId: string, label: string, url: string) => BindProblemResultJs;
   notify?: (notice: BindToastNotice) => void;
   onRefresh?: () => void;
   onSuccess?: (result: { target: BindTarget; url: string; report: ParsedBindContestReport | null }) => void;

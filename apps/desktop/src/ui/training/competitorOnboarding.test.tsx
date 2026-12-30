@@ -18,11 +18,11 @@ import type { PracticeView } from "./types";
 
 function emptyPracticeView(): PracticeView {
   return {
-    vp_groups: [],
-    contest_groups: [],
+    vpGroups: [],
+    contestGroups: [],
     loose: [],
     done: [],
-    custom_groups: [],
+    customGroups: [],
   };
 }
 
@@ -102,52 +102,52 @@ describe("competitor onboarding trigger gating", () => {
     withLoose.loose.push({
       key: "codeforces:1999a",
       platform: "codeforces",
-      problem_key: "1999A",
+      problemKey: "1999A",
       title: "A+B Again?",
       url: "https://codeforces.com/contest/1999/problem/A",
       status: "todo",
       difficulty: null,
-      added_at: 1,
-      updated_at: 1,
+      addedAt: 1,
+      updatedAt: 1,
     });
     expect(hasAnyPracticeItems(withLoose)).toBe(true);
 
     const withVp = emptyPracticeView();
-    withVp.vp_groups.push({
-      contest_id: "srk:icpc-2025",
+    withVp.vpGroups.push({
+      contestId: "srk:icpc-2025",
       title: "ICPC 2025",
-      short_title: "ICPC 2025",
+      shortTitle: "ICPC 2025",
       session: {
         id: "vp-1",
-        contest_id: "srk:icpc-2025",
-        contest_title: "ICPC 2025",
-        team_name: "Me",
-        started_at: 1,
-        ended_at: null,
-        elapsed_seconds: 0,
-        apply_freeze: true,
-        rule_set: "original",
-        solved_count: 0,
-        penalty_minutes: 0,
+        contestId: "srk:icpc-2025",
+        contestTitle: "ICPC 2025",
+        teamName: "Me",
+        startedAt: 1,
+        endedAt: null,
+        elapsedSeconds: 0,
+        applyFreeze: true,
+        ruleSet: "original",
+        solvedCount: 0,
+        penaltyMinutes: 0,
       },
       active: true,
-      duration_seconds: 18000,
-      updated_at: 1,
+      durationSeconds: 18000,
+      updatedAt: 1,
       done: 0,
       total: 1,
-      binding_url: null,
+      bindingUrl: null,
       problems: [],
       removed: [],
     });
     expect(hasAnyPracticeItems(withVp)).toBe(true);
 
     const withContest = emptyPracticeView();
-    withContest.contest_groups!.push({
+    withContest.contestGroups!.push({
       key: "contest:codeforces:1999",
       platform: "codeforces",
-      contest_id: "1999",
+      contestId: "1999",
       title: "Codeforces Round 964",
-      updated_at: 1,
+      updatedAt: 1,
       done: 0,
       total: 1,
       problems: [],

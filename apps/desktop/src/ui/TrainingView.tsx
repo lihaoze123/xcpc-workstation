@@ -5,7 +5,17 @@
 // whole space from 做题.
 
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
-import type { ResolvedProblemUrlJs } from "xcpc-workstation/native";
+import type {
+  BindContestResultJs,
+  BindProblemResultJs,
+  ImportContestUpsolveResultJs,
+  ManualLogRequestJs,
+  PracticeGroupsEditJs,
+  PracticeGroupsResultJs,
+  PracticeVpSessionJs,
+  ResolvedProblemUrlJs,
+  TrainingDashboardResultJs,
+} from "xcpc-workstation/native";
 import { activeTrainingTab } from "./ai/activeObjectStore";
 import { resolveLocalized, t } from "./i18n";
 import { Icon } from "./Icon";
@@ -13,7 +23,7 @@ import { Btn, Chevron, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
 import { SpaceTabs } from "./layout";
 import { AppMenu, type MenuEntry } from "./Menu";
 import { parseInfoReport } from "./info/infoLogic";
-import type { VpFinishSummary } from "./info/types";
+import type { VpFinishSummary, VpSession } from "./info/types";
 import { VpView } from "./info/VpView";
 import {
   activeVpHost,
@@ -45,7 +55,6 @@ import { isEn } from "./training/locale";
 import { loadContestCalendar } from "./info/ScheduleView";
 import { ManualLogModal } from "./training/ManualLogModal";
 import { NewProblemModal } from "./training/NewProblemModal";
-import { parseJsonOpt, type OjMetaSpec } from "./training/difficulty";
 import type { OnboardingOjSource } from "./training/OnboardingEmptyState";
 import { OverviewTab } from "./training/OverviewTab";
 import { addToPractice, PracticeTab, type BenchOpenRequest, type PracticeFilter } from "./training/PracticeTab";
@@ -87,7 +96,6 @@ import {
   collectInPracticeKeys,
   registerCorePlatformTable,
   registerPlatformDisplayNames,
-  type CorePlatformDisplayInfo,
   DEFAULT_SUBMISSIONS_FILTER,
   drilldownFromLevel,
   drilldownFromTag,
@@ -126,7 +134,7 @@ export interface TrainingViewProps {
   active: boolean;
   onOpenProblem?: (id: string, opts?: { initialTab?: "statement" | "editorial" }) => void;
   onOpenSnippet?: (slug: string) => void;
-  submitManualLog?: (reqJson: string) => {
+  submitManualLog?: (req: ManualLogRequestJs) => {
     ok: boolean;
     libraryProblemId?: string | null;
     error?: string | null;
@@ -182,17 +190,17 @@ export interface TrainingViewProps {
   fetchPractice?: () => PracticeView | Promise<PracticeView | undefined> | undefined;
   setPracticeStatus?: (key: string, status: PracticeStatus | "clear") => { ok: boolean; error?: string | null };
   /** Test seam for the custom 做题 groups (`trainingPracticeGroupsEdit`). */
-  editPracticeGroups?: (reqJson: string) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
+  editPracticeGroups?: (req: PracticeGroupsEditJs) => PracticeGroupsResultJs;
   /** Test seam for `setTrainingDifficulty` (Phase 11E). */
   setTrainingDifficulty?: (keys: string[], level: number | null) => { ok: boolean; error?: string | null };
-  bindContest?: (contestId: string, url: string) => { ok: boolean; error?: string | null; reportJson?: string | null };
-  bindProblem?: (contestId: string, label: string, url: string) => { ok: boolean; error?: string | null };
+  bindContest?: (contestId: string, url: string) => BindContestResultJs;
+  bindProblem?: (contestId: string, label: string, url: string) => BindProblemResultJs;
   fetchRecentOfficialContests?: () => RecentOfficialContest[];
   importContestUpsolve?: (
     platform: string,
     contestId: string,
     contestName: string,
-  ) => { ok: boolean; reportJson?: string | null; error?: string | null };
+  ) => ImportContestUpsolveResultJs;
   resolveProblemUrl?: (url: string) => Promise<ResolvedProblemUrlJs>;
   /** Test seam for the native dashboard bridge (`trainingDashboardAsync` / `trainingDashboard`). */
   dashboardBridge?: {
@@ -200,12 +208,30 @@ export interface TrainingViewProps {
       window?: string | null,
       heatmapYear?: number | null,
       tagMinDifficulty?: number | null,
-    ) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
+    ) => TrainingDashboardResultJs;
     trainingDashboardAsync?: (
       window?: string | null,
       heatmapYear?: number | null,
       tagMinDifficulty?: number | null,
-    ) => Promise<{ ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null }>;
+    ) => Promise<TrainingDashboardResultJs>;
+  };
+}
+
+function practiceVpSessionToInfoVpSession(s: PracticeVpSessionJs): VpSession {
+  return {
+    id: s.id,
+    contest_id: s.contestId,
+    contest_title: s.contestTitle,
+    team_name: s.teamName,
+    started_at: s.startedAt,
+    ended_at: s.endedAt ?? null,
+    elapsed_seconds: s.elapsedSeconds,
+    apply_freeze: s.applyFreeze,
+    rule_set: s.ruleSet as VpSession["rule_set"],
+    final_rank: s.finalRank ?? null,
+    final_medal: (s.finalMedal ?? null) as VpSession["final_medal"],
+    solved_count: s.solvedCount,
+    penalty_minutes: s.penaltyMinutes,
   };
 }
 
@@ -274,23 +300,23 @@ export function TrainingView(props: TrainingViewProps) {
         ojSources.set(sources);
         return;
       }
-      const tableRes = typeof (preview as unknown as { platformDisplayTableJson?: () => { ok: boolean; reportJson?: string | null } }).platformDisplayTableJson === "function"
-        ? (preview as unknown as { platformDisplayTableJson: () => { ok: boolean; reportJson?: string | null } }).platformDisplayTableJson()
+      const tableRes = typeof preview.platformDisplayTable === "function"
+        ? preview.platformDisplayTable()
         : null;
-      if (tableRes?.ok && tableRes.reportJson) {
-        registerCorePlatformTable(JSON.parse(tableRes.reportJson) as CorePlatformDisplayInfo[]);
+      if (tableRes?.ok && tableRes.platforms) {
+        registerCorePlatformTable(tableRes.platforms);
       }
       const ov = refreshPluginsOverview(false);
       const sources: OnboardingOjSource[] = (ov.plugins ?? [])
         .filter((p) => p.enabled && p.capabilities.includes("oj_source"))
         .map((p) => {
-          const oj = parseJsonOpt<OjMetaSpec>(p.ojJson);
+          const oj = p.oj;
           return {
             id: p.id,
             name: p.name,
             handle: (p.handle ?? "").trim(),
-            handlePlaceholder: oj?.handle_placeholder ?? null,
-            handlePlaceholderEn: oj?.handle_placeholder_en ?? null,
+            handlePlaceholder: oj?.handlePlaceholder ?? null,
+            handlePlaceholderEn: oj?.handlePlaceholderEn ?? null,
           };
         });
       registerPlatformDisplayNames(sources);
@@ -326,7 +352,7 @@ export function TrainingView(props: TrainingViewProps) {
     const applySuccess = (next: TrainingDashboardData) => {
       dashboardCache.set(cacheKey, next);
       dashboard.set({ status: "ready", data: next });
-      setGlobalLastSyncedAt(next.last_synced_at);
+      setGlobalLastSyncedAt(next.lastSyncedAt ?? null);
     };
 
     try {
@@ -370,18 +396,11 @@ export function TrainingView(props: TrainingViewProps) {
           .trainingDashboardAsync(win, null, tagMinDifficulty)
           .then((res) => {
             if (seq !== dashboardReqSeq) return;
-            if (!res.ok || !res.reportJson) {
+            if (!res.ok || !res.dashboard) {
               failDashboard({ code: res.code, error: res.error || "empty response" }, stale);
               return;
             }
-            let next: TrainingDashboardData;
-            try {
-              next = JSON.parse(res.reportJson) as TrainingDashboardData;
-            } catch (parseErr) {
-              failDashboard(parseErr, stale);
-              return;
-            }
-            applySuccess(next);
+            applySuccess(res.dashboard);
           })
           .catch((err) => {
             if (seq !== dashboardReqSeq) return;
@@ -390,12 +409,11 @@ export function TrainingView(props: TrainingViewProps) {
         return;
       }
       const res = bridge.trainingDashboard(win, null, tagMinDifficulty);
-      if (!res.ok || !res.reportJson) {
+      if (!res.ok || !res.dashboard) {
         failDashboard({ code: res.code, error: res.error || "empty response" }, stale);
         return;
       }
-      const next = JSON.parse(res.reportJson) as TrainingDashboardData;
-      applySuccess(next);
+      applySuccess(res.dashboard);
     } catch (err) {
       if (seq !== dashboardReqSeq) return;
       failDashboard(err, stale);
@@ -421,8 +439,8 @@ export function TrainingView(props: TrainingViewProps) {
         limit: PAGE_LIMIT,
         offset: subOffset(),
       });
-      if (res.ok && res.reportJson) {
-        submissions.set(JSON.parse(res.reportJson) as SubmissionsPage);
+      if (res.ok && res.page) {
+        submissions.set(res.page);
       }
     } catch {
       // Ignore in headless tests.
@@ -435,7 +453,7 @@ export function TrainingView(props: TrainingViewProps) {
     const curDom = untracked(selectedDomainId);
     if (!curDom || !next.domains.some((d) => d.id === curDom)) {
       // Open where the overall next problem lives, not blindly on the first domain (8D §2).
-      const nextDomain = next.recommended_problems[0]?.domain_id;
+      const nextDomain = next.recommendedProblems[0]?.domainId;
       const fallback = next.domains.some((d) => d.id === nextDomain) ? nextDomain! : next.domains[0]?.id;
       selectedDomainId.set(fallback ?? "");
     }
@@ -460,8 +478,8 @@ export function TrainingView(props: TrainingViewProps) {
       const shouldNotify = pendingNotifyNew;
       pendingNotifyNew = false;
       let toasted = false;
-      if (shouldNotify && next && next.newly_unlocked.length > 0) {
-        toasted = showNewlyUnlockedAchievementsToast(next.newly_unlocked, () => {
+      if (shouldNotify && next && next.newlyUnlocked.length > 0) {
+        toasted = showNewlyUnlockedAchievementsToast(next.newlyUnlocked, () => {
           openAchievements();
         });
       }
@@ -517,15 +535,15 @@ export function TrainingView(props: TrainingViewProps) {
 
   const handleMarkAchievementsSeen = () => {
     const prev = progression();
-    if (prev && prev.achievement_summary.unread_count > 0) {
+    if (prev && prev.achievementSummary.unreadCount > 0) {
       progression.set({
         ...prev,
-        achievement_summary: {
-          ...prev.achievement_summary,
-          unread_count: 0,
+        achievementSummary: {
+          ...prev.achievementSummary,
+          unreadCount: 0,
         },
-        achievements: prev.achievements.map((a) => (a.is_new ? { ...a, is_new: false } : a)),
-        newly_unlocked: [],
+        achievements: prev.achievements.map((a) => (a.isNew ? { ...a, isNew: false } : a)),
+        newlyUnlocked: [],
       });
     }
     const run = props.markAchievementsSeen
@@ -553,8 +571,8 @@ export function TrainingView(props: TrainingViewProps) {
       if (res.ok && res.data) {
         applyProgressionData(res.data);
         reloadTick.set(reloadTick() + 1);
-        if (res.data.newly_unlocked.length > 0) {
-          showNewlyUnlockedAchievementsToast(res.data.newly_unlocked, () => {
+        if (res.data.newlyUnlocked.length > 0) {
+          showNewlyUnlockedAchievementsToast(res.data.newlyUnlocked, () => {
             openAchievements();
           });
         }
@@ -570,7 +588,7 @@ export function TrainingView(props: TrainingViewProps) {
         {
           url: item.url,
           platform: item.platform,
-          problemKey: item.problem_key,
+          problemKey: item.problemKey,
           title: item.title,
         },
         props.submitManualLog,
@@ -670,9 +688,9 @@ export function TrainingView(props: TrainingViewProps) {
 
   const applyPracticeData = (next: PracticeView) => {
     practice.set({ status: "ready", data: next });
-    const activeVp = next.vp_groups.find((g) => g.active);
+    const activeVp = next.vpGroups.find((g) => g.active);
     if (activeVp) {
-      attachVpSession(activeVp.session, activeVp.duration_seconds);
+      attachVpSession(practiceVpSessionToInfoVpSession(activeVp.session), activeVp.durationSeconds);
     }
   };
 
@@ -726,18 +744,11 @@ export function TrainingView(props: TrainingViewProps) {
           .trainingPracticeAsync()
           .then((res) => {
             if (seq !== practiceReqSeq) return;
-            if (!res.ok || !res.reportJson) {
+            if (!res.ok || !res.view) {
               failPractice({ code: res.code, error: res.error || "empty response" }, prevData);
               return;
             }
-            let next: PracticeView;
-            try {
-              next = JSON.parse(res.reportJson) as PracticeView;
-            } catch (parseErr) {
-              failPractice(parseErr, prevData);
-              return;
-            }
-            applyPracticeData(next);
+            applyPracticeData(res.view);
           })
           .catch((err) => {
             if (seq !== practiceReqSeq) return;
@@ -746,11 +757,11 @@ export function TrainingView(props: TrainingViewProps) {
         return;
       }
       const res = preview.trainingPractice();
-      if (!res.ok || !res.reportJson) {
+      if (!res.ok || !res.view) {
         failPractice({ code: res.code, error: res.error || "empty response" }, prevData);
         return;
       }
-      applyPracticeData(JSON.parse(res.reportJson) as PracticeView);
+      applyPracticeData(res.view);
     } catch (err) {
       if (seq !== practiceReqSeq) return;
       failPractice(err, prevData);
@@ -765,8 +776,8 @@ export function TrainingView(props: TrainingViewProps) {
     const m = new Map<string, PracticeStatus>();
     const d = practice().data;
     if (!d) return m;
-    for (const it of [...d.loose, ...d.done, ...(d.contest_groups ?? []).flatMap((c) => c.problems)]) m.set(it.key.toLowerCase(), it.status);
-    for (const g of d.vp_groups) for (const p of [...g.problems, ...(g.in_contest_ac ?? [])]) m.set(p.key.toLowerCase(), p.status);
+    for (const it of [...d.loose, ...d.done, ...(d.contestGroups ?? []).flatMap((c) => c.problems)]) m.set(it.key.toLowerCase(), it.status as PracticeStatus);
+    for (const g of d.vpGroups) for (const p of [...g.problems, ...(g.inContestAc ?? [])]) m.set(p.key.toLowerCase(), p.status as PracticeStatus);
     return m;
   });
   effect(() => benchStatuses.set(practiceStatusByKey()));
@@ -774,10 +785,10 @@ export function TrainingView(props: TrainingViewProps) {
     const m = new Map<string, number>();
     const d = practice().data;
     if (!d) return m;
-    for (const it of [...d.loose, ...d.done, ...(d.contest_groups ?? []).flatMap((c) => c.problems)]) {
+    for (const it of [...d.loose, ...d.done, ...(d.contestGroups ?? []).flatMap((c) => c.problems)]) {
       if (it.difficulty != null) m.set(it.key.toLowerCase(), it.difficulty);
     }
-    for (const g of d.vp_groups) for (const p of g.problems) if (p.difficulty != null) m.set(p.key.toLowerCase(), p.difficulty);
+    for (const g of d.vpGroups) for (const p of g.problems) if (p.difficulty != null) m.set(p.key.toLowerCase(), p.difficulty);
     return m;
   });
   effect(() => benchDifficulties.set(practiceDifficultyByKey()));
@@ -848,8 +859,8 @@ export function TrainingView(props: TrainingViewProps) {
       const name = resolveLocalized(sheet.name);
       for (const sec of sheet.sections) {
         for (const item of sec.items) {
-          if (!item.platform || !item.problem_key) continue;
-          const key = `${item.platform}:${item.problem_key}`.trim().toLowerCase();
+          if (!item.platform || !item.problemKey) continue;
+          const key = `${item.platform}:${item.problemKey}`.trim().toLowerCase();
           if (!map.has(key)) map.set(key, name);
         }
       }
@@ -894,7 +905,7 @@ export function TrainingView(props: TrainingViewProps) {
     if (!props.active || tab() !== "overview") return;
     const now = Math.floor(Date.now() / 1000);
     const items = (props.fetchContests ?? loadContestCalendar)(null, false);
-    const upcoming = items.filter((c) => c.start_time > now).sort((a, b) => a.start_time - b.start_time);
+    const upcoming = items.filter((c) => c.startTime > now).sort((a, b) => a.startTime - b.startTime);
     nextContest.set(upcoming[0]);
   });
 
@@ -908,10 +919,10 @@ export function TrainingView(props: TrainingViewProps) {
     if (!cur) return false;
     return (
       cur.accounts.length > 0 ||
-      Boolean(cur.has_local_records) ||
-      cur.kpi.total_ac > 0 ||
-      cur.kpi.total_submissions > 0 ||
-      cur.rating_series.length > 0
+      Boolean(cur.hasLocalRecords) ||
+      cur.kpi.totalAc > 0 ||
+      cur.kpi.totalSubmissions > 0 ||
+      cur.ratingSeries.length > 0
     );
   });
 
@@ -928,7 +939,7 @@ export function TrainingView(props: TrainingViewProps) {
     for (const r of submissions().items) {
       if (r.platform) set.add(r.platform);
     }
-    if (dashboard().data?.has_local_records || submissions().items.some((r) => r.platform === "local")) {
+    if (dashboard().data?.hasLocalRecords || submissions().items.some((r) => r.platform === "local")) {
       set.add("local");
     }
     if (subFilter().platform) set.add(subFilter().platform);
@@ -1050,7 +1061,7 @@ export function TrainingView(props: TrainingViewProps) {
   const unreadAchievementsCount = computed(() => {
     const p = progression();
     if (!p) return 0;
-    return Math.max(p.achievement_summary.unread_count, p.newly_unlocked.length);
+    return Math.max(p.achievementSummary.unreadCount, p.newlyUnlocked.length);
   });
 
   const tabItems = computed(() => [
@@ -1069,17 +1080,17 @@ export function TrainingView(props: TrainingViewProps) {
   const presetMenuEntries = computed<MenuEntry[]>(() => {
     const p = progression();
     if (!p) return [];
-    return p.available_presets.map((opt) => ({
+    return p.availablePresets.map((opt) => ({
       id: opt.id,
       label: resolveLocalized(opt.name) || opt.id,
-      checked: opt.id === p.active_preset_id,
+      checked: opt.id === p.activePresetId,
     }));
   });
 
   const syncTooltipLabel = () =>
     `${t("training.sync")}　${t("settings.plugins.lastSyncedAt", {
       time: formatSyncTimestamp(
-        globalLastSyncedAt() ?? dashboard().data?.last_synced_at,
+        globalLastSyncedAt() ?? dashboard().data?.lastSyncedAt,
         t("settings.plugins.neverSynced"),
       ),
     })}`;
@@ -1105,7 +1116,7 @@ export function TrainingView(props: TrainingViewProps) {
         onChange={(next) => tab.set(next)}
         trailing={
           <>
-            <If when={tab() === "skills" && (progression()?.available_presets.length ?? 0) > 1}>
+            <If when={tab() === "skills" && (progression()?.availablePresets.length ?? 0) > 1}>
               <AppMenu
                 entries={presetMenuEntries()}
                 align="end"
@@ -1134,7 +1145,7 @@ export function TrainingView(props: TrainingViewProps) {
                       style={[TYPE.caption, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]}
                       class="text-foreground"
                     >
-                      {resolveLocalized(progression()?.active_preset_name) || progression()?.active_preset_id || ""}
+                      {resolveLocalized(progression()?.activePresetName) || progression()?.activePresetId || ""}
                     </TruncText>
                     <Chevron />
                   </View>

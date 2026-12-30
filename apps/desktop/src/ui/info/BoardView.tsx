@@ -62,7 +62,7 @@ import {
   type BoardSection,
 } from "./infoLogic";
 import { isPodiumMedal, medalAccentStyle, medalLabel, StandingsTable, standingsCellPalette } from "./StandingsTable";
-import type { BoardContestSummary, BoardRow, BoardRuleSet, BoardStandings, ContestBindingView, TeamTimelineEntry, VpSession } from "./types";
+import type { BoardContestSummary, BoardRow, BoardRuleSet, BoardStandings, TeamTimelineEntry, VpSession } from "./types";
 import { VpView } from "./VpView";
 
 const TIMELINE_DRAWER_W = 280;
@@ -333,9 +333,9 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
           status: "none",
           url: entry.url,
           platform: entry.platform ?? null,
-          problem_key: entry.id ?? null,
-          manual_binding: Boolean(entry.manual),
-          vp_status: "none",
+          problemKey: entry.id ?? null,
+          manualBinding: Boolean(entry.manual),
+          vpStatus: "none",
         };
       }
       boundProblems.set(map);
@@ -356,29 +356,27 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
       .trainingContestBindingAsync(cid)
       .then((res) => {
         if (seq !== bindingRequestSeq) return;
-        if (res.ok && res.reportJson) {
-          const view = JSON.parse(res.reportJson) as ContestBindingView | null;
-          if (view) {
-            const map: Record<string, PracticeBoardProblem> = {};
-            view.problems.forEach((p, idx) => {
-              if (!p.label) return;
-              map[p.label] = {
-                key: p.key,
-                label: p.label,
-                index: idx,
-                status: "none",
-                url: p.url ?? null,
-                platform: p.platform ?? null,
-                problem_key: p.problem_key ?? null,
-                title: p.title ?? null,
-                manual_binding: Boolean(p.manual_binding),
-                vp_status: "none",
-              };
-            });
-            boundProblems.set(map);
-            boundContestUrl.set(view.binding_url?.trim() || null);
-            return;
-          }
+        if (res.ok && res.binding) {
+          const view = res.binding;
+          const map: Record<string, PracticeBoardProblem> = {};
+          view.problems.forEach((p, idx) => {
+            if (!p.label) return;
+            map[p.label] = {
+              key: p.key,
+              label: p.label,
+              index: idx,
+              status: "none",
+              url: p.url ?? null,
+              platform: p.platform ?? null,
+              problemKey: p.problemKey ?? null,
+              title: p.title ?? null,
+              manualBinding: Boolean(p.manualBinding),
+              vpStatus: "none",
+            };
+          });
+          boundProblems.set(map);
+          boundContestUrl.set(view.bindingUrl?.trim() || null);
+          return;
         }
         if (immediateReport === undefined) {
           applyBindingPayload(sessionBindings.get(cid));
@@ -731,7 +729,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
         url: b?.url?.trim() || null,
         slug: b?.key || `board:${c.id}/${label}`,
         platform: b?.platform ?? undefined,
-        problemId: b?.problem_key ?? undefined,
+        problemId: b?.problemKey ?? undefined,
       };
     });
   });

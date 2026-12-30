@@ -40,13 +40,13 @@ export function resolveProblemJump(
   if (trainingVisible) {
     const practice = notesTrainingPractice();
     if (practice) {
-      for (const group of practice.vp_groups) {
-        if (group.problems.some((p) => p.key === target) || group.removed.some((p) => p.key === target)) {
-          return { kind: "contest", contestId: group.contest_id };
+      for (const group of practice.vpGroups) {
+        if (group.problems.some((p) => p.key === target) || (group.removed ?? []).some((p) => p.key === target)) {
+          return { kind: "contest", contestId: group.contestId };
         }
       }
       const inList = (items: typeof practice.loose) =>
-        items.some((item) => item.key === target || `${item.platform}:${item.problem_key}` === target || item.problem_key === target);
+        items.some((item) => item.key === target || `${item.platform}:${item.problemKey}` === target || item.problemKey === target);
       if (inList(practice.loose) || inList(practice.done)) {
         return { kind: "practice" };
       }

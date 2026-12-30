@@ -59,7 +59,7 @@ function tierColorFor(platform: string, rating: number): string | undefined {
   const key = platform.trim().toLowerCase();
   const spec = ojPlatformsMetadataMap().get(key)?.rating ?? null;
   const dark = colorScheme() === "dark";
-  if (spec && spec.tiers.length > 0) {
+  if (spec && spec.tiers && spec.tiers.length > 0) {
     const tier = matchRatingTier(spec, rating);
     if (tier?.color) return readableNativeColor(tier.color, dark);
   }
@@ -115,8 +115,8 @@ export function RatingChartCard(props: {
   const yRange = computed(() => {
     const pts = points();
     if (pts.length === 0) return { min: 800, max: 2000 };
-    const lo = Math.min(...pts.map((p) => p.rating_after));
-    const hi = Math.max(...pts.map((p) => p.rating_after));
+    const lo = Math.min(...pts.map((p) => p.ratingAfter));
+    const hi = Math.max(...pts.map((p) => p.ratingAfter));
     const min = Math.floor((lo - 100) / 200) * 200;
     return { min, max: Math.max(min + 400, Math.ceil((hi + 100) / 200) * 200) };
   });
@@ -203,9 +203,9 @@ export function RatingChartCard(props: {
                     <Text style={[TYPE.title, { fontVariant: ["tabular-nums"] }]} class="text-foreground">
                       {String(acc().rating)}
                     </Text>
-                    <If when={acc().max_rating != null && acc().max_rating! > 0}>
+                    <If when={acc().maxRating != null && acc().maxRating! > 0}>
                       <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"] }]} class="text-muted-foreground">
-                        {t("training.kpi.maxRating", { rating: acc().max_rating! })}
+                        {t("training.kpi.maxRating", { rating: acc().maxRating! })}
                       </Text>
                     </If>
                   </View>
@@ -226,7 +226,7 @@ export function RatingChartCard(props: {
               {(pt) => (
                 <>
                   <TruncText style={[TYPE.caption, { flexShrink: 1, minWidth: 0, numberOfLines: 1, textOverflow: "ellipsis" }]} class="text-secondary-foreground">
-                    {pt().contest_name}
+                    {pt().contestName}
                   </TruncText>
                   <If when={pt().rank != null}>
                     <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]} class="text-muted-foreground">
@@ -234,7 +234,7 @@ export function RatingChartCard(props: {
                     </Text>
                   </If>
                   <Text style={[TYPE.caption, { fontVariant: ["tabular-nums"], flexShrink: 0 }]} class="text-foreground">
-                    {String(pt().rating_after)}
+                    {String(pt().ratingAfter)}
                   </Text>
                   <If when={pt().delta != null}>
                     <Text
@@ -318,7 +318,7 @@ export function RatingChartCard(props: {
                 cx.globalAlpha = 0.16;
                 cx.beginPath();
                 cx.moveTo(x0, CHART_H - PAD_B);
-                pts.forEach((p) => cx.lineTo(xOf(p.at, w), yOf(p.rating_after)));
+                pts.forEach((p) => cx.lineTo(xOf(p.at, w), yOf(p.ratingAfter)));
                 cx.lineTo(x1, CHART_H - PAD_B);
                 cx.closePath();
                 cx.fill();
@@ -330,8 +330,8 @@ export function RatingChartCard(props: {
                 cx.lineCap = "round";
                 cx.beginPath();
                 pts.forEach((p, i) => {
-                  if (i === 0) cx.moveTo(xOf(p.at, w), yOf(p.rating_after));
-                  else cx.lineTo(xOf(p.at, w), yOf(p.rating_after));
+                  if (i === 0) cx.moveTo(xOf(p.at, w), yOf(p.ratingAfter));
+                  else cx.lineTo(xOf(p.at, w), yOf(p.ratingAfter));
                 });
                 cx.stroke();
 
@@ -350,7 +350,7 @@ export function RatingChartCard(props: {
                 }
                 cx.fillStyle = primary;
                 cx.beginPath();
-                cx.arc(dx, yOf(dp.rating_after), sel !== undefined ? 4.5 : 3.5, 0, Math.PI * 2);
+                cx.arc(dx, yOf(dp.ratingAfter), sel !== undefined ? 4.5 : 3.5, 0, Math.PI * 2);
                 cx.fill();
                 cx.strokeStyle = card;
                 cx.lineWidth = 1.5;

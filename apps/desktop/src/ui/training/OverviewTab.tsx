@@ -72,7 +72,7 @@ function NextContestLine(props: { contest: ContestCalendarItem; onPress?: () => 
         {props.contest.name}
       </Text>
       <Text style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis", flexShrink: 0, fontVariant: ["tabular-nums"] }} class="text-secondary-foreground">
-        {t("training.overview.countdownIn", { countdown: formatCountdown(props.contest.start_time, nowSec(), isEn()) })}
+        {t("training.overview.countdownIn", { countdown: formatCountdown(props.contest.startTime, nowSec(), isEn()) })}
       </Text>
       <View testID="training-next-contest-arrow" class="opacity-0 group-hover:opacity-100" style={{ flexShrink: 0, ...colorTransition() }}>
         <Icon name="externalLink" size="sm" tone="secondary-foreground" />
@@ -155,50 +155,50 @@ export function resolveOverviewNextProblem(
 ): NextProblemCandidate | undefined {
   // 1. Most recently active unfinished VP or official contest group head unsolved problem
   let bestGroup: { updatedAt: number; candidate: NextProblemCandidate } | undefined;
-  for (const g of practice?.vp_groups ?? []) {
+  for (const g of practice?.vpGroups ?? []) {
     if (g.done >= g.total) continue;
     const head = g.problems.find((p) => !isPracticeDone(p.status));
     if (!head) continue;
-    if (!bestGroup || g.updated_at > bestGroup.updatedAt) {
+    if (!bestGroup || g.updatedAt > bestGroup.updatedAt) {
       const id = problemIdentity({
         platform: head.platform,
-        problemKey: head.problem_key,
+        problemKey: head.problemKey,
         title: head.title,
         slug: head.key,
         isEn: isEn(),
       });
       bestGroup = {
-        updatedAt: g.updated_at,
+        updatedAt: g.updatedAt,
         candidate: {
           kind: "practice",
           primary: id.isManual ? [head.label, head.title].filter(Boolean).join(" ") : id.display,
-          secondary: g.short_title || g.title,
+          secondary: g.shortTitle || g.title,
           target: {
             slug: head.key,
             platform: head.platform ?? undefined,
-            problemId: head.problem_key ?? undefined,
+            problemId: head.problemKey ?? undefined,
             title: head.title ?? undefined,
             url: head.url ?? undefined,
           },
-          contestId: g.contest_id,
+          contestId: g.contestId,
         },
       };
     }
   }
-  for (const cg of practice?.contest_groups ?? []) {
+  for (const cg of practice?.contestGroups ?? []) {
     if (cg.done >= cg.total) continue;
     const head = cg.problems.find((p) => !isPracticeDone(p.status));
     if (!head) continue;
-    if (!bestGroup || cg.updated_at > bestGroup.updatedAt) {
+    if (!bestGroup || cg.updatedAt > bestGroup.updatedAt) {
       const id = problemIdentity({
         platform: head.platform,
-        problemKey: head.problem_key,
+        problemKey: head.problemKey,
         title: head.title,
         slug: head.key,
         isEn: isEn(),
       });
       bestGroup = {
-        updatedAt: cg.updated_at,
+        updatedAt: cg.updatedAt,
         candidate: {
           kind: "practice",
           primary: id.display,
@@ -206,7 +206,7 @@ export function resolveOverviewNextProblem(
           target: {
             slug: head.key,
             platform: head.platform || undefined,
-            problemId: head.problem_key || undefined,
+            problemId: head.problemKey || undefined,
             title: head.title ?? undefined,
             url: head.url ?? undefined,
           },
@@ -222,9 +222,9 @@ export function resolveOverviewNextProblem(
   if (looseHead) {
     const id = problemIdentity({
       platform: looseHead.platform,
-      problemKey: looseHead.problem_key,
+      problemKey: looseHead.problemKey,
       title: looseHead.title,
-      slug: looseHead.problem_key || looseHead.key,
+      slug: looseHead.problemKey || looseHead.key,
       isEn: isEn(),
     });
     return {
@@ -234,7 +234,7 @@ export function resolveOverviewNextProblem(
       target: {
         slug: looseHead.key,
         platform: looseHead.platform || undefined,
-        problemId: looseHead.problem_key || undefined,
+        problemId: looseHead.problemKey || undefined,
         title: looseHead.title ?? undefined,
         url: looseHead.url ?? undefined,
       },
@@ -242,28 +242,28 @@ export function resolveOverviewNextProblem(
   }
 
   // 3. Skill tree fallback
-  const rec = progression?.recommended_problems[0];
+  const rec = progression?.recommendedProblems[0];
   if (rec) {
     const id = problemIdentity({
       platform: rec.platform,
-      problemKey: rec.problem_key ?? rec.problem_id,
+      problemKey: rec.problemKey ?? rec.problemId,
       title: rec.title,
-      slug: rec.problem_id ?? rec.problem_key,
+      slug: rec.problemId ?? rec.problemKey,
       isEn: isEn(),
     });
     return {
       kind: "skill",
       primary: id.display,
-      secondary: resolveLocalized(rec.node_name) || rec.node_id,
+      secondary: resolveLocalized(rec.nodeName) || rec.nodeId,
       target: {
-        slug: rec.problem_id ?? rec.problem_key ?? undefined,
+        slug: rec.problemId ?? rec.problemKey ?? undefined,
         platform: rec.platform ?? undefined,
-        problemId: rec.problem_key ?? rec.problem_id ?? undefined,
+        problemId: rec.problemKey ?? rec.problemId ?? undefined,
         title: rec.title || undefined,
         url: rec.url ?? undefined,
       },
-      domainId: rec.domain_id,
-      nodeId: rec.node_id,
+      domainId: rec.domainId,
+      nodeId: rec.nodeId,
     };
   }
   return undefined;
@@ -279,18 +279,18 @@ function ProgressBand(props: {
   onOpenPractice?: (contestId?: string, problemKey?: string) => void;
 }) {
   const p = () => props.progression;
-  const lit = () => p().tree_summary.lit_nodes;
-  const total = () => p().tree_summary.total_nodes;
+  const lit = () => p().treeSummary.litNodes;
+  const total = () => p().treeSummary.totalNodes;
   const next = () => resolveOverviewNextProblem(props.practice, props.runningVp, p());
-  const ach = () => p().achievement_summary;
+  const ach = () => p().achievementSummary;
   const latest = () => {
-    const id = ach().latest_unlocked_id;
+    const id = ach().latestUnlockedId;
     const found = id ? p().achievements.find((a) => a.id === id) : undefined;
     return found ? resolveLocalized(found.title) : undefined;
   };
   // The skill tree opens on the next node to light, if any.
   const openSkills = () => {
-    const id = p().recommended_next_ids[0];
+    const id = p().recommendedNextIds[0];
     const node = id ? p().nodes.find((n) => n.id === id) : undefined;
     props.onOpenSkillTree?.(node ? { domainId: node.domain, nodeId: node.id } : undefined);
   };
@@ -380,7 +380,7 @@ function ProgressBand(props: {
         onPress={props.onOpenAchievements}
         value={
           <Text style={[TYPE.title, { fontVariant: ["tabular-nums"], numberOfLines: 1 }]} class={BAND_LINK}>
-            {`${ach().unlocked_count} / ${ach().total_count}`}
+            {`${ach().unlockedCount} / ${ach().totalCount}`}
           </Text>
         }
         sub={
@@ -428,10 +428,10 @@ export function OverviewTab(props: {
     if (!cur) return false;
     return (
       cur.accounts.length > 0 ||
-      Boolean(cur.has_local_records) ||
-      cur.kpi.total_ac > 0 ||
-      cur.kpi.total_submissions > 0 ||
-      cur.rating_series.length > 0
+      Boolean(cur.hasLocalRecords) ||
+      cur.kpi.totalAc > 0 ||
+      cur.kpi.totalSubmissions > 0 ||
+      cur.ratingSeries.length > 0
     );
   };
 
@@ -526,20 +526,20 @@ export function OverviewTab(props: {
                     <HeaderMetric
                       testID="training-kpi-total"
                       label={t("training.overview.kpi.solved")}
-                      value={String(cur().kpi.total_ac)}
-                      sub={t("training.overview.kpi.last30Days", { count: cur().kpi.month_ac })}
+                      value={String(cur().kpi.totalAc)}
+                      sub={t("training.overview.kpi.last30Days", { count: cur().kpi.monthAc })}
                     />
                     <HeaderMetric
                       testID="training-kpi-streak"
                       label={t("training.overview.kpi.streak")}
-                      value={t("training.kpi.days", { count: cur().kpi.streak_days })}
-                      sub={t("training.kpi.longestStreak", { count: cur().kpi.longest_streak_days })}
+                      value={t("training.kpi.days", { count: cur().kpi.streakDays })}
+                      sub={t("training.kpi.longestStreak", { count: cur().kpi.longestStreakDays })}
                     />
                     <HeaderMetric
                       testID="training-kpi-today"
                       label={t("training.overview.kpi.today")}
-                      value={String(cur().kpi.today_ac)}
-                      sub={t("training.kpi.subsCount", { count: cur().kpi.today_submissions })}
+                      value={String(cur().kpi.todayAc)}
+                      sub={t("training.kpi.subsCount", { count: cur().kpi.todaySubmissions })}
                     />
                   </View>
                   <If when={props.progression}>
@@ -573,12 +573,12 @@ export function OverviewTab(props: {
                     }
                   />
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[32] }}>
-                    <DifficultyCard distribution={cur().difficulty_distribution} onSelectLevel={props.onDrilldownLevel} />
-                    <TagDistributionCard tags={cur().tag_distribution} onSelectTag={props.onDrilldownTag} tagName={props.tagName} />
+                    <DifficultyCard distribution={cur().difficultyDistribution} onSelectLevel={props.onDrilldownLevel} />
+                    <TagDistributionCard tags={cur().tagDistribution} onSelectTag={props.onDrilldownTag} tagName={props.tagName} />
                   </View>
                 </View>
 
-                <RatingChartCard accounts={cur().accounts} series={cur().rating_series} />
+                <RatingChartCard accounts={cur().accounts} series={cur().ratingSeries} />
               </>
             )}
           </If>

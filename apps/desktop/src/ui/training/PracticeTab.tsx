@@ -14,7 +14,14 @@ import { cleanup, computed, effect, keymap, List, Scroll, signal, Text, untracke
 import { Menu as DesktopMenu } from "nsh/desktop";
 import { Icon as NshIcon } from "nsh-icon";
 import { RadioReceiver } from "nsh-icon-lucide";
-import { Preview } from "xcpc-workstation/native";
+import {
+  Preview,
+  type BindContestResultJs,
+  type BindProblemResultJs,
+  type ManualLogRequestJs,
+  type PracticeGroupsEditJs,
+  type PracticeGroupsResultJs,
+} from "xcpc-workstation/native";
 import { activePracticeSelection } from "../ai/activeObjectStore";
 import { ErrorDisplay } from "../ErrorDisplay";
 import { resolveLocalized, t } from "../i18n";
@@ -30,7 +37,7 @@ import { companionStatus, loadPracticeSettings, practiceSettings, savePracticeCo
 import { goSettings, notesEnabled, openNotes, preview } from "../store";
 import { showErrorToast, showToast } from "../Toast";
 import { chevronTransition, colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, ICON_SIZE, iconStrokeWidth, RADIUS, ROW, SIDEBAR, SPACE, TYPE } from "../tokens";
-import { BindUrlModal, type BindResult, type BindTarget } from "./BindUrlModal";
+import { BindUrlModal, type BindTarget } from "./BindUrlModal";
 import { isEn } from "./locale";
 import {
   filterEntries,
@@ -399,12 +406,12 @@ function sheetItemsToEntries(
     const secTitle = resolveLocalized(section.name) || section.id;
     for (const item of section.items) {
       const plat = item.platform?.trim().toLowerCase() || null;
-      const pk = (item.problem_key ?? item.problem_id)?.trim() || null;
+      const pk = (item.problemKey ?? item.problemId)?.trim() || null;
       const key =
         plat && pk
           ? `${plat}:${pk}`
-          : item.library_problem_id
-            ? `local:${item.library_problem_id}`
+          : item.libraryProblemId
+            ? `local:${item.libraryProblemId}`
             : `local:title:${item.title.trim().toLowerCase()}`;
       const existing = existingByKey.get(key.toLowerCase());
       const id = problemIdentity({
@@ -427,7 +434,7 @@ function sheetItemsToEntries(
         platform: id.isManual ? null : plat,
         problemKey: id.isManual ? null : pk,
         difficulty: existing?.difficulty ?? null,
-        libraryProblemId: item.library_problem_id ?? existing?.libraryProblemId ?? null,
+        libraryProblemId: item.libraryProblemId ?? existing?.libraryProblemId ?? null,
         activity: existing?.activity ?? (1_000_000 - order),
         code: id.code,
         bareCode: id.bareCode,
@@ -603,8 +610,8 @@ export function PracticeTab(props: {
   onBrowseBoards?: () => void;
   onClearQuery: () => void;
   onChanged: () => void;
-  bindContest?: (contestId: string, url: string) => BindResult;
-  bindProblem?: (contestId: string, label: string, url: string) => BindResult;
+  bindContest?: (contestId: string, url: string) => BindContestResultJs;
+  bindProblem?: (contestId: string, label: string, url: string) => BindProblemResultJs;
   /** Opens a row in the practice window (Phase 11C). */
   onOpenBench?: (req: BenchOpenRequest) => void;
   /** Opens a row in the external editor and the practice window. */
@@ -612,7 +619,7 @@ export function PracticeTab(props: {
   /** Test seam for `setTrainingDifficulty` (Phase 11E). */
   setDifficulty?: (keys: string[], level: number | null) => { ok: boolean; error?: string | null };
   /** Test seam for `trainingPracticeGroupsEdit`. */
-  editGroups?: (reqJson: string) => { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
+  editGroups?: (req: PracticeGroupsEditJs) => PracticeGroupsResultJs;
 }) {
   const filter = () => props.filter ?? "todo";
   const groupBy = () => props.groupBy ?? "none";
@@ -633,7 +640,7 @@ export function PracticeTab(props: {
   const initialError = () => (props.data.status === "error" && props.data.data === undefined ? props.data.error : undefined);
 
   const sheetsList = computed(() => props.sheets ?? []);
-  const customGroups = computed(() => practiceData()?.custom_groups ?? []);
+  const customGroups = computed(() => practiceData()?.customGroups ?? []);
   const groupNames = computed(() => customGroups().map((g) => g.name));
   const groupOfKey = computed(() => {
     const m = new Map<string, string>();
@@ -682,19 +689,19 @@ export function PracticeTab(props: {
       string,
       { key: string; title: string; count: number; sessionId?: string; contestId?: string; bindingUrl?: string | null; active?: boolean }
     >();
-    for (const g of practiceData()?.vp_groups ?? []) {
-      const key = `board:${g.contest_id}`;
+    for (const g of practiceData()?.vpGroups ?? []) {
+      const key = `board:${g.contestId}`;
       map.set(key, {
         key,
-        title: g.short_title || g.title,
+        title: g.shortTitle || g.title,
         count: countFor(key),
         sessionId: g.session.id,
-        contestId: g.contest_id,
-        bindingUrl: g.binding_url ?? null,
+        contestId: g.contestId,
+        bindingUrl: g.bindingUrl ?? null,
         active: g.active,
       });
     }
-    for (const c of practiceData()?.contest_groups ?? []) {
+    for (const c of practiceData()?.contestGroups ?? []) {
       if (!map.has(c.key)) {
         map.set(c.key, { key: c.key, title: c.title, count: countFor(c.key) });
       }
@@ -819,13 +826,13 @@ export function PracticeTab(props: {
       targetContestId = entryVp.contestId;
     }
     if (!targetContestId) return null;
-    const g = practiceData()?.vp_groups.find((x) => x.contest_id === targetContestId);
+    const g = practiceData()?.vpGroups.find((x) => x.contestId === targetContestId);
     if (!g) return null;
-    const isRunning = Boolean(g.active || (curRun && curRun.contest_id === g.contest_id && curRun.ended_at == null));
+    const isRunning = Boolean(g.active || (curRun && curRun.contest_id === g.contestId && curRun.ended_at == null));
     return {
-      sessionId: (isRunning && curRun?.contest_id === g.contest_id ? curRun.id : g.session.id),
-      contestId: g.contest_id,
-      title: g.short_title || g.title,
+      sessionId: (isRunning && curRun?.contest_id === g.contestId ? curRun.id : g.session.id),
+      contestId: g.contestId,
+      title: g.shortTitle || g.title,
       active: isRunning,
       remainingSec: isRunning ? runningVpRemaining() : 0,
     };
@@ -939,8 +946,8 @@ export function PracticeTab(props: {
   /** The name prompt: `""` new, a name to rename, `undefined` closed; `pendingMove` joins a new group. */
   const nameTarget = signal<string | undefined>(undefined);
   let pendingMove: string[] = [];
-  const editGroups = (req: Record<string, unknown>): string | undefined => {
-    const res = (props.editGroups ?? ((json: string) => preview.trainingPracticeGroupsEdit(json)))(JSON.stringify(req));
+  const editGroups = (req: PracticeGroupsEditJs): string | undefined => {
+    const res = (props.editGroups ?? ((r: PracticeGroupsEditJs) => preview.trainingPracticeGroupsEdit(r)))(req);
     if (!res.ok) return res.error || t("training.practice.saveFailed");
     props.onChanged();
     return undefined;
@@ -952,7 +959,7 @@ export function PracticeTab(props: {
       nameTarget.set("");
       return;
     }
-    const err = editGroups({ op: "move", keys, name: target });
+    const err = editGroups({ op: "move", keys: [...keys], name: target });
     if (err) showErrorToast(err);
     else {
       showToast({ tone: "success", text: target ? t("training.practice.movedToGroup", { name: target, count: keys.length }) : t("training.practice.leftGroup", { count: keys.length }) });
@@ -1350,7 +1357,7 @@ export function PracticeTab(props: {
         <Each of={sheetsList()} key={(s) => s.id}>
           {(s) => {
             const isSel = () => scopeMatches({ kind: "sheet", sheetId: s().id });
-            const cnt = () => s().total_items;
+            const cnt = () => s().totalItems;
             return (
               <View
                 testID={`practice-sidebar-sheet-${s().id}`}
@@ -1865,13 +1872,16 @@ export interface PracticeAddRequest {
  * 「加入做题」 (Phase 10 §2.2): records the problem as 待补 unless it already has a status, then
  * confirms with a toast. Returns whether it was saved.
  */
-export function addToPractice(req: PracticeAddRequest, submit?: (reqJson: string) => { ok: boolean; error?: string | null }): boolean {
-  const payload: Record<string, unknown> = { status: "todo", keep_existing: true };
+export function addToPractice(
+  req: PracticeAddRequest,
+  submit?: (req: ManualLogRequestJs) => { ok: boolean; error?: string | null },
+): boolean {
+  const payload: ManualLogRequestJs = { status: "todo", keepExisting: true };
   if (req.url) payload.url = req.url;
   if (req.platform) payload.platform = req.platform;
-  if (req.problemKey) payload.problem_key = req.problemKey;
+  if (req.problemKey) payload.problemKey = req.problemKey;
   if (req.title) payload.title = req.title;
-  const res = (submit ?? ((json: string) => preview.trainingLogRecord(json)))(JSON.stringify(payload));
+  const res = (submit ?? ((r: ManualLogRequestJs) => preview.trainingLogRecord(r)))(payload);
   if (!res.ok) {
     showErrorToast(res, { fallbackKey: "training.practice.saveFailed" });
     return false;

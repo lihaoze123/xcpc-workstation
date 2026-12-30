@@ -27,6 +27,7 @@ pub mod state;
 pub mod sync;
 pub mod theme_config;
 pub mod training;
+pub mod training_types;
 pub mod types;
 pub mod views;
 pub mod vp_store;
@@ -45,6 +46,7 @@ pub use crate::theme_config::{
     ALLOWED_THEME_PRESETS, STARTER_THEME_TOML, ThemeColorEntryJs, ThemeOverridesJs,
     ensure_theme_file, load_theme_overrides, load_theme_overrides_layered, set_theme_preset,
 };
+pub use crate::training_types::*;
 pub use crate::types::*;
 pub use crate::web_session::{DesktopWebSessionBridge, WebFetchRequestJs};
 
@@ -1633,36 +1635,40 @@ impl AppController {
 
     // ---- Phase 4B: Training Dashboard, Contests Calendar, Submissions & Ingest ---------
 
-    /// Computes the training dashboard analytics payload (returned as JSON in `reportJson`).
+    /// Computes the training dashboard analytics payload.
     pub fn training_dashboard(
         &self,
         window: Option<String>,
         heatmap_year: Option<i32>,
         tag_min_difficulty: Option<u32>,
-    ) -> JsonReportResultJs {
+    ) -> TrainingDashboardResultJs {
         self.state
             .training_dashboard(window, heatmap_year, tag_min_difficulty)
     }
 
-    /// Computes full-history training progression (skill tree & achievements) as JSON.
-    pub fn training_progression(&self, preset: Option<String>) -> JsonReportResultJs {
+    /// Computes full-history training progression (skill tree, problem sheets & achievements).
+    pub fn training_progression(&self, preset: Option<String>) -> TrainingProgressionResultJs {
         self.state.training_progression(preset)
     }
 
     /// Sets or clears a manual status override (`auto | learning | proficient`) for a skill node
-    /// in `training/skill-states.toml` and returns the updated `TrainingProgression` JSON.
-    pub fn training_skill_set(&self, node_id: String, status: String) -> JsonReportResultJs {
+    /// in `training/skill-states.toml` and returns the updated `TrainingProgression`.
+    pub fn training_skill_set(
+        &self,
+        node_id: String,
+        status: String,
+    ) -> TrainingProgressionResultJs {
         self.state.training_skill_set(&node_id, &status)
     }
 
     /// Batch-updates manual status overrides (`auto | learning | proficient`) for all nodes in a
     /// skill domain inside `training/skill-states.toml` and returns the updated
-    /// `TrainingProgression` JSON.
+    /// `TrainingProgression`.
     pub fn training_domain_skill_set(
         &self,
         domain_id: String,
         status: String,
-    ) -> JsonReportResultJs {
+    ) -> TrainingProgressionResultJs {
         self.state.training_domain_skill_set(&domain_id, &status)
     }
 
@@ -1682,9 +1688,12 @@ impl AppController {
     }
 
     /// Creates a new workspace problem sheet in `training/sheets/<id>.toml` and returns
-    /// the updated `TrainingProgression` JSON.
-    pub fn create_workspace_problem_sheet(&self, req_json: String) -> JsonReportResultJs {
-        self.state.create_workspace_problem_sheet(&req_json)
+    /// the updated `TrainingProgression`.
+    pub fn create_workspace_problem_sheet(
+        &self,
+        req: CreateWorkspaceSheetRequestJs,
+    ) -> TrainingProgressionResultJs {
+        self.state.create_workspace_problem_sheet(req)
     }
 
     /// Creates or replaces a workspace problem sheet in `training/sheets/<id>.toml` and
@@ -1694,53 +1703,78 @@ impl AppController {
     }
 
     /// Inserts or updates a section in a workspace problem sheet and returns the updated
-    /// `TrainingProgression` JSON.
+    /// `TrainingProgression`.
     pub fn upsert_workspace_sheet_section(
         &self,
         sheet_id: String,
-        section_json: String,
-    ) -> JsonReportResultJs {
+        section: ProblemSheetSectionInputJs,
+    ) -> TrainingProgressionResultJs {
         self.state
-            .upsert_workspace_sheet_section(&sheet_id, &section_json)
+            .upsert_workspace_sheet_section(&sheet_id, section)
     }
 
     /// Appends a problem item to a section of a workspace problem sheet and returns the
-    /// updated `TrainingProgression` JSON.
+    /// updated `TrainingProgression`.
     pub fn add_workspace_sheet_item(
         &self,
         sheet_id: String,
         section_id: String,
-        item_json: String,
-    ) -> JsonReportResultJs {
+        item: ProblemSheetItemInputJs,
+    ) -> TrainingProgressionResultJs {
         self.state
-            .add_workspace_sheet_item(&sheet_id, &section_id, &item_json)
+            .add_workspace_sheet_item(&sheet_id, &section_id, item)
     }
 
     /// Toggles local AC / clear status for a problem sheet item in `training/logs.jsonl`
-    /// and returns the updated `TrainingProgression` JSON.
-    pub fn toggle_sheet_item_ac(&self, req_json: String) -> JsonReportResultJs {
-        self.state.toggle_sheet_item_ac(&req_json)
+    /// and returns the updated `TrainingProgression`.
+    pub fn toggle_sheet_item_ac(
+        &self,
+        req: ToggleSheetItemAcRequestJs,
+    ) -> TrainingProgressionResultJs {
+        self.state.toggle_sheet_item_ac(req)
     }
 
-    /// Queries aggregated upcoming / running (and optional finished) OJ contests as JSON.
+    /// Queries aggregated upcoming / running (and optional finished) OJ contests.
     pub fn training_contests(
         &self,
         platform: Option<String>,
         include_finished: bool,
-    ) -> JsonReportResultJs {
+    ) -> TrainingContestsResultJs {
         self.state.training_contests(platform, include_finished)
     }
 
-    /// Queries synced submissions (raw or deduplicated per problem) as JSON, enriched with
+    /// Queries synced submissions (raw or deduplicated per problem), enriched with
     /// `library_problem_id` from the open workspace.
-    pub fn training_submissions(&self, query: TrainingSubmissionsQueryJs) -> JsonReportResultJs {
+    pub fn training_submissions(
+        &self,
+        query: TrainingSubmissionsQueryJs,
+    ) -> TrainingSubmissionsResultJs {
         self.state.training_submissions(query)
     }
 
-    /// Returns JSON metadata for all discovered `oj_source` plugins (`[difficulty]`, `[rating]`,
+    /// Returns typed metadata for all discovered `oj_source` plugins (`[difficulty]`, `[rating]`,
     /// `[oj]`), used to show native difficulty as a reference.
-    pub fn oj_platforms_metadata(&self) -> JsonReportResultJs {
+    pub fn oj_platforms_metadata(&self) -> OjPlatformsMetadataResultJs {
         self.state.oj_platforms_metadata()
+    }
+
+    /// Matches a raw difficulty value against a plugin `[difficulty]` spec using Rust Core rules.
+    pub fn match_difficulty_tier(
+        spec: DifficultySpecJs,
+        raw_rating: i32,
+    ) -> Option<DifficultyTierSpecJs> {
+        let core_spec = xcpc_plugin::DifficultySpec::from(&spec);
+        core_spec
+            .match_tier(i64::from(raw_rating))
+            .map(DifficultyTierSpecJs::from)
+    }
+
+    /// Matches a user/contest rating against a plugin `[rating]` spec using Rust Core rules.
+    pub fn match_rating_tier(spec: RatingSpecJs, rating: i32) -> Option<RatingTierSpecJs> {
+        let core_spec = xcpc_plugin::RatingSpec::from(&spec);
+        core_spec
+            .match_tier(i64::from(rating))
+            .map(RatingTierSpecJs::from)
     }
 
     /// Sets (or clears, with `None`) the self-rated difficulty (`1..=5`) of training keys
@@ -1753,11 +1787,14 @@ impl AppController {
         self.state.set_training_difficulty(&keys, difficulty)
     }
 
-    /// Records a manual training log entry (workspace check-in or standalone) into
-    /// `training/logs.jsonl`, optionally creating a linked library problem.
     /// 训练 → 做题: VP groups (status per problem) and loose problems.
-    pub fn training_practice(&self) -> JsonReportResultJs {
+    pub fn training_practice(&self) -> TrainingPracticeResultJs {
         self.state.training_practice()
+    }
+
+    /// Scoped binding lookup for a single board contest.
+    pub fn training_contest_binding(&self, contest_id: String) -> TrainingContestBindingResultJs {
+        self.state.training_contest_binding(&contest_id)
     }
 
     /// 笔记: the timeline (`{ query?, tag?, link?, limit? }`), tag counts and link names.
@@ -1832,7 +1869,7 @@ impl AppController {
     }
 
     /// Binds a VP'd contest to an OJ contest URL in `training/bindings.json` (empty URL unbinds).
-    pub fn training_bind_contest(&self, contest_id: String, url: String) -> JsonReportResultJs {
+    pub fn training_bind_contest(&self, contest_id: String, url: String) -> BindContestResultJs {
         self.state.training_bind_contest(&contest_id, &url)
     }
 
@@ -1842,7 +1879,7 @@ impl AppController {
         contest_id: String,
         label: String,
         url: String,
-    ) -> JsonReportResultJs {
+    ) -> BindProblemResultJs {
         self.state.training_bind_problem(&contest_id, &label, &url)
     }
 
@@ -1851,8 +1888,11 @@ impl AppController {
         self.state.training_practice_set_status(&key, &status)
     }
 
-    pub fn training_practice_groups_edit(&self, req_json: String) -> JsonReportResultJs {
-        self.state.training_practice_groups_edit(&req_json)
+    pub fn training_practice_groups_edit(
+        &self,
+        req: PracticeGroupsEditJs,
+    ) -> PracticeGroupsResultJs {
+        self.state.training_practice_groups_edit(req)
     }
 
     // ---- Phase 11C: practice workbench & Competitive Companion receiver ------------------
@@ -1973,13 +2013,21 @@ impl AppController {
         platform: String,
         contest_id: String,
         contest_name: Option<String>,
-    ) -> JsonReportResultJs {
+    ) -> ImportContestUpsolveResultJs {
         self.state
             .training_import_contest_upsolve(&platform, &contest_id, contest_name.as_deref())
     }
 
-    pub fn training_log_record(&self, req_json: String) -> ManualLogResultJs {
-        self.state.training_log_record(&req_json)
+    /// Lists recent official OJ contests with per-problem upsolve status.
+    pub fn training_recent_official_contests(
+        &self,
+        limit: Option<u32>,
+    ) -> RecentOfficialContestsResultJs {
+        self.state.training_recent_official_contests(limit)
+    }
+
+    pub fn training_log_record(&self, req: ManualLogRequestJs) -> ManualLogResultJs {
+        self.state.training_log_record(req)
     }
 
     /// Opens an external `http://` or `https://` URL in the user's default browser.
@@ -2131,9 +2179,9 @@ impl AppController {
         }
     }
 
-    /// Returns the Core platform display table (full & short names) as JSON.
-    pub fn platform_display_table_json(&self) -> JsonReportResultJs {
-        self.state.platform_display_table_json()
+    /// Returns the Core platform display table (full & short names).
+    pub fn platform_display_table(&self) -> PlatformDisplayTableResultJs {
+        self.state.platform_display_table()
     }
 
     /// Partially updates `snippets/<slug>/snippet.toml` via `toml_edit`.

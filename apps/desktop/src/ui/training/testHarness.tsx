@@ -4,6 +4,7 @@
 
 import "../theme";
 import { cleanup, mount, signal, Storage, Text, View } from "nsh";
+import type { TrainingDashboardResultJs, TrainingPracticeResultJs } from "xcpc-workstation/native";
 import { languagePref } from "../i18n";
 import { ScheduleView } from "../info/ScheduleView";
 import { practiceRevision, preview } from "../store";
@@ -33,95 +34,95 @@ import { FONT_SIZE, SPACE } from "../tokens";
 function makeSamplePractice(): PracticeView {
   const session = {
     id: "vp-1",
-    contest_id: "icpc-sy",
-    contest_title: "2025 ICPC 沈阳站",
-    team_name: "我",
-    started_at: 1764460800,
-    ended_at: 1764478800,
-    elapsed_seconds: 18000,
-    apply_freeze: true,
-    rule_set: "icpc" as const,
-    final_rank: 42,
-    final_medal: "silver" as const,
-    solved_count: 2,
-    penalty_minutes: 300,
+    contestId: "icpc-sy",
+    contestTitle: "2025 ICPC 沈阳站",
+    teamName: "我",
+    startedAt: 1764460800,
+    endedAt: 1764478800,
+    elapsedSeconds: 18000,
+    applyFreeze: true,
+    ruleSet: "icpc",
+    finalRank: 42,
+    finalMedal: "silver",
+    solvedCount: 2,
+    penaltyMinutes: 300,
   };
   const p = (label: string, index: number, status: PracticeStatus, solved: number) => ({
     key: `board:icpc-sy/${label}`,
     label,
     index,
     status,
-    solved_count: solved,
+    solvedCount: solved,
     url: null,
     platform: null,
-    manual_binding: false,
-    vp_status: status === "ac" ? ("ac" as const) : status === "attempted" ? ("attempted" as const) : ("todo" as const),
+    manualBinding: false,
+    vpStatus: status === "ac" ? "ac" : status === "attempted" ? "attempted" : "todo",
   });
   return {
-    vp_groups: [
+    vpGroups: [
       {
-        contest_id: "icpc-sy",
+        contestId: "icpc-sy",
         title: "2025 ICPC 沈阳站",
-        short_title: "沈阳站",
+        shortTitle: "沈阳站",
         session,
         active: false,
-        duration_seconds: 18000,
-        final_rank: 42,
-        final_medal: "silver",
+        durationSeconds: 18000,
+        finalRank: 42,
+        finalMedal: "silver",
         done: 2,
         total: 4,
-        binding_url: null,
+        bindingUrl: null,
         problems: [p("C", 2, "attempted", 120), p("D", 3, "todo", 30), p("A", 0, "ac", 300), p("B", 1, "ac", 250)],
         removed: [],
-        updated_at: 1764478800,
+        updatedAt: 1764478800,
       },
       {
-        contest_id: "icpc-hz",
+        contestId: "icpc-hz",
         title: "2024 ICPC 杭州站",
-        short_title: "杭州站",
-        session: { ...session, id: "vp-0", contest_id: "icpc-hz", contest_title: "2024 ICPC 杭州站" },
+        shortTitle: "杭州站",
+        session: { ...session, id: "vp-0", contestId: "icpc-hz", contestTitle: "2024 ICPC 杭州站" },
         active: false,
-        duration_seconds: 18000,
+        durationSeconds: 18000,
         done: 1,
         total: 1,
         problems: [{ ...p("A", 0, "ac", 10), key: "board:icpc-hz/A" }],
         removed: [],
-        updated_at: 1764000000,
+        updatedAt: 1764000000,
       },
     ],
     loose: [
       {
         key: "codeforces:1900a",
         platform: "codeforces",
-        problem_key: "1900A",
+        problemKey: "1900A",
         title: "Cover in Water",
         url: "https://codeforces.com/problemset/problem/1900/A",
         difficulty: 1,
         status: "todo",
-        added_at: 1764460800,
-        updated_at: 1764460800,
+        addedAt: 1764460800,
+        updatedAt: 1764460800,
       },
       {
         key: "luogu:p3374",
         platform: "luogu",
-        problem_key: "P3374",
+        problemKey: "P3374",
         title: "树状数组 1",
         url: "https://www.luogu.com.cn/problem/P3374",
         status: "todo",
-        added_at: 1764500000,
-        updated_at: 1764500000,
+        addedAt: 1764500000,
+        updatedAt: 1764500000,
       },
     ],
     done: [
       {
         key: "codeforces:1899b",
         platform: "codeforces",
-        problem_key: "1899B",
+        problemKey: "1899B",
         title: "250 Thousand Tons of TNT",
         difficulty: 2,
         status: "ac",
-        added_at: 1764300000,
-        updated_at: 1764400000,
+        addedAt: 1764300000,
+        updatedAt: 1764400000,
       },
     ],
   };
@@ -131,8 +132,8 @@ function applyPracticeStatus(view: PracticeView, key: string, status: PracticeSt
   const next = status === "clear" ? "none" : status;
   return {
     ...view,
-    vp_groups: view.vp_groups.map((g) => {
-      const all = [...g.problems, ...g.removed].map((p) => (p.key === key ? { ...p, status: next } : p));
+    vpGroups: view.vpGroups.map((g) => {
+      const all = [...g.problems, ...(g.removed ?? [])].map((p) => (p.key === key ? { ...p, status: next } : p));
       const problems = all.filter((p) => p.status !== "none");
       const removed = all.filter((p) => p.status === "none");
       return {
@@ -150,67 +151,67 @@ function applyPracticeStatus(view: PracticeView, key: string, status: PracticeSt
 function makeSampleDashboard(): TrainingDashboardData {
   return {
     window: "all",
-    last_synced_at: "2026-11-24T12:00:00Z",
-    has_local_records: false,
-    local_solved_count: 0,
+    lastSyncedAt: "2026-11-24T12:00:00Z",
+    hasLocalRecords: false,
+    localSolvedCount: 0,
     accounts: [
       {
         platform: "codeforces",
         handle: "tourist",
         rating: 3769,
-        max_rating: 4009,
+        maxRating: 4009,
         rank: "legendary grandmaster",
-        solved_count: 1500,
-        submission_count: 2400,
-        updated_at: "2026-11-24T12:00:00Z",
+        solvedCount: 1500,
+        submissionCount: 2400,
+        updatedAt: "2026-11-24T12:00:00Z",
       },
       {
         platform: "luogu",
         handle: "1",
         rating: 0,
-        max_rating: 0,
+        maxRating: 0,
         rank: null,
-        solved_count: 0,
-        submission_count: 0,
-        updated_at: "2026-11-24T12:00:00Z",
+        solvedCount: 0,
+        submissionCount: 0,
+        updatedAt: "2026-11-24T12:00:00Z",
       },
     ],
     kpi: {
-      today_ac: 2,
-      today_submissions: 3,
-      week_ac: 14,
-      week_submissions: 20,
-      month_ac: 45,
-      month_submissions: 70,
-      window_ac: 1500,
-      window_submissions: 2400,
-      total_ac: 1500,
-      total_submissions: 2400,
-      streak_days: 7,
-      longest_streak_days: 30,
-      unsolved_attempted_count: 12,
-      library_todo_count: 5,
-      library_attempted_count: 3,
+      todayAc: 2,
+      todaySubmissions: 3,
+      weekAc: 14,
+      weekSubmissions: 20,
+      monthAc: 45,
+      monthSubmissions: 70,
+      windowAc: 1500,
+      windowSubmissions: 2400,
+      totalAc: 1500,
+      totalSubmissions: 2400,
+      streakDays: 7,
+      longestStreakDays: 30,
+      unsolvedAttemptedCount: 12,
+      libraryTodoCount: 5,
+      libraryAttemptedCount: 3,
     },
-    available_years: [2026, 2025, 2024],
-    heatmap_year: 2026,
-    heatmap: [{ date: "2026-11-24", ac_count: 2, submission_count: 3, top_problem_platform: "codeforces", top_problem_key: "1999D", top_difficulty: 5 }],
-    rating_series: [
+    availableYears: [2026, 2025, 2024],
+    heatmapYear: 2026,
+    heatmap: [{ date: "2026-11-24", acCount: 2, submissionCount: 3, topProblemPlatform: "codeforces", topProblemKey: "1999D", topDifficulty: 5 }],
+    ratingSeries: [
       {
         platform: "codeforces",
         points: [
-          { contest_id: "1", contest_name: "CF Round 1", rating_before: 1500, rating_after: 1800, delta: 300, rank: 10, at: 1700000000 },
-          { contest_id: "2", contest_name: "CF Round 2", rating_before: 1800, rating_after: 3500, delta: 1700, rank: 1, at: 1730000000 },
+          { contestId: "1", contestName: "CF Round 1", ratingBefore: 1500, ratingAfter: 1800, delta: 300, rank: 10, at: 1700000000 },
+          { contestId: "2", contestName: "CF Round 2", ratingBefore: 1800, ratingAfter: 3500, delta: 1700, rank: 1, at: 1730000000 },
         ],
       },
     ],
-    difficulty_distribution: { levels: [0, 12, 40, 85, 7], unrated: 30 },
-    tag_distribution: [
-      { tag: "dp", ac_count: 120 },
-      { tag: "graphs", ac_count: 95 },
+    difficultyDistribution: { levels: [0, 12, 40, 85, 7], unrated: 30 },
+    tagDistribution: [
+      { tag: "dp", acCount: 120 },
+      { tag: "graphs", acCount: 95 },
     ],
-    unsolved_problems: [],
-    workspace_backlog: [],
+    unsolvedProblems: [],
+    workspaceBacklog: [],
   };
 }
 
@@ -222,37 +223,37 @@ function makeSampleSubmissions(): SubmissionsPage {
     items: [
       {
         platform: "codeforces",
-        submission_id: "101",
+        submissionId: "101",
         handle: "tourist",
-        problem_key: "1900A",
-        problem_title: "Cover in Water",
-        problem_url: "https://codeforces.com/problemset/problem/1900/A",
-        raw_rating: 800,
-        normalized_rating: 800,
+        problemKey: "1900A",
+        problemTitle: "Cover in Water",
+        problemUrl: "https://codeforces.com/problemset/problem/1900/A",
+        rawRating: 800,
+        normalizedRating: 800,
         tags: ["greedy"],
         verdict: "WA",
         language: "C++23 (GCC 14)",
-        submitted_at: 1730000000,
-        attempt_count: 2,
+        submittedAt: 1730000000,
+        attemptCount: 2,
         solved: false,
-        library_problem_id: "cf-1900a",
+        libraryProblemId: "cf-1900a",
       },
       {
         platform: "local",
-        submission_id: "manual:1",
+        submissionId: "manual:1",
         handle: "",
-        problem_key: "tree-dp-note",
-        problem_title: "Tree DP Practice",
-        problem_url: null,
-        raw_rating: 1900,
-        normalized_rating: 1900,
+        problemKey: "tree-dp-note",
+        problemTitle: "Tree DP Practice",
+        problemUrl: null,
+        rawRating: 1900,
+        normalizedRating: 1900,
         tags: ["dp"],
         verdict: "ATTEMPTED",
         language: null,
-        submitted_at: 1730003600,
-        attempt_count: 1,
+        submittedAt: 1730003600,
+        attemptCount: 1,
         solved: false,
-        library_problem_id: null,
+        libraryProblemId: null,
       },
     ],
   };
@@ -261,78 +262,78 @@ function makeSampleSubmissions(): SubmissionsPage {
 function makeEmptyDashboard(): TrainingDashboardData {
   return {
     ...makeSampleDashboard(),
-    last_synced_at: null,
-    has_local_records: false,
-    local_solved_count: 0,
+    lastSyncedAt: null,
+    hasLocalRecords: false,
+    localSolvedCount: 0,
     accounts: [],
     kpi: {
-      today_ac: 0,
-      today_submissions: 0,
-      week_ac: 0,
-      week_submissions: 0,
-      month_ac: 0,
-      month_submissions: 0,
-      window_ac: 0,
-      window_submissions: 0,
-      total_ac: 0,
-      total_submissions: 0,
-      streak_days: 0,
-      longest_streak_days: 0,
-      unsolved_attempted_count: 0,
-      library_todo_count: 0,
-      library_attempted_count: 0,
+      todayAc: 0,
+      todaySubmissions: 0,
+      weekAc: 0,
+      weekSubmissions: 0,
+      monthAc: 0,
+      monthSubmissions: 0,
+      windowAc: 0,
+      windowSubmissions: 0,
+      totalAc: 0,
+      totalSubmissions: 0,
+      streakDays: 0,
+      longestStreakDays: 0,
+      unsolvedAttemptedCount: 0,
+      libraryTodoCount: 0,
+      libraryAttemptedCount: 0,
     },
     heatmap: [],
-    rating_series: [],
-    difficulty_distribution: { levels: [0, 0, 0, 0, 0], unrated: 0 },
-    tag_distribution: [],
-    unsolved_problems: [],
-    workspace_backlog: [],
+    ratingSeries: [],
+    difficultyDistribution: { levels: [0, 0, 0, 0, 0], unrated: 0 },
+    tagDistribution: [],
+    unsolvedProblems: [],
+    workspaceBacklog: [],
   };
 }
 
 function makeSampleProgression(): TrainingProgression {
   return {
-    active_preset_id: "builtin:xcpc-default",
-    active_preset_name: { zh: "XCPC 标准图谱", en: "XCPC Default" },
-    available_presets: [
+    activePresetId: "builtin:xcpc-default",
+    activePresetName: { zh: "XCPC 标准图谱", en: "XCPC Default" },
+    availablePresets: [
       { id: "builtin:xcpc-default", name: { zh: "XCPC 标准图谱", en: "XCPC Default" } },
       { id: "plugin:oi-noip/noip", name: { zh: "OI / NOIP 精简图谱", en: "OI / NOIP Compact" } },
     ],
-    fallback_notice: null,
-    tree_summary: {
-      total_nodes: 4,
-      lit_nodes: 2,
-      proficient_nodes: 1,
-      familiar_nodes: 1,
-      novice_nodes: 0,
-      learning_nodes: 0,
-      inferred_nodes: 0,
-      untouched_nodes: 2,
-      verified_snippets_total: 1,
+    fallbackNotice: null,
+    treeSummary: {
+      totalNodes: 4,
+      litNodes: 2,
+      proficientNodes: 1,
+      familiarNodes: 1,
+      noviceNodes: 0,
+      learningNodes: 0,
+      inferredNodes: 0,
+      untouchedNodes: 2,
+      verifiedSnippetsTotal: 1,
     },
     domains: [
       {
         id: "ds",
         name: { zh: "数据结构", en: "Data Structures" },
         order: 1,
-        total_nodes: 3,
-        lit_nodes: 2,
-        proficient_nodes: 1,
-        verified_snippets: 1,
-        has_recommended_next: true,
-        unique_solves: 20,
+        totalNodes: 3,
+        litNodes: 2,
+        proficientNodes: 1,
+        verifiedSnippets: 1,
+        hasRecommendedNext: true,
+        uniqueSolves: 20,
       },
       {
         id: "graph",
         name: { zh: "图论", en: "Graph Theory" },
         order: 2,
-        total_nodes: 1,
-        lit_nodes: 0,
-        proficient_nodes: 0,
-        verified_snippets: 0,
-        has_recommended_next: true,
-        unique_solves: 0,
+        totalNodes: 1,
+        litNodes: 0,
+        proficientNodes: 0,
+        verifiedSnippets: 0,
+        hasRecommendedNext: true,
+        uniqueSolves: 0,
       },
     ],
     nodes: [
@@ -344,42 +345,42 @@ function makeSampleProgression(): TrainingProgression {
         prereqs: [],
         tags: ["bit", "fenwick"],
         level: "proficient",
-        proven_level: "proficient",
-        manual_status: "auto",
-        self_assessed: false,
+        provenLevel: "proficient",
+        manualStatus: "auto",
+        selfAssessed: false,
         inferred: false,
-        recommended_next: false,
+        recommendedNext: false,
         proficiency: 100,
-        proficiency_source: "sheet",
+        proficiencySource: "sheet",
         solves: 14,
-        max_difficulty: 4,
-        bound_sections: [
+        maxDifficulty: 4,
+        boundSections: [
           {
-            sheet_id: "builtin:sfoi-luogu",
-            sheet_name: { zh: "SFOI 洛谷综合题单", en: "SFOI Luogu Problem Sheet" },
-            section_id: "ds-bit",
-            section_name: { zh: "树状数组", en: "Fenwick Tree" },
-            total_items: 2,
-            solved_items: 1,
-            required_items: 2,
-            solved_required_items: 1,
+            sheetId: "builtin:sfoi-luogu",
+            sheetName: { zh: "SFOI 洛谷综合题单", en: "SFOI Luogu Problem Sheet" },
+            sectionId: "ds-bit",
+            sectionName: { zh: "树状数组", en: "Fenwick Tree" },
+            totalItems: 2,
+            solvedItems: 1,
+            requiredItems: 2,
+            solvedRequiredItems: 1,
           },
         ],
-        verified_snippets: [{ slug: "fenwick-tree", title: "Fenwick Tree", verified_at: 1732500000 }],
-        recent_problems: [
+        verifiedSnippets: [{ slug: "fenwick-tree", title: "Fenwick Tree", verifiedAt: 1732500000 }],
+        recentProblems: [
           {
             platform: "codeforces",
-            problem_key: "1900A",
+            problemKey: "1900A",
             title: "Fenwick Range",
             url: null,
             rating: 2100,
-            solved_at: 1732500000,
-            solved_date: "2026-11-20",
-            library_problem_id: "cf-1900a",
-            has_editorial: true,
+            solvedAt: 1732500000,
+            solvedDate: "2026-11-20",
+            libraryProblemId: "cf-1900a",
+            hasEditorial: true,
           },
         ],
-        next_level_gap: null,
+        nextLevelGap: null,
       },
       {
         id: "segtree",
@@ -389,19 +390,19 @@ function makeSampleProgression(): TrainingProgression {
         prereqs: ["bit"],
         tags: ["data structures", "segtree"],
         level: "familiar",
-        proven_level: "familiar",
-        manual_status: "auto",
-        self_assessed: false,
+        provenLevel: "familiar",
+        manualStatus: "auto",
+        selfAssessed: false,
         inferred: false,
-        recommended_next: false,
+        recommendedNext: false,
         proficiency: 60,
-        proficiency_source: "tags",
+        proficiencySource: "tags",
         solves: 6,
-        max_difficulty: 4,
-        bound_sections: [],
-        verified_snippets: [],
-        recent_problems: [],
-        next_level_gap: { target_level: "proficient", proficiency_needed: 25, required_items_remaining: 0 },
+        maxDifficulty: 4,
+        boundSections: [],
+        verifiedSnippets: [],
+        recentProblems: [],
+        nextLevelGap: { targetLevel: "proficient", proficiencyNeeded: 25, requiredItemsRemaining: 0 },
       },
       {
         id: "hjt",
@@ -411,19 +412,19 @@ function makeSampleProgression(): TrainingProgression {
         prereqs: ["segtree"],
         tags: ["hjt", "persistent-segtree"],
         level: "untouched",
-        proven_level: "untouched",
-        manual_status: "auto",
-        self_assessed: false,
+        provenLevel: "untouched",
+        manualStatus: "auto",
+        selfAssessed: false,
         inferred: false,
-        recommended_next: true,
+        recommendedNext: true,
         proficiency: 0,
-        proficiency_source: "none",
+        proficiencySource: "none",
         solves: 0,
-        max_difficulty: null,
-        bound_sections: [],
-        verified_snippets: [],
-        recent_problems: [],
-        next_level_gap: { target_level: "novice", proficiency_needed: 1, required_items_remaining: 1 },
+        maxDifficulty: null,
+        boundSections: [],
+        verifiedSnippets: [],
+        recentProblems: [],
+        nextLevelGap: { targetLevel: "novice", proficiencyNeeded: 1, requiredItemsRemaining: 1 },
       },
       {
         id: "graph-traversal",
@@ -433,34 +434,34 @@ function makeSampleProgression(): TrainingProgression {
         prereqs: ["bit"],
         tags: ["graphs"],
         level: "untouched",
-        proven_level: "untouched",
-        manual_status: "auto",
-        self_assessed: false,
+        provenLevel: "untouched",
+        manualStatus: "auto",
+        selfAssessed: false,
         inferred: false,
-        recommended_next: true,
+        recommendedNext: true,
         proficiency: 0,
-        proficiency_source: "none",
+        proficiencySource: "none",
         solves: 0,
-        max_difficulty: null,
-        bound_sections: [],
-        verified_snippets: [],
-        recent_problems: [],
-        next_level_gap: { target_level: "novice", proficiency_needed: 1, required_items_remaining: 1 },
+        maxDifficulty: null,
+        boundSections: [],
+        verifiedSnippets: [],
+        recentProblems: [],
+        nextLevelGap: { targetLevel: "novice", proficiencyNeeded: 1, requiredItemsRemaining: 1 },
       },
     ],
-    recommended_next_ids: ["hjt", "graph-traversal"],
-    recommended_problems: [
+    recommendedNextIds: ["hjt", "graph-traversal"],
+    recommendedProblems: [
       {
-        domain_id: "ds",
-        sheet_id: "builtin:sfoi-luogu",
-        sheet_name: { zh: "SFOI 洛谷综合题单", en: "SFOI Luogu Problem Sheet" },
-        section_id: "ds-bit",
-        section_name: { zh: "树状数组", en: "Fenwick Tree" },
-        node_id: "bit",
-        node_name: { zh: "树状数组", en: "Fenwick Tree" },
+        domainId: "ds",
+        sheetId: "builtin:sfoi-luogu",
+        sheetName: { zh: "SFOI 洛谷综合题单", en: "SFOI Luogu Problem Sheet" },
+        sectionId: "ds-bit",
+        sectionName: { zh: "树状数组", en: "Fenwick Tree" },
+        nodeId: "bit",
+        nodeName: { zh: "树状数组", en: "Fenwick Tree" },
         platform: "luogu",
-        problem_key: "P3374",
-        problem_id: null,
+        problemKey: "P3374",
+        problemId: null,
         title: "树状数组 1",
         url: "https://www.luogu.com.cn/problem/P3374",
         required: true,
@@ -475,13 +476,13 @@ function makeSampleProgression(): TrainingProgression {
         name: { zh: "SFOI 洛谷综合题单", en: "SFOI Luogu Problem Sheet" },
         description: { zh: "改编自 StudyingFather 洛谷综合题单", en: "Adapted from StudyingFather Luogu Problem List" },
         source: "builtin",
-        plugin_id: null,
+        pluginId: null,
         editable: false,
         attribution: {
           author: "StudyingFather",
           license: "CC BY-SA 4.0 + SATA",
-          source_url: "https://github.com/SFOI-Team/luogu-problem-list",
-          homepage_url: "https://studyingfather.com/archives/841",
+          sourceUrl: "https://github.com/SFOI-Team/luogu-problem-list",
+          homepageUrl: "https://studyingfather.com/archives/841",
           notice: null,
         },
         sections: [
@@ -489,67 +490,67 @@ function makeSampleProgression(): TrainingProgression {
             id: "ds-bit",
             name: { zh: "树状数组", en: "Fenwick Tree" },
             description: null,
-            skill_nodes: ["bit"],
+            skillNodes: ["bit"],
             items: [
               {
                 platform: "luogu",
-                problem_key: "P3374",
-                problem_id: null,
+                problemKey: "P3374",
+                problemId: null,
                 title: "树状数组 1",
                 url: "https://www.luogu.com.cn/problem/P3374",
                 rating: null,
                 required: true,
                 note: { zh: "单点修改区间查询", en: "Point update, range sum" },
                 solved: false,
-                solved_by_oj: false,
-                solved_at: null,
-                solved_date: null,
-                library_problem_id: null,
-                has_editorial: false,
+                solvedByOj: false,
+                solvedAt: null,
+                solvedDate: null,
+                libraryProblemId: null,
+                hasEditorial: false,
               },
               {
                 platform: "luogu",
-                problem_key: "P3368",
-                problem_id: null,
+                problemKey: "P3368",
+                problemId: null,
                 title: "P3368 树状数组 2",
                 url: "https://www.luogu.com.cn/problem/P3368",
                 rating: null,
                 required: true,
                 note: null,
                 solved: true,
-                solved_by_oj: true,
-                solved_at: 1732500000,
-                solved_date: "2026-11-20",
-                library_problem_id: null,
-                has_editorial: false,
+                solvedByOj: true,
+                solvedAt: 1732500000,
+                solvedDate: "2026-11-20",
+                libraryProblemId: null,
+                hasEditorial: false,
               },
             ],
-            total_items: 2,
-            solved_items: 1,
-            required_items: 2,
-            solved_required_items: 1,
-            optional_items: 0,
-            solved_optional_items: 0,
+            totalItems: 2,
+            solvedItems: 1,
+            requiredItems: 2,
+            solvedRequiredItems: 1,
+            optionalItems: 0,
+            solvedOptionalItems: 0,
             completed: false,
             proficiency: 50,
           },
         ],
-        total_sections: 1,
-        completed_sections: 0,
-        total_items: 2,
-        solved_items: 1,
-        required_items: 2,
-        solved_required_items: 1,
+        totalSections: 1,
+        completedSections: 0,
+        totalItems: 2,
+        solvedItems: 1,
+        requiredItems: 2,
+        solvedRequiredItems: 1,
         completed: false,
       },
     ],
-    achievement_summary: {
-      total_count: 3,
-      unlocked_count: 1,
-      earned_tiers: 2,
-      total_tiers: 6,
-      unread_count: 1,
-      latest_unlocked_id: "ac-volume",
+    achievementSummary: {
+      totalCount: 3,
+      unlockedCount: 1,
+      earnedTiers: 2,
+      totalTiers: 6,
+      unreadCount: 1,
+      latestUnlockedId: "ac-volume",
     },
     achievements: [
       {
@@ -558,20 +559,20 @@ function makeSampleProgression(): TrainingProgression {
         description: { zh: "累计做出 500 道题", en: "Solve 500 problems" },
         icon: "trophy",
         kind: "tiered",
-        hidden_hint: "",
+        hiddenHint: "",
         unit: { zh: "题", en: "solved" },
         tiers: [50, 200, 500, 1000],
-        display_tier: 2,
-        current_tier: 2,
-        max_tier: 4,
+        displayTier: 2,
+        currentTier: 2,
+        maxTier: 4,
         unlocked: true,
-        is_new: true,
-        current_value: 240,
-        next_threshold: 500,
-        unlocked_at: 1732500000,
-        unlocked_date: "2026-11-20",
-        trigger_label: null,
-        tier_unlocks: [],
+        isNew: true,
+        currentValue: 240,
+        nextThreshold: 500,
+        unlockedAt: 1732500000,
+        unlockedDate: "2026-11-20",
+        triggerLabel: null,
+        tierUnlocks: [],
       },
       {
         id: "one-shot-2000",
@@ -579,20 +580,20 @@ function makeSampleProgression(): TrainingProgression {
         description: { zh: "单发直接 AC 一道 ≥2000 题", en: "First-try AC on a ≥2000 problem" },
         icon: "zap",
         kind: "highlight",
-        hidden_hint: "",
+        hiddenHint: "",
         unit: "",
         tiers: [1],
-        display_tier: 4,
-        current_tier: 0,
-        max_tier: 1,
+        displayTier: 4,
+        currentTier: 0,
+        maxTier: 1,
         unlocked: false,
-        is_new: false,
-        current_value: 0,
-        next_threshold: 1,
-        unlocked_at: null,
-        unlocked_date: null,
-        trigger_label: null,
-        tier_unlocks: [],
+        isNew: false,
+        currentValue: 0,
+        nextThreshold: 1,
+        unlockedAt: null,
+        unlockedDate: null,
+        triggerLabel: null,
+        tierUnlocks: [],
       },
       {
         id: "midnight-ac",
@@ -600,37 +601,37 @@ function makeSampleProgression(): TrainingProgression {
         description: { zh: "凌晨 01:00–05:00 AC 一道 ≥1800 题", en: "AC a ≥1800 problem between 01:00 and 05:00" },
         icon: "moon",
         kind: "hidden",
-        hidden_hint: { zh: "在沉默的凌晨完成一次通过提交", en: "Complete an AC in the quiet hours" },
+        hiddenHint: { zh: "在沉默的凌晨完成一次通过提交", en: "Complete an AC in the quiet hours" },
         unit: "",
         tiers: [1],
-        display_tier: 4,
-        current_tier: 0,
-        max_tier: 1,
+        displayTier: 4,
+        currentTier: 0,
+        maxTier: 1,
         unlocked: false,
-        is_new: false,
-        current_value: 0,
-        next_threshold: 1,
-        unlocked_at: null,
-        unlocked_date: null,
-        trigger_label: null,
-        tier_unlocks: [],
+        isNew: false,
+        currentValue: 0,
+        nextThreshold: 1,
+        unlockedAt: null,
+        unlockedDate: null,
+        triggerLabel: null,
+        tierUnlocks: [],
       },
     ],
-    newly_unlocked: [
+    newlyUnlocked: [
       {
         id: "ac-volume",
         title: { zh: "千题之路", en: "Road to 1000" },
         tier: 2,
-        display_tier: 2,
+        displayTier: 2,
         kind: "tiered",
-        trigger_label: null,
+        triggerLabel: null,
       },
     ],
   };
 }
 
 function makeEmptyPractice(): PracticeView {
-  return { vp_groups: [], contest_groups: [], loose: [], done: [] };
+  return { vpGroups: [], contestGroups: [], loose: [], done: [] };
 }
 
 type Deferred<T> = {
@@ -649,29 +650,27 @@ function createDeferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-type NativeReport = { ok: boolean; reportJson?: string | null; error?: string | null; code?: string | null };
-
 function AsyncStatesHarness() {
   const dashCalls = signal(0);
   const pracCalls = signal(0);
-  const dashQueue: Deferred<NativeReport>[] = [];
-  const pracQueue: Deferred<NativeReport>[] = [];
+  const dashQueue: Deferred<TrainingDashboardResultJs>[] = [];
+  const pracQueue: Deferred<TrainingPracticeResultJs>[] = [];
 
   const origDash = preview.trainingDashboardAsync;
   const origPrac = preview.trainingPracticeAsync;
   dismissToast();
 
-  (preview as unknown as { trainingDashboardAsync: (win: unknown, year: unknown, minDiff: unknown) => Promise<NativeReport> }).trainingDashboardAsync = (_win, year) => {
+  (preview as unknown as { trainingDashboardAsync: (win: unknown, year: unknown, minDiff: unknown) => Promise<TrainingDashboardResultJs> }).trainingDashboardAsync = (_win, year) => {
     if (year != null) {
-      return Promise.resolve({ ok: true, reportJson: null });
+      return Promise.resolve({ ok: true, dashboard: null });
     }
-    const d = createDeferred<NativeReport>();
+    const d = createDeferred<TrainingDashboardResultJs>();
     dashQueue.push(d);
     dashCalls.set(dashCalls() + 1);
     return d.promise;
   };
-  (preview as unknown as { trainingPracticeAsync: (...args: unknown[]) => Promise<NativeReport> }).trainingPracticeAsync = () => {
-    const d = createDeferred<NativeReport>();
+  (preview as unknown as { trainingPracticeAsync: (...args: unknown[]) => Promise<TrainingPracticeResultJs> }).trainingPracticeAsync = () => {
+    const d = createDeferred<TrainingPracticeResultJs>();
     pracQueue.push(d);
     pracCalls.set(pracCalls() + 1);
     return d.promise;
@@ -701,24 +700,24 @@ function AsyncStatesHarness() {
         <Text testID="harness-toast-details" style={{ fontSize: FONT_SIZE.micro }} class="text-foreground">
           {currentToast()?.details ?? ""}
         </Text>
-        <View testID="harness-dash-resolve-populated" onPress={() => latestDash()?.resolve({ ok: true, reportJson: JSON.stringify(makeSampleDashboard()) })}><Text style={{ fontSize: FONT_SIZE.micro }}>dp</Text></View>
+        <View testID="harness-dash-resolve-populated" onPress={() => latestDash()?.resolve({ ok: true, dashboard: makeSampleDashboard() })}><Text style={{ fontSize: FONT_SIZE.micro }}>dp</Text></View>
         <View testID="harness-dash-resolve-777" onPress={() => {
           const d = makeSampleDashboard();
-          latestDash()?.resolve({ ok: true, reportJson: JSON.stringify({ ...d, kpi: { ...d.kpi, total_ac: 777 } }) });
+          latestDash()?.resolve({ ok: true, dashboard: { ...d, kpi: { ...d.kpi, totalAc: 777 } } });
         }}><Text style={{ fontSize: FONT_SIZE.micro }}>d777</Text></View>
         <View testID="harness-dash-resolve-first-111" onPress={() => {
           const d = makeSampleDashboard();
-          dashQueue[dashQueue.length - 2]?.resolve({ ok: true, reportJson: JSON.stringify({ ...d, kpi: { ...d.kpi, total_ac: 111 } }) });
+          dashQueue[dashQueue.length - 2]?.resolve({ ok: true, dashboard: { ...d, kpi: { ...d.kpi, totalAc: 111 } } });
         }}><Text style={{ fontSize: FONT_SIZE.micro }}>d111</Text></View>
         <View testID="harness-dash-reject-prev" onPress={() => dashQueue[dashQueue.length - 2]?.reject(new Error("stale failure"))}><Text style={{ fontSize: FONT_SIZE.micro }}>drp</Text></View>
-        <View testID="harness-dash-resolve-empty" onPress={() => latestDash()?.resolve({ ok: true, reportJson: JSON.stringify(makeEmptyDashboard()) })}><Text style={{ fontSize: FONT_SIZE.micro }}>de</Text></View>
+        <View testID="harness-dash-resolve-empty" onPress={() => latestDash()?.resolve({ ok: true, dashboard: makeEmptyDashboard() })}><Text style={{ fontSize: FONT_SIZE.micro }}>de</Text></View>
         <View testID="harness-dash-fail-ok" onPress={() => latestDash()?.resolve({ ok: false, code: "io", error: "db locked" })}><Text style={{ fontSize: FONT_SIZE.micro }}>df</Text></View>
-        <View testID="harness-dash-missing-json" onPress={() => latestDash()?.resolve({ ok: true, reportJson: null })}><Text style={{ fontSize: FONT_SIZE.micro }}>dm</Text></View>
+        <View testID="harness-dash-missing-json" onPress={() => latestDash()?.resolve({ ok: true, dashboard: null })}><Text style={{ fontSize: FONT_SIZE.micro }}>dm</Text></View>
         <View testID="harness-dash-reject" onPress={() => latestDash()?.reject(new Error("sync db timeout"))}><Text style={{ fontSize: FONT_SIZE.micro }}>dr</Text></View>
-        <View testID="harness-prac-resolve-populated" onPress={() => latestPrac()?.resolve({ ok: true, reportJson: JSON.stringify(makeSamplePractice()) })}><Text style={{ fontSize: FONT_SIZE.micro }}>pp</Text></View>
-        <View testID="harness-prac-resolve-empty" onPress={() => latestPrac()?.resolve({ ok: true, reportJson: JSON.stringify(makeEmptyPractice()) })}><Text style={{ fontSize: FONT_SIZE.micro }}>pe</Text></View>
+        <View testID="harness-prac-resolve-populated" onPress={() => latestPrac()?.resolve({ ok: true, view: makeSamplePractice() })}><Text style={{ fontSize: FONT_SIZE.micro }}>pp</Text></View>
+        <View testID="harness-prac-resolve-empty" onPress={() => latestPrac()?.resolve({ ok: true, view: makeEmptyPractice() })}><Text style={{ fontSize: FONT_SIZE.micro }}>pe</Text></View>
         <View testID="harness-prac-fail-ok" onPress={() => latestPrac()?.resolve({ ok: false, error: "sync conflict" })}><Text style={{ fontSize: FONT_SIZE.micro }}>pf</Text></View>
-        <View testID="harness-prac-missing-json" onPress={() => latestPrac()?.resolve({ ok: true, reportJson: null })}><Text style={{ fontSize: FONT_SIZE.micro }}>pm</Text></View>
+        <View testID="harness-prac-missing-json" onPress={() => latestPrac()?.resolve({ ok: true, view: null })}><Text style={{ fontSize: FONT_SIZE.micro }}>pm</Text></View>
         <View testID="harness-prac-reject" onPress={() => latestPrac()?.reject(new Error("workspace unavailable"))}><Text style={{ fontSize: FONT_SIZE.micro }}>pr</Text></View>
         <View testID="harness-prac-reload" onPress={() => practiceRevision.set(practiceRevision() + 1)}><Text style={{ fontSize: FONT_SIZE.micro }}>prel</Text></View>
       </View>
@@ -777,23 +776,22 @@ function TrainingTestHarness() {
                   ...cur,
                   loose: cur.loose.map(rate),
                   done: cur.done.map(rate),
-                  vp_groups: cur.vp_groups.map((g) => ({ ...g, problems: g.problems.map(rate) })),
+                  vpGroups: cur.vpGroups.map((g) => ({ ...g, problems: g.problems.map(rate) })),
                 });
               }
               return { ok: true };
             }}
-            editPracticeGroups={(json) => {
-              const req = JSON.parse(json) as { op: string; name?: string | null; keys?: string[] };
+            editPracticeGroups={(req) => {
               practiceCalls.set([...practiceCalls(), `group:${req.op}:${req.name ?? ""}:${(req.keys ?? []).join(",")}`]);
               const cur = livePractice();
-              let groups = [...(cur?.custom_groups ?? [])];
+              let groups = [...(cur?.customGroups ?? [])];
               if (req.op === "create") groups = [...groups, { name: req.name ?? "", keys: [] }];
               if (req.op === "move") {
                 const keys = (req.keys ?? []).map((k) => k.toLowerCase());
                 groups = groups.map((g) => ({ ...g, keys: [...g.keys.filter((k) => !keys.includes(k)), ...(g.name === req.name ? keys : [])] }));
               }
-              if (cur) livePractice.set({ ...cur, custom_groups: groups });
-              return { ok: true, reportJson: JSON.stringify({ groups }) };
+              if (cur) livePractice.set({ ...cur, customGroups: groups });
+              return { ok: true, groups };
             }}
             bindContest={(contestId, url) => {
               practiceCalls.set([...practiceCalls(), `bind:${contestId}=${url}`]);
@@ -820,8 +818,8 @@ function TrainingTestHarness() {
             onOpenProblem={(id, opts) => {
               openedRecord.set(`${id}:${opts?.initialTab ?? ""}`);
             }}
-            submitManualLog={(reqJson) => {
-              submittedManualLog.set(reqJson);
+            submitManualLog={(req) => {
+              submittedManualLog.set(JSON.stringify(req));
               return { ok: true, libraryProblemId: null, error: null };
             }}
             fetchDashboard={() => makeEmptyDashboard()}
@@ -847,20 +845,20 @@ function TrainingTestHarness() {
                 bridgeCalls.set([...bridgeCalls(), `sync:${w ?? "null"}:${y ?? "null"}`]);
                 return {
                   ok: true,
-                  reportJson: JSON.stringify({
+                  dashboard: {
                     ...makeSampleDashboard(),
                     window: (w as TimeWindow) ?? "all",
-                  }),
+                  },
                 };
               },
               trainingDashboardAsync: async (w, y) => {
                 bridgeCalls.set([...bridgeCalls(), `async:${w ?? "null"}:${y ?? "null"}`]);
                 return {
                   ok: true,
-                  reportJson: JSON.stringify({
+                  dashboard: {
                     ...makeSampleDashboard(),
                     window: (w as TimeWindow) ?? "all",
-                  }),
+                  },
                 };
               },
             }}
@@ -884,10 +882,10 @@ function TrainingTestHarness() {
                 bridgeCalls.set([...bridgeCalls(), `sync:${w ?? "null"}:${y ?? "null"}`]);
                 return {
                   ok: true,
-                  reportJson: JSON.stringify({
+                  dashboard: {
                     ...makeSampleDashboard(),
                     window: (w as TimeWindow) ?? "all",
-                  }),
+                  },
                 };
               },
             }}
@@ -925,9 +923,9 @@ function TrainingTestHarness() {
               markedSeenCount.set(markedSeenCount() + 1);
               liveProgression = {
                 ...liveProgression,
-                achievement_summary: { ...liveProgression.achievement_summary, unread_count: 0 },
-                achievements: liveProgression.achievements.map((a) => ({ ...a, is_new: false })),
-                newly_unlocked: [],
+                achievementSummary: { ...liveProgression.achievementSummary, unreadCount: 0 },
+                achievements: liveProgression.achievements.map((a) => ({ ...a, isNew: false })),
+                newlyUnlocked: [],
               };
               return true;
             }}
@@ -938,14 +936,14 @@ function TrainingTestHarness() {
             fetchContests={() => [
               {
                 platform: "codeforces",
-                contest_id: "2077",
+                contestId: "2077",
                 name: "Codeforces Round 2077 (Div. 2)",
-                start_time: Math.floor(Date.now() / 1000) + 86400,
-                duration_sec: 7200,
-                end_time: Math.floor(Date.now() / 1000) + 86400 + 7200,
+                startTime: Math.floor(Date.now() / 1000) + 86400,
+                durationSec: 7200,
+                endTime: Math.floor(Date.now() / 1000) + 86400 + 7200,
                 status: "upcoming",
                 url: null,
-                updated_at: "2026-12-03T00:00:00Z",
+                updatedAt: "2026-12-03T00:00:00Z",
               },
             ]}
             fetchSubmissions={() => makeSampleSubmissions()}
@@ -960,25 +958,25 @@ function TrainingTestHarness() {
             fetchContests={() => [
               {
                 platform: "codeforces",
-                contest_id: "2077",
+                contestId: "2077",
                 name: "Codeforces Round 2077 (Div. 2)",
-                start_time: Math.floor(Date.now() / 1000) + 86400,
-                duration_sec: 7200,
-                end_time: Math.floor(Date.now() / 1000) + 86400 + 7200,
+                startTime: Math.floor(Date.now() / 1000) + 86400,
+                durationSec: 7200,
+                endTime: Math.floor(Date.now() / 1000) + 86400 + 7200,
                 status: "upcoming",
                 url: null,
-                updated_at: "2026-12-03T00:00:00Z",
+                updatedAt: "2026-12-03T00:00:00Z",
               },
               {
                 platform: "atcoder",
-                contest_id: "abc400",
+                contestId: "abc400",
                 name: "AtCoder Beginner Contest 400",
-                start_time: Math.floor(Date.now() / 1000) + 2 * 86400,
-                duration_sec: 6000,
-                end_time: Math.floor(Date.now() / 1000) + 2 * 86400 + 6000,
+                startTime: Math.floor(Date.now() / 1000) + 2 * 86400,
+                durationSec: 6000,
+                endTime: Math.floor(Date.now() / 1000) + 2 * 86400 + 6000,
                 status: "upcoming",
                 url: null,
-                updated_at: "2026-12-03T00:00:00Z",
+                updatedAt: "2026-12-03T00:00:00Z",
               },
             ]}
           />
@@ -1026,16 +1024,16 @@ function TrainingTestHarness() {
             status: "ready",
             data: {
               ...makeSampleDashboard(),
-              has_local_records: true,
-              local_solved_count: 3,
+              hasLocalRecords: true,
+              localSolvedCount: 3,
               accounts: [],
-              rating_series: [],
+              ratingSeries: [],
               kpi: {
                 ...makeSampleDashboard().kpi,
-                total_ac: 3,
-                total_submissions: 3,
-                window_ac: 3,
-                window_submissions: 3,
+                totalAc: 3,
+                totalSubmissions: 3,
+                windowAc: 3,
+                windowSubmissions: 3,
               },
             },
           }}
@@ -1052,17 +1050,17 @@ function TrainingTestHarness() {
             status: "ready",
             data: {
               ...makeSampleDashboard(),
-              has_local_records: false,
-              local_solved_count: 0,
+              hasLocalRecords: false,
+              localSolvedCount: 0,
               accounts: [],
               kpi: {
                 ...makeSampleDashboard().kpi,
-                total_submissions: 0,
-                total_ac: 0,
-                window_ac: 0,
-                window_submissions: 0,
+                totalSubmissions: 0,
+                totalAc: 0,
+                windowAc: 0,
+                windowSubmissions: 0,
               },
-              rating_series: [],
+              ratingSeries: [],
             },
           }}
           ojSources={[
@@ -1085,19 +1083,19 @@ function TrainingTestHarness() {
         {(() => {
           setOjPlatformsMetadata([
             {
-              plugin_id: "luogu",
+              pluginId: "luogu",
               name: "洛谷",
               enabled: true,
               difficulty: {
                 kind: "tiers",
                 tiers: [
-                  { value: 1, label: "入门", label_en: "Beginner", color: "#fe4c61" },
-                  { value: 5, label: "提高+/省选-", label_en: "Medium+/Provincial-", color: "#3498db" },
+                  { value: 1, label: "入门", labelEn: "Beginner", color: "#fe4c61" },
+                  { value: 5, label: "提高+/省选-", labelEn: "Medium+/Provincial-", color: "#3498db" },
                 ],
               },
               oj: {
-                handle_placeholder: "输入 UID、用户名或主页链接",
-                handle_placeholder_en: "Enter UID, username or profile URL",
+                handlePlaceholder: "输入 UID、用户名或主页链接",
+                handlePlaceholderEn: "Enter UID, username or profile URL",
               },
             },
           ]);

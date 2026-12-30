@@ -61,20 +61,20 @@ describe("笔记 link helpers", () => {
     setNotesBridgeOverride({
       trainingPractice: () => ({
         ok: true,
-        reportJson: JSON.stringify({
-          vp_groups: [],
+        view: {
+          vpGroups: [],
           loose: [
             {
               key: "codeforces:1900E",
               platform: "codeforces",
-              problem_key: "1900E",
+              problemKey: "1900E",
               status: "todo",
-              added_at: 1,
-              updated_at: 1,
+              addedAt: 1,
+              updatedAt: 1,
             },
           ],
           done: [],
-        }),
+        },
       }),
     });
     expect(

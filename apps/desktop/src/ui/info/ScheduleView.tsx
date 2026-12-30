@@ -47,7 +47,7 @@ import {
 export function loadContestCalendar(platform: string | null, includeFinished: boolean): ContestCalendarItem[] {
   try {
     const res = preview.trainingContests(platform, includeFinished);
-    if (res.ok && res.reportJson) return JSON.parse(res.reportJson) as ContestCalendarItem[];
+    if (res.ok && res.contests) return res.contests;
   } catch {
     // Headless tests have no native sync DB.
   }
@@ -293,7 +293,7 @@ export function ScheduleView(props: {
                           const plat = () => schedulePlatformBadge(item().platform);
                           const isUpcoming = () => item().status === "upcoming";
                           const isRunning = () => item().status === "running";
-                          const urgent = () => isUpcoming() && item().start_time - nowSec() < 86400;
+                          const urgent = () => isUpcoming() && item().startTime - nowSec() < 86400;
 
                           return (
                             <View>
@@ -301,7 +301,7 @@ export function ScheduleView(props: {
                                 <View style={{ height: 1 }} class="bg-border/60" />
                               </If>
                               <View
-                                testID={`contest-row-${item().platform}-${item().contest_id}`}
+                                testID={`contest-row-${item().platform}-${item().contestId}`}
                                 onPress={item().url ? () => openContestUrl(item().url) : undefined}
                                 onMouseEnter={() => hoveredKey.set(rowKey())}
                                 onMouseLeave={() => {
@@ -320,7 +320,7 @@ export function ScheduleView(props: {
                               >
                                 {/* Left: fixed-width monospace timestamp (NO tabular-nums on MONO) */}
                                 <Text
-                                  testID={`contest-time-${item().platform}-${item().contest_id}`}
+                                  testID={`contest-time-${item().platform}-${item().contestId}`}
                                   style={{
                                     width: isEn() ? 132 : 126,
                                     flexShrink: 0,
@@ -332,7 +332,7 @@ export function ScheduleView(props: {
                                   }}
                                   class="text-secondary-foreground"
                                 >
-                                  {formatScheduleDateTime(item().start_time, isEn())}
+                                  {formatScheduleDateTime(item().startTime, isEn())}
                                 </Text>
 
                                 {/* Platform: short label in secondary text, no colored dot (V3 / S11) */}
@@ -380,7 +380,7 @@ export function ScheduleView(props: {
                                     }}
                                     class="text-secondary-foreground"
                                   >
-                                    {formatDuration(item().duration_sec, isEn())}
+                                    {formatDuration(item().durationSec, isEn())}
                                   </Text>
                                 </View>
 
@@ -388,7 +388,7 @@ export function ScheduleView(props: {
                                 <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0 }}>
                                   <If when={isUpcoming() && (isHovered() || isArmed())}>
                                     <View
-                                      testID={`contest-remind-${item().platform}-${item().contest_id}`}
+                                      testID={`contest-remind-${item().platform}-${item().contestId}`}
                                       onPress={() => handleReminderToggle(item())}
                                       tooltip={tip(
                                         isArmed()
@@ -415,7 +415,7 @@ export function ScheduleView(props: {
                                   </If>
                                   <If when={Boolean(item().url) && isHovered()}>
                                     <IconBtn
-                                      testID={`contest-open-${item().platform}-${item().contest_id}`}
+                                      testID={`contest-open-${item().platform}-${item().contestId}`}
                                       size="sm"
                                       icon="externalLink"
                                       tone="muted-foreground"
@@ -429,7 +429,7 @@ export function ScheduleView(props: {
                                 <View style={{ minWidth: 84, alignItems: "flex-end", justifyContent: "center", flexShrink: 0 }}>
                                   <If when={isRunning()}>
                                     <Text
-                                      testID={`contest-countdown-${item().platform}-${item().contest_id}`}
+                                      testID={`contest-countdown-${item().platform}-${item().contestId}`}
                                       style={{
                                         ...TYPE.caption,
                                         fontVariant: ["tabular-nums"],
@@ -438,12 +438,12 @@ export function ScheduleView(props: {
                                       }}
                                       class="text-secondary-foreground"
                                     >
-                                      {formatScheduleRunningRemaining(item().start_time + item().duration_sec, nowSec(), isEn())}
+                                      {formatScheduleRunningRemaining(item().startTime + item().durationSec, nowSec(), isEn())}
                                     </Text>
                                   </If>
                                   <If when={isUpcoming()}>
                                     <Text
-                                      testID={`contest-countdown-${item().platform}-${item().contest_id}`}
+                                      testID={`contest-countdown-${item().platform}-${item().contestId}`}
                                       style={{
                                         ...TYPE.caption,
                                         fontVariant: ["tabular-nums"],
@@ -453,7 +453,7 @@ export function ScheduleView(props: {
                                       }}
                                       class={urgent() ? "text-foreground" : "text-secondary-foreground"}
                                     >
-                                      {formatScheduleCountdown(item().start_time, nowSec(), isEn())}
+                                      {formatScheduleCountdown(item().startTime, nowSec(), isEn())}
                                     </Text>
                                   </If>
                                   <If when={!isRunning() && !isUpcoming()}>

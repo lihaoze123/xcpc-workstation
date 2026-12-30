@@ -272,9 +272,8 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
         limit: 50,
         offset: 0,
       });
-      if (!res.ok || !res.reportJson) return [];
-      const page = JSON.parse(res.reportJson) as { items?: SubmissionViewRow[] };
-      return page.items ?? [];
+      if (!res.ok || !res.page) return [];
+      return res.page.items ?? [];
     } catch {
       return [];
     }
@@ -748,7 +747,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                     }
                   >
                     <View style={{ gap: SPACE[2] }}>
-                      <Each of={submissions()} key={(s) => s.submission_id}>
+                      <Each of={submissions()} key={(s) => s.submissionId}>
                         {(s) => {
                           const tone = () => verdictTone(s().verdict);
                           return (
@@ -785,7 +784,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
                                 style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }}
                                 class="text-secondary-foreground"
                               >
-                                {s().submitted_at > 0 ? formatRelUnix(s().submitted_at, isEn()) : ""}
+                                {s().submittedAt > 0 ? formatRelUnix(s().submittedAt, isEn()) : ""}
                               </Text>
                             </View>
                           );

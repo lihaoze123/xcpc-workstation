@@ -197,35 +197,35 @@ describe("Phase 11C practice workbench helpers", () => {
   test("做题 entries: flat by activity by default; grouped only by the chosen mode", () => {
     systemLocale.set("zh-CN");
     languagePref.set("system");
-    const item = (key: string, platform: string, problem_key: string, at: number, status: PracticeLogItem["status"] = "todo"): PracticeLogItem => ({ key, platform, problem_key, status, added_at: at, updated_at: at });
+    const item = (key: string, platform: string, problemKey: string, at: number, status: PracticeLogItem["status"] = "todo"): PracticeLogItem => ({ key, platform, problemKey, status, addedAt: at, updatedAt: at });
     const view: PracticeView = {
-      vp_groups: [],
-      contest_groups: [
+      vpGroups: [],
+      contestGroups: [
         {
           key: "contest:atcoder:abc350",
           platform: "atcoder",
-          contest_id: "abc350",
+          contestId: "abc350",
           title: "AtCoder ABC350",
           done: 0,
           total: 2,
-          updated_at: 5,
+          updatedAt: 5,
           problems: [item("atcoder:abc350_f", "atcoder", "abc350_f", 5), item("atcoder:abc350_e", "atcoder", "abc350_e", 5)],
         },
       ],
       loose: [item("codeforces:1999a", "codeforces", "1999A", 3), item("luogu:p3374", "luogu", "P3374", 4), item("local:title:a+b", "local", "A+B", 1)],
       done: [item("codeforces:1999b", "codeforces", "1999B", 2, "ac")],
-      derived_contests: {
-        "codeforces:1999a": { key: "contest:codeforces:1999", platform: "codeforces", contest_id: "1999", title: "Codeforces Round 964" },
-        "codeforces:1999b": { key: "contest:codeforces:1999", platform: "codeforces", contest_id: "1999", title: "Codeforces Round 964" },
+      derivedContests: {
+        "codeforces:1999a": { key: "contest:codeforces:1999", platform: "codeforces", contestId: "1999", title: "Codeforces Round 964" },
+        "codeforces:1999b": { key: "contest:codeforces:1999", platform: "codeforces", contestId: "1999", title: "Codeforces Round 964" },
       },
-      custom_groups: [{ name: "数据结构", keys: ["luogu:p3374"] }],
+      customGroups: [{ name: "数据结构", keys: ["luogu:p3374"] }],
     };
     const all = practiceEntries(view, { sheetOf: (k) => (k === "luogu:p3374" ? "SFOI" : undefined) });
     expect(problemCode("atcoder", "abc350_f").code).toBe("AtCoder ABC350 F");
     expect(problemCode("codeforces", "2025D").code).toBe("CF 2025D");
     expect(indexInContest("abc350_f", "abc350")).toBe("F");
     const labels = { ungrouped: "未分组", noContest: "未加入比赛", unrated: "未评定", platformTitle: (p: string) => p };
-    const keys = (mode: PracticeGroupBy) => groupEntries(filterEntries(all, "todo"), mode, view.custom_groups ?? [], labels).map((s) => [s.title, s.entries.map((e) => e.key)]);
+    const keys = (mode: PracticeGroupBy) => groupEntries(filterEntries(all, "todo"), mode, view.customGroups ?? [], labels).map((s) => [s.title, s.entries.map((e) => e.key)]);
     // One received batch shares a timestamp: it reads in code order (E before F).
     expect(keys("none")).toEqual([["", ["atcoder:abc350_e", "atcoder:abc350_f", "luogu:p3374", "codeforces:1999a", "local:title:a+b"]]]);
     expect(keys("contest")).toEqual([
@@ -248,7 +248,7 @@ describe("Phase 11C practice workbench helpers", () => {
         { ...item("luogu:p3374", "luogu", "P3374", 4), difficulty: 2 },
         item("local:title:a+b", "local", "A+B", 1),
       ],
-      contest_groups: [],
+      contestGroups: [],
     });
     expect(groupEntries(rated, "difficulty", [], labels).map((sec) => [sec.title, sec.entries.map((e) => e.key)])).toEqual([
       ["简单", ["luogu:p3374"]],

@@ -40,8 +40,8 @@ export function shouldShowCompetitorOnboarding(input: OnboardingEligibilityInput
 export function hasAnyPracticeItems(practice: PracticeView | undefined): boolean {
   if (!practice) return false;
   return (
-    practice.vp_groups.length > 0 ||
-    (practice.contest_groups?.length ?? 0) > 0 ||
+    practice.vpGroups.length > 0 ||
+    (practice.contestGroups?.length ?? 0) > 0 ||
     practice.loose.length > 0 ||
     practice.done.length > 0
   );

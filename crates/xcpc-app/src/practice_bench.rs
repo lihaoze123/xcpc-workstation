@@ -1195,17 +1195,13 @@ impl State {
             practice_log_key(&entry.meta.problem_key)
         };
         if self.practice_ws().is_some() {
-            let mut req: serde_json::Value =
-                serde_json::from_str(&log_request_json(&entry.meta, "todo", true))
-                    .unwrap_or_default();
+            let mut req = log_request_js(&entry.meta, "todo", true);
             if entry.meta.platform == "local" {
                 // No platform key: 做题 then keys the record by its title.
-                if let Some(obj) = req.as_object_mut() {
-                    obj.remove("platform");
-                    obj.remove("problem_key");
-                }
+                req.platform = None;
+                req.problem_key = None;
             }
-            let res = self.training_log_record(&req.to_string());
+            let res = self.training_log_record(req);
             if !res.ok {
                 return err_json("training", res.error.unwrap_or_default());
             }
@@ -1759,7 +1755,7 @@ impl State {
             Ok(m) => m,
             Err(e) => return storage_err(e),
         };
-        let res = self.training_log_record(&log_request_json(&meta, normalized, false));
+        let res = self.training_log_record(log_request_js(&meta, normalized, false));
         if res.ok {
             ok_json(&serde_json::json!({ "log_key": practice_log_key(&meta.problem_key) }))
         } else {
@@ -1792,7 +1788,7 @@ impl State {
         {
             return;
         }
-        let _ = self.training_log_record(&log_request_json(meta, "attempted", false));
+        let _ = self.training_log_record(log_request_js(meta, "attempted", false));
     }
 
     /// Saves a Competitive Companion task and lists it in 做题 as 待补 (unless it has a status).
@@ -1810,25 +1806,18 @@ impl State {
         let entry = ingest_companion_task(&root, &config, task).map_err(|e| e.to_string())?;
         // Board / VP problems are tracked by their VP; record OJ problems only.
         if entry.meta.platform != "vp" && self.practice_ws().is_some() {
-            let mut req: serde_json::Value =
-                serde_json::from_str(&log_request_json(&entry.meta, "todo", true))
-                    .unwrap_or_default();
+            let mut req = log_request_js(&entry.meta, "todo", true);
             // A whole contest at once becomes one contest group, named as the extension sent it.
             if task.batch.as_ref().is_some_and(|b| b.size > 1)
                 && let Some(contest) = entry.meta.contest.as_deref()
-                && let Some(obj) = req.as_object_mut()
             {
-                obj.insert(
-                    "note".to_owned(),
-                    xcpc_domain::encode_contest_group_note(
-                        &entry.meta.platform,
-                        contest,
-                        task.group.trim(),
-                    )
-                    .into(),
-                );
+                req.note = Some(xcpc_domain::encode_contest_group_note(
+                    &entry.meta.platform,
+                    contest,
+                    task.group.trim(),
+                ));
             }
-            let _ = self.training_log_record(&req.to_string());
+            let _ = self.training_log_record(req);
         }
         self.session.revision.fetch_add(1, Ordering::AcqRel);
         Ok(CompanionProblem::from(&entry))
@@ -1933,8 +1922,20 @@ pub fn record_practice_todo(
     if workspace.is_read_only() {
         return Ok(());
     }
-    let req: xcpc_sync::ManualLogRequest =
-        serde_json::from_str(&log_request_json(meta, "todo", true)).map_err(|e| e.to_string())?;
+    let js_req = log_request_js(meta, "todo", true);
+    let req = xcpc_sync::ManualLogRequest {
+        problem_id: js_req.problem_id,
+        title: js_req.title,
+        url: js_req.url,
+        platform: js_req.platform,
+        problem_key: js_req.problem_key,
+        difficulty: None,
+        tags: js_req.tags,
+        status: xcpc_domain::TrainingLogStatus::Todo,
+        keep_existing: js_req.keep_existing,
+        at: js_req.at,
+        note: js_req.note,
+    };
     xcpc_sync::log_training_record(workspace, data_dir, None, &req)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -1961,25 +1962,30 @@ fn source_stamp(dir: &Path) -> String {
     format!("{mtime}:{}", md.len())
 }
 
-fn log_request_json(meta: &PracticeMeta, status: &str, keep_existing: bool) -> String {
-    let mut req = serde_json::json!({ "status": status });
-    if keep_existing {
-        req["keep_existing"] = true.into();
-    }
+fn log_request_js(
+    meta: &PracticeMeta,
+    status: &str,
+    keep_existing: bool,
+) -> crate::training_types::ManualLogRequestJs {
+    let mut req = crate::training_types::ManualLogRequestJs {
+        status: status.to_owned(),
+        keep_existing,
+        ..Default::default()
+    };
     if let Some(url) = meta.url.as_deref().filter(|u| !u.trim().is_empty()) {
-        req["url"] = url.into();
+        req.url = Some(url.to_owned());
     }
     if !meta.title.trim().is_empty() {
-        req["title"] = meta.title.trim().into();
+        req.title = Some(meta.title.trim().to_owned());
     }
     if meta.platform == "vp" {
         // `board:<contest>/<label>` is a board problem reference.
-        req["problem_id"] = practice_log_key(&meta.problem_key).into();
+        req.problem_id = Some(practice_log_key(&meta.problem_key));
     } else if let Some((platform, key)) = meta.problem_key.split_once(':') {
-        req["platform"] = platform.into();
-        req["problem_key"] = key.into();
+        req.platform = Some(platform.to_owned());
+        req.problem_key = Some(key.to_owned());
     }
-    req.to_string()
+    req
 }
 
 #[cfg(test)]

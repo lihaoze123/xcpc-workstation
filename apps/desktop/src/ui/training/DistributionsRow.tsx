@@ -72,7 +72,7 @@ export function TagDistributionCard(props: {
         <Scroll testID="training-tags-scroll" style={{ flex: 1, flexBasis: 0, minHeight: 0 }}>
           <View style={{ gap: SPACE[2] }}>
             <Each of={visible()} key={(x) => x.tag}>
-              {(x) => <TagRow testID={`training-tag-${x().tag}`} label={label(x().tag)} count={x().ac_count} onPress={() => props.onSelectTag(x().tag)} />}
+              {(x) => <TagRow testID={`training-tag-${x().tag}`} label={label(x().tag)} count={x().acCount} onPress={() => props.onSelectTag(x().tag)} />}
             </Each>
           </View>
         </Scroll>

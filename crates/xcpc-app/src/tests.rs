@@ -3767,21 +3767,20 @@ fn phase4b_training_dashboard_contests_submissions_and_ingest() {
     // 1. Dashboard query.
     let dash_res = preview.training_dashboard(Some("all".into()), Some(2025), Some(1600));
     assert!(dash_res.ok, "dashboard error: {:?}", dash_res.error);
-    let dash: JsonValue = dash_res.report_json.unwrap().parse().unwrap();
-    assert_eq!(dash["accounts"][0]["handle"], "alice");
-    assert_eq!(dash["accounts"][0]["rating"], 1950);
-    assert_eq!(dash["kpi"]["total_ac"], 1);
-    assert_eq!(dash["kpi"]["total_submissions"], 3);
-    assert_eq!(dash["rating_series"][0]["platform"], "codeforces");
-    assert_eq!(dash["rating_series"][0]["points"][0]["delta"], 60);
+    let dash = dash_res.dashboard.unwrap();
+    assert_eq!(dash.accounts[0].handle, "alice");
+    assert_eq!(dash.accounts[0].rating, Some(1950));
+    assert_eq!(dash.kpi.total_ac, 1);
+    assert_eq!(dash.kpi.total_submissions, 3);
+    assert_eq!(dash.rating_series[0].platform, "codeforces");
+    assert_eq!(dash.rating_series[0].points[0].delta, Some(60));
 
     // 2. Contests query.
     let contests_res = preview.training_contests(Some("codeforces".into()), false);
     assert!(contests_res.ok, "contests error: {:?}", contests_res.error);
-    let contests: JsonValue = contests_res.report_json.unwrap().parse().unwrap();
-    assert_eq!(contests.as_array().unwrap().len(), 1);
-    assert_eq!(contests[0]["contest_id"], "2100");
-    assert_eq!(contests[0]["status"], "upcoming");
+    assert_eq!(contests_res.contests.len(), 1);
+    assert_eq!(contests_res.contests[0].contest_id, "2100");
+    assert_eq!(contests_res.contests[0].status, "upcoming");
 
     // 3. Submissions query (by_problem + unsolved_only).
     let subs_res = preview.training_submissions(crate::TrainingSubmissionsQueryJs {
@@ -3790,15 +3789,110 @@ fn phase4b_training_dashboard_contests_submissions_and_ingest() {
         ..Default::default()
     });
     assert!(subs_res.ok, "submissions error: {:?}", subs_res.error);
-    let subs: JsonValue = subs_res.report_json.unwrap().parse().unwrap();
-    assert_eq!(subs["total"], 1);
-    assert_eq!(subs["items"][0]["problem_key"], "2000D");
-    assert!(subs["items"][0]["library_problem_id"].is_null());
+    let subs = subs_res.page.unwrap();
+    assert_eq!(subs.total, 1);
+    assert_eq!(subs.items[0].problem_key, "2000D");
+    assert!(subs.items[0].library_problem_id.is_none());
+
+    // 4. Recent official contests query returns authoritative RecentContestProblemJs fields.
+    let recent_res = preview.training_recent_official_contests(Some(5));
+    assert!(
+        recent_res.ok,
+        "recent official contests error: {:?}",
+        recent_res.error
+    );
+    assert_eq!(recent_res.contests.len(), 1);
+    let recent_c = &recent_res.contests[0];
+    assert_eq!(recent_c.contest_id, "2000");
+    let prob_d = recent_c
+        .unsolved_problems
+        .iter()
+        .find(|p| p.problem_key == "2000D")
+        .expect("2000D in recent official contest");
+    assert_eq!(prob_d.problem_index.as_deref(), Some("D"));
+    assert_eq!(prob_d.attempt_count, 1);
+    assert!(!prob_d.already_in_practice);
 
     // 5. External URL validation rejects non-http(s) schemes.
     let bad_url = Preview::open_external_url("javascript:alert(1)".into());
     assert!(!bad_url.ok);
     assert_eq!(bad_url.code.as_deref(), Some("invalid_url"));
+
+    // 6. Tier matching in Rust Core via AppController static methods.
+    let cf_diff = crate::DifficultySpecJs {
+        kind: "rating".into(),
+        tiers: vec![
+            crate::DifficultyTierSpecJs {
+                min: Some(800),
+                value: None,
+                label: "灰".into(),
+                label_en: Some("Newbie".into()),
+                color: "#808080".into(),
+            },
+            crate::DifficultyTierSpecJs {
+                min: Some(1600),
+                value: None,
+                label: "蓝".into(),
+                label_en: Some("Expert".into()),
+                color: "#0000ff".into(),
+            },
+        ],
+    };
+    let matched_diff = Preview::match_difficulty_tier(cf_diff.clone(), 1700).unwrap();
+    assert_eq!(matched_diff.label, "蓝");
+    assert_eq!(matched_diff.label_en.as_deref(), Some("Expert"));
+    let below_min = Preview::match_difficulty_tier(cf_diff, 500).unwrap();
+    assert_eq!(below_min.label, "灰");
+
+    let luogu_diff = crate::DifficultySpecJs {
+        kind: "tiers".into(),
+        tiers: vec![crate::DifficultyTierSpecJs {
+            min: None,
+            value: Some(1),
+            label: "入门".into(),
+            label_en: Some("Intro".into()),
+            color: "#fe4c61".into(),
+        }],
+    };
+    assert_eq!(
+        Preview::match_difficulty_tier(luogu_diff.clone(), 1)
+            .unwrap()
+            .label,
+        "入门"
+    );
+    assert!(Preview::match_difficulty_tier(luogu_diff, 99).is_none());
+
+    let cf_rating = crate::RatingSpecJs {
+        tiers: vec![
+            crate::RatingTierSpecJs {
+                min: 0,
+                label: "新手".into(),
+                label_en: Some("Newbie".into()),
+                color: "#808080".into(),
+            },
+            crate::RatingTierSpecJs {
+                min: 1900,
+                label: "紫名".into(),
+                label_en: Some("Candidate Master".into()),
+                color: "#aa00aa".into(),
+            },
+        ],
+    };
+    let matched_rating = Preview::match_rating_tier(cf_rating, 1950).unwrap();
+    assert_eq!(matched_rating.label_en.as_deref(), Some("Candidate Master"));
+
+    // 7. Platform display table and OJ platforms metadata return typed DTOs.
+    let table_res = preview.platform_display_table();
+    assert!(table_res.ok);
+    assert!(table_res.platforms.iter().any(|p| p.id == "codeforces"));
+    let meta_res = preview.oj_platforms_metadata();
+    assert!(meta_res.ok);
+    assert!(
+        meta_res
+            .platforms
+            .iter()
+            .any(|p| p.plugin_id == "codeforces")
+    );
 }
 
 #[test]
@@ -4251,8 +4345,7 @@ fn phase8_training_progression_skill_set_mark_seen_and_training_pack() {
     // 1. Initial progression: default 10-domain / 110-node tree, 43 achievements, first-init zero-bombardment.
     let res = preview.training_progression(None);
     assert!(res.ok, "training_progression failed: {:?}", res.error);
-    let prog: xcpc_sync::TrainingProgression =
-        serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap();
+    let prog = res.progression.unwrap();
     assert_eq!(
         prog.active_preset_id,
         xcpc_domain::BUILTIN_DEFAULT_PRESET_ID
@@ -4276,14 +4369,13 @@ fn phase8_training_progression_skill_set_mark_seen_and_training_pack() {
 
     let set_res = preview.training_skill_set("dsu".into(), "proficient".into());
     assert!(set_res.ok, "training_skill_set failed: {:?}", set_res.error);
-    let after_set: xcpc_sync::TrainingProgression =
-        serde_json::from_str(set_res.report_json.as_deref().unwrap()).unwrap();
+    let after_set = set_res.progression.unwrap();
     let dsu = after_set
         .nodes
         .iter()
         .find(|n| n.id == "dsu")
         .expect("dsu node");
-    assert_eq!(dsu.level, xcpc_domain::MasteryLevel::Proficient);
+    assert_eq!(dsu.level, "proficient");
     assert!(dsu.self_assessed);
     assert!(dir.0.join("training/skill-states.toml").is_file());
     let problem_toml_after =
@@ -4292,14 +4384,13 @@ fn phase8_training_progression_skill_set_mark_seen_and_training_pack() {
 
     let clear_res = preview.training_skill_set("dsu".into(), "auto".into());
     assert!(clear_res.ok);
-    let after_clear: xcpc_sync::TrainingProgression =
-        serde_json::from_str(clear_res.report_json.as_deref().unwrap()).unwrap();
+    let after_clear = clear_res.progression.unwrap();
     let dsu = after_clear
         .nodes
         .iter()
         .find(|n| n.id == "dsu")
         .expect("dsu node");
-    assert_eq!(dsu.level, xcpc_domain::MasteryLevel::Untouched);
+    assert_eq!(dsu.level, "untouched");
     assert!(!dsu.self_assessed);
 
     // 3. New achievement unlock after initial seed -> detected in newly_unlocked -> cleared by mark_seen.
@@ -4329,8 +4420,7 @@ fn phase8_training_progression_skill_set_mark_seen_and_training_pack() {
 
     let after_ac_res = preview.training_progression(None);
     assert!(after_ac_res.ok);
-    let after_ac: xcpc_sync::TrainingProgression =
-        serde_json::from_str(after_ac_res.report_json.as_deref().unwrap()).unwrap();
+    let after_ac = after_ac_res.progression.unwrap();
     assert!(
         after_ac
             .newly_unlocked
@@ -4344,8 +4434,7 @@ fn phase8_training_progression_skill_set_mark_seen_and_training_pack() {
     assert!(seen_res.ok, "mark_seen failed: {:?}", seen_res.error);
     let after_seen_res = preview.training_progression(None);
     assert!(after_seen_res.ok);
-    let after_seen: xcpc_sync::TrainingProgression =
-        serde_json::from_str(after_seen_res.report_json.as_deref().unwrap()).unwrap();
+    let after_seen = after_seen_res.progression.unwrap();
     assert!(after_seen.newly_unlocked.is_empty());
 
     // 4. TrainingPack plugin: preset, overlay, capability reporting, and safe fallback.
@@ -4370,8 +4459,7 @@ fn phase8_training_progression_skill_set_mark_seen_and_training_pack() {
     let preset_id = "plugin:my-training-pack/starter".to_owned();
     let preset_res = preview.training_progression(Some(preset_id.clone()));
     assert!(preset_res.ok, "preset failed: {:?}", preset_res.error);
-    let preset_prog: xcpc_sync::TrainingProgression =
-        serde_json::from_str(preset_res.report_json.as_deref().unwrap()).unwrap();
+    let preset_prog = preset_res.progression.unwrap();
     assert_eq!(preset_prog.active_preset_id, preset_id);
     assert!(preset_prog.fallback_notice.is_none());
     assert!(
@@ -4384,8 +4472,7 @@ fn phase8_training_progression_skill_set_mark_seen_and_training_pack() {
     // Requesting a missing/disabled preset falls back safely to builtin:xcpc-default.
     let fallback_res = preview.training_progression(Some("plugin:missing/tree".into()));
     assert!(fallback_res.ok);
-    let fallback_prog: xcpc_sync::TrainingProgression =
-        serde_json::from_str(fallback_res.report_json.as_deref().unwrap()).unwrap();
+    let fallback_prog = fallback_res.progression.unwrap();
     assert_eq!(
         fallback_prog.active_preset_id,
         xcpc_domain::BUILTIN_DEFAULT_PRESET_ID
@@ -4425,56 +4512,57 @@ fn phase8c_problem_sheets_app_crud_ac_toggle_and_plugin_sheets() {
     assert!(!sfoi.editable);
 
     // 2. Create workspace sheet, add section & item, toggle AC, and verify proficiency updates.
-    let create = preview.create_workspace_problem_sheet(
-        serde_json::json!({
-            "id": "my-dp-sheet",
-            "name": { "zh": "我的 DP 题单", "en": "My DP Sheet" },
-            "description": "Custom sprint"
-        })
-        .to_string(),
-    );
+    let mut sheet_name = std::collections::BTreeMap::new();
+    sheet_name.insert("zh".to_owned(), "我的 DP 题单".to_owned());
+    sheet_name.insert("en".to_owned(), "My DP Sheet".to_owned());
+    let create = preview.create_workspace_problem_sheet(crate::CreateWorkspaceSheetRequestJs {
+        id: "my-dp-sheet".into(),
+        name: crate::LocalizedTextJs::Map(sheet_name),
+        description: Some(crate::LocalizedTextJs::Plain("Custom sprint".into())),
+    });
     assert!(create.ok, "create sheet failed: {:?}", create.error);
     assert!(dir.0.join("training/sheets/my-dp-sheet.toml").is_file());
 
+    let mut sec_name = std::collections::BTreeMap::new();
+    sec_name.insert("zh".to_owned(), "基础线性".to_owned());
+    sec_name.insert("en".to_owned(), "Basic Linear".to_owned());
     let sec = preview.upsert_workspace_sheet_section(
         "my-dp-sheet".into(),
-        serde_json::json!({
-            "id": "sec-1",
-            "name": { "zh": "基础线性", "en": "Basic Linear" },
-            "skill_nodes": ["dp-linear"],
-            "items": []
-        })
-        .to_string(),
+        crate::ProblemSheetSectionInputJs {
+            id: "sec-1".into(),
+            name: crate::LocalizedTextJs::Map(sec_name),
+            description: None,
+            skill_nodes: vec!["dp-linear".into()],
+        },
     );
     assert!(sec.ok, "upsert section failed: {:?}", sec.error);
 
     let add = preview.add_workspace_sheet_item(
         "my-dp-sheet".into(),
         "sec-1".into(),
-        serde_json::json!({
-            "platform": "luogu",
-            "problem_key": "P1020",
-            "title": "P1020 导弹拦截",
-            "url": "https://www.luogu.com.cn/problem/P1020",
-            "required": true
-        })
-        .to_string(),
+        crate::ProblemSheetItemInputJs {
+            platform: Some("luogu".into()),
+            problem_key: Some("P1020".into()),
+            problem_id: None,
+            title: Some("P1020 导弹拦截".into()),
+            url: Some("https://www.luogu.com.cn/problem/P1020".into()),
+            rating: None,
+            required: true,
+            note: None,
+        },
     );
     assert!(add.ok, "add item failed: {:?}", add.error);
 
-    let toggled = preview.toggle_sheet_item_ac(
-        serde_json::json!({
-            "platform": "luogu",
-            "problem_key": "P1020",
-            "title": "P1020 导弹拦截",
-            "url": "https://www.luogu.com.cn/problem/P1020",
-            "solved": true
-        })
-        .to_string(),
-    );
+    let toggled = preview.toggle_sheet_item_ac(crate::ToggleSheetItemAcRequestJs {
+        platform: Some("luogu".into()),
+        problem_key: Some("P1020".into()),
+        problem_id: None,
+        title: Some("P1020 导弹拦截".into()),
+        url: Some("https://www.luogu.com.cn/problem/P1020".into()),
+        solved: true,
+    });
     assert!(toggled.ok, "toggle AC failed: {:?}", toggled.error);
-    let after_ac: xcpc_sync::TrainingProgression =
-        serde_json::from_str(toggled.report_json.as_deref().unwrap()).unwrap();
+    let after_ac = toggled.progression.unwrap();
     let custom = after_ac
         .sheets
         .iter()
@@ -4782,9 +4870,13 @@ fn practice_mark_records_training_status() {
     assert_eq!(bad.code.as_deref(), Some("invalid_status"));
     let marked = report(&app.practice_mark(dir, "ac".into()));
     assert_eq!(marked["log_key"], "luogu:p1001");
-    let view = report(&app.training_practice());
-    let done = view["done"].as_array().unwrap();
-    assert!(done.iter().any(|it| it["key"] == "luogu:p1001"), "{view}");
+    let view = app.training_practice();
+    assert!(view.ok, "training_practice failed: {:?}", view.error);
+    let view = view.view.unwrap();
+    assert!(
+        view.done.iter().any(|it| it.key == "luogu:p1001"),
+        "{view:?}"
+    );
 }
 
 #[test]
@@ -4807,10 +4899,11 @@ fn practice_new_takes_a_link_or_a_title_and_lists_it_as_todo() {
     let row = report(&app.practice_open(r#"{"target":"local:Div 2: A/B"}"#.into()));
     assert_eq!(row["rel_path"], "local/Div 2- A-B");
 
-    let view = report(&app.training_practice());
-    let loose = view["loose"].as_array().unwrap();
+    let view = app.training_practice();
+    assert!(view.ok, "training_practice failed: {:?}", view.error);
+    let view = view.view.unwrap();
     for key in ["codeforces:1999b", "local:title:div 2: a/b"] {
-        assert!(loose.iter().any(|it| it["key"] == key), "{key} {view}");
+        assert!(view.loose.iter().any(|it| it.key == key), "{key} {view:?}");
     }
 }
 
@@ -4903,42 +4996,95 @@ fn practice_path_preview_validates_all_templates_and_source_file() {
 #[test]
 fn practice_custom_groups_create_move_rename_delete() {
     let (_data, ws, app) = practice_app("bench-groups");
-    let edit = |req: serde_json::Value| app.training_practice_groups_edit(req.to_string());
-    report(&edit(
-        serde_json::json!({"op": "create", "name": "数论专题"}),
-    ));
-    report(&edit(serde_json::json!({"op": "create", "name": "DP"})));
-    assert!(!edit(serde_json::json!({"op": "create", "name": "DP"})).ok);
-    assert!(!edit(serde_json::json!({"op": "create", "name": "  "})).ok);
-    // A key sits in one group: moving it again takes it out of the first.
-    report(&edit(
-        serde_json::json!({"op": "move", "keys": ["Codeforces:1999A", "luogu:p1001"], "name": "DP"}),
-    ));
-    let g = report(&edit(
-        serde_json::json!({"op": "move", "keys": ["codeforces:1999a"], "name": "数论专题"}),
-    ));
-    assert_eq!(
-        g["groups"][0]["keys"],
-        serde_json::json!(["codeforces:1999a"])
+    let edit = |req: crate::PracticeGroupsEditJs| app.training_practice_groups_edit(req);
+    assert!(
+        edit(crate::PracticeGroupsEditJs {
+            op: "create".into(),
+            name: Some("数论专题".into()),
+            ..Default::default()
+        })
+        .ok
     );
-    assert_eq!(g["groups"][1]["keys"], serde_json::json!(["luogu:p1001"]));
-    let g = report(&edit(
-        serde_json::json!({"op": "move", "keys": ["luogu:p1001"]}),
-    ));
+    assert!(
+        edit(crate::PracticeGroupsEditJs {
+            op: "create".into(),
+            name: Some("DP".into()),
+            ..Default::default()
+        })
+        .ok
+    );
+    assert!(
+        !edit(crate::PracticeGroupsEditJs {
+            op: "create".into(),
+            name: Some("DP".into()),
+            ..Default::default()
+        })
+        .ok
+    );
+    assert!(
+        !edit(crate::PracticeGroupsEditJs {
+            op: "create".into(),
+            name: Some("  ".into()),
+            ..Default::default()
+        })
+        .ok
+    );
+    // A key sits in one group: moving it again takes it out of the first.
+    assert!(
+        edit(crate::PracticeGroupsEditJs {
+            op: "move".into(),
+            keys: vec!["Codeforces:1999A".into(), "luogu:p1001".into()],
+            name: Some("DP".into()),
+            ..Default::default()
+        })
+        .ok
+    );
+    let g = edit(crate::PracticeGroupsEditJs {
+        op: "move".into(),
+        keys: vec!["codeforces:1999a".into()],
+        name: Some("数论专题".into()),
+        ..Default::default()
+    });
+    assert!(g.ok, "{:?}", g.error);
+    assert_eq!(g.groups[0].keys, vec!["codeforces:1999a"]);
+    assert_eq!(g.groups[1].keys, vec!["luogu:p1001"]);
+    let g = edit(crate::PracticeGroupsEditJs {
+        op: "move".into(),
+        keys: vec!["luogu:p1001".into()],
+        ..Default::default()
+    });
+    assert!(g.ok, "{:?}", g.error);
     // Emptied by the move: the group goes with its last problem.
-    assert_eq!(g["groups"].as_array().unwrap().len(), 1);
-    report(&edit(serde_json::json!({"op": "create", "name": "DP"})));
-    report(&edit(
-        serde_json::json!({"op": "rename", "name": "DP", "to": "动态规划"}),
-    ));
-    let g = report(&edit(
-        serde_json::json!({"op": "delete", "name": "数论专题"}),
-    ));
-    assert_eq!(g["groups"].as_array().unwrap().len(), 1);
-    assert_eq!(g["groups"][0]["name"], "动态规划");
+    assert_eq!(g.groups.len(), 1);
+    assert!(
+        edit(crate::PracticeGroupsEditJs {
+            op: "create".into(),
+            name: Some("DP".into()),
+            ..Default::default()
+        })
+        .ok
+    );
+    assert!(
+        edit(crate::PracticeGroupsEditJs {
+            op: "rename".into(),
+            name: Some("DP".into()),
+            to: Some("动态规划".into()),
+            ..Default::default()
+        })
+        .ok
+    );
+    let g = edit(crate::PracticeGroupsEditJs {
+        op: "delete".into(),
+        name: Some("数论专题".into()),
+        ..Default::default()
+    });
+    assert!(g.ok, "{:?}", g.error);
+    assert_eq!(g.groups.len(), 1);
+    assert_eq!(g.groups[0].name, "动态规划");
     assert!(ws.0.join("training/practice-groups.json").is_file());
-    let view = report(&app.training_practice());
-    assert_eq!(view["custom_groups"][0]["name"], "动态规划");
+    let view = app.training_practice();
+    assert!(view.ok, "{:?}", view.error);
+    assert_eq!(view.view.unwrap().custom_groups[0].name, "动态规划");
 }
 
 #[test]
@@ -4963,11 +5109,11 @@ fn practice_view_reads_contests_off_loose_problem_keys() {
     let (_data, _ws, app) = practice_app("bench-derived");
     report(&app.practice_new("https://codeforces.com/contest/1999/problem/A".into()));
     report(&app.practice_new("luogu:P1001".into()));
-    let view = report(&app.training_practice());
-    let d = &view["derived_contests"]["codeforces:1999a"];
-    assert_eq!(d["key"], "contest:codeforces:1999");
-    assert_eq!(d["title"], "Codeforces 1999");
-    assert!(view["derived_contests"].get("luogu:p1001").is_none());
+    let view = app.training_practice().view.unwrap();
+    let d = &view.derived_contests["codeforces:1999a"];
+    assert_eq!(d.key, "contest:codeforces:1999");
+    assert_eq!(d.title, "Codeforces 1999");
+    assert!(!view.derived_contests.contains_key("luogu:p1001"));
 
     // A whole contest from the extension is one contest group under the name it sent.
     for (name, url) in [
@@ -4981,14 +5127,14 @@ fn practice_view_reads_contests_off_loose_problem_keys() {
         .unwrap();
         app.state.practice_ingest_companion(&task).unwrap();
     }
-    let view = report(&app.training_practice());
-    let groups = view["contest_groups"].as_array().unwrap();
-    let g = groups
+    let view = app.training_practice().view.unwrap();
+    let g = view
+        .contest_groups
         .iter()
-        .find(|g| g["key"] == "contest:codeforces:2001")
-        .unwrap_or_else(|| panic!("{view}"));
-    assert_eq!(g["title"], "Codeforces Round 2001");
-    assert_eq!(g["total"], 2);
+        .find(|g| g.key == "contest:codeforces:2001")
+        .unwrap_or_else(|| panic!("{view:?}"));
+    assert_eq!(g.title, "Codeforces Round 2001");
+    assert_eq!(g.total, 2);
 }
 
 #[test]
@@ -5094,14 +5240,10 @@ fn companion_receiver_ingests_posted_task_and_lists_it_as_todo() {
         other => panic!("unexpected {other:?}"),
     }
     assert!(ws.0.join("practice/cf/1999/A/samples/01.in").is_file());
-    let view = report(&app.training_practice());
+    let view = app.training_practice().view.unwrap();
     assert!(
-        view["loose"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|it| it["key"] == "codeforces:1999a"),
-        "{view}"
+        view.loose.iter().any(|it| it.key == "codeforces:1999a"),
+        "{view:?}"
     );
 
     // Disabling stops it.
