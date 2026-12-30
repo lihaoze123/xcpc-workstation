@@ -31,21 +31,20 @@ import {
 import { showErrorToast, showToast } from "../Toast";
 import { BoardView } from "./BoardView";
 import { FeedView } from "./FeedView";
+import type { InfoSourceJs } from "xcpc-workstation/native";
 import {
   hasEnabledFeedSources,
   hasInfoTabContent,
   hasRefreshableBoardSources,
   hasRefreshableNavSources,
-  parseInfoReport,
 } from "./infoLogic";
 import { NavView } from "./NavView";
 import { ScheduleView } from "./ScheduleView";
 import { SourceManagerModal, type AddMode } from "./SourceManagerModal";
-import type { InfoSource, SyncResult } from "./types";
 import { WikiView } from "./WikiView";
 
 export function InfoView(props: { active: boolean }) {
-  const sources = signal<InfoSource[]>([]);
+  const sources = signal<InfoSourceJs[]>([]);
   const syncing = signal(false);
   const addLinkOpen = signal(false);
   const navHasEntries = signal(false);
@@ -84,7 +83,7 @@ export function InfoView(props: { active: boolean }) {
 
   function loadSources() {
     const res = preview.infoListSources(null, false);
-    sources.set(parseInfoReport<InfoSource[]>(res, []));
+    sources.set(res.ok ? res.sources : []);
   }
 
   async function runSync(force: boolean, silent: boolean) {
@@ -93,8 +92,8 @@ export function InfoView(props: { active: boolean }) {
     try {
       const res = await preview.infoSyncAsync(null, force);
       if (res.ok) {
-        const results = parseInfoReport<SyncResult[]>(res, []);
-        const changed = results.some((r) => r.status === "updated" || r.items_upserted > 0);
+        const results = res.results;
+        const changed = results.some((r) => r.status === "updated" || r.itemsUpserted > 0);
         if (changed || !silent) {
           bumpInfoRevision();
         }

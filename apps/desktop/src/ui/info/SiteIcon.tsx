@@ -10,7 +10,7 @@ import { Icon, type IconName } from "../Icon";
 import { oklchToHex } from "../oklch";
 import { preview } from "../store";
 import { FONT_WEIGHT, inner, opacityTransition, RADIUS } from "../tokens";
-import { monogramGlyph, monogramHue, parseInfoReport } from "./infoLogic";
+import { monogramGlyph, monogramHue } from "./infoLogic";
 
 /** Resolved icons by key (`https://host/` or `img:<url>`), shared by every view. */
 const icons = signal<Record<string, string>>({});
@@ -29,16 +29,17 @@ export function requestSiteIcons(keys: readonly (string | null | undefined)[]) {
   const fresh = [...new Set(keys.filter((k): k is string => Boolean(k)))].filter((k) => !requested.has(k));
   if (fresh.length === 0) return;
   for (const k of fresh) requested.add(k);
-  const cached = parseInfoReport<{ icons?: Record<string, string>; pending?: string[] }>(
-    preview.infoIconsCached(fresh),
-    {},
-  );
-  merge(cached.icons);
-  const pending = cached.pending ?? [];
+  const cached = preview.infoIconsCached(fresh);
+  if (cached.ok) {
+    merge(cached.icons);
+  }
+  const pending = cached.ok ? cached.pending : [];
   if (pending.length === 0) return;
   void preview
     .infoIconsResolveAsync(pending)
-    .then((res) => merge(parseInfoReport<{ icons?: Record<string, string> }>(res, {}).icons))
+    .then((res) => {
+      if (res.ok) merge(res.icons);
+    })
     .catch(() => {});
 }
 

@@ -13,7 +13,6 @@ import type {
   PracticeGroupsEditJs,
   PracticeGroupsResultJs,
   PracticeNewResultJs,
-  PracticeVpSessionJs,
   ResolvedProblemUrlJs,
   TrainingDashboardResultJs,
 } from "xcpc-workstation/native";
@@ -23,8 +22,6 @@ import { Icon } from "./Icon";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
 import { SpaceTabs } from "./layout";
 import { AppMenu, type MenuEntry } from "./Menu";
-import { parseInfoReport } from "./info/infoLogic";
-import type { VpFinishSummary, VpSession } from "./info/types";
 import { VpView } from "./info/VpView";
 import {
   activeVpHost,
@@ -215,24 +212,6 @@ export interface TrainingViewProps {
       heatmapYear?: number | null,
       tagMinDifficulty?: number | null,
     ) => Promise<TrainingDashboardResultJs>;
-  };
-}
-
-function practiceVpSessionToInfoVpSession(s: PracticeVpSessionJs): VpSession {
-  return {
-    id: s.id,
-    contest_id: s.contestId,
-    contest_title: s.contestTitle,
-    team_name: s.teamName,
-    started_at: s.startedAt,
-    ended_at: s.endedAt ?? null,
-    elapsed_seconds: s.elapsedSeconds,
-    apply_freeze: s.applyFreeze,
-    rule_set: s.ruleSet as VpSession["rule_set"],
-    final_rank: s.finalRank ?? null,
-    final_medal: (s.finalMedal ?? null) as VpSession["final_medal"],
-    solved_count: s.solvedCount,
-    penalty_minutes: s.penaltyMinutes,
   };
 }
 
@@ -654,11 +633,11 @@ export function TrainingView(props: TrainingViewProps) {
         showErrorToast(res, { context: t("training.practice.vp.finish") });
         return;
       }
-      const summary = parseInfoReport<VpFinishSummary | null>(res, null);
+      const summary = res.summary ?? null;
       if (summary?.session) {
         markVpFinished(summary.session);
       } else if (runningVpSession()?.id === sessionId) {
-        markVpFinished({ ...runningVpSession()!, ended_at: Math.floor(Date.now() / 1000) });
+        markVpFinished({ ...runningVpSession()!, endedAt: Math.floor(Date.now() / 1000) });
       }
       reloadTick.set(reloadTick() + 1);
     } catch {
@@ -691,7 +670,7 @@ export function TrainingView(props: TrainingViewProps) {
     practice.set({ status: "ready", data: next });
     const activeVp = next.vpGroups.find((g) => g.active);
     if (activeVp) {
-      attachVpSession(practiceVpSessionToInfoVpSession(activeVp.session), activeVp.durationSeconds);
+      attachVpSession(activeVp.session, activeVp.durationSeconds);
     }
   };
 

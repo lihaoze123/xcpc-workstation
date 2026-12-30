@@ -6,7 +6,21 @@
 // The document itself is built by Core (`wiki_render`) and shown by NSH's `TextView`.
 
 import type { TextViewBlock, TextViewInline } from "nsh/base";
-import type { WikiAssetPayload, WikiNavNode, WikiPack, WikiRenderSection } from "./types";
+import type {
+  WikiAssetPayloadJs,
+  WikiNavNodeJs,
+  WikiPackJs,
+  WikiRenderSectionJs,
+} from "xcpc-workstation/native";
+
+export interface WikiFocusTarget {
+  docUid?: string;
+  packId?: string;
+  relPath?: string;
+  anchor?: string;
+  skillNodeId?: string;
+  query?: string;
+}
 
 // ── URI Parsers ──────────────────────────────────────────────────────────────
 
@@ -100,16 +114,16 @@ export function parseWikiPalettePrefix(rawQuery: string): WikiPalettePrefix | nu
 }
 
 /** Resolves a pack prefix hint (`oi` or `cp`) against mounted packs. */
-export function resolvePackIdByHint(packs: readonly WikiPack[], hint: "oi" | "cp"): string | null {
+export function resolvePackIdByHint(packs: readonly WikiPackJs[], hint: "oi" | "cp"): string | null {
   if (packs.length === 0) return null;
   const needles =
     hint === "oi"
       ? ["oi-wiki", "oiwiki", "oi_wiki", "oi wiki"]
       : ["cp-algorithms", "cpalgorithms", "cp_algorithms", "cp-algo", "e-maxx"];
   for (const p of packs) {
-    const hay = `${p.pack_id} ${p.name} ${p.upstream_repo ?? ""}`.toLowerCase();
+    const hay = `${p.packId} ${p.name} ${p.upstreamRepo ?? ""}`.toLowerCase();
     if (needles.some((n) => hay.includes(n))) {
-      return p.pack_id;
+      return p.packId;
     }
   }
   return null;
@@ -207,15 +221,15 @@ export interface WikiBreadcrumb {
 
 /** Finds the path from the TOC root to the node matching `docUid` or `relPath`. */
 export function buildWikiBreadcrumbs(
-  nav: readonly WikiNavNode[],
+  nav: readonly WikiNavNodeJs[],
   docUid: string | null | undefined,
   relPath: string | null | undefined,
 ): WikiBreadcrumb[] {
   if (!docUid && !relPath) return [];
-  function dfs(nodes: readonly WikiNavNode[], trail: WikiBreadcrumb[]): WikiBreadcrumb[] | null {
+  function dfs(nodes: readonly WikiNavNodeJs[], trail: WikiBreadcrumb[]): WikiBreadcrumb[] | null {
     for (const node of nodes) {
-      const nextTrail = [...trail, { title: node.title, docUid: node.doc_uid, relPath: node.rel_path }];
-      if ((docUid && node.doc_uid === docUid) || (relPath && node.rel_path === relPath)) {
+      const nextTrail = [...trail, { title: node.title, docUid: node.docUid, relPath: node.relPath }];
+      if ((docUid && node.docUid === docUid) || (relPath && node.relPath === relPath)) {
         return nextTrail;
       }
       if (node.children && node.children.length > 0) {
@@ -229,8 +243,8 @@ export function buildWikiBreadcrumbs(
 }
 
 /** The key a navigation node is known by (expansion state, test ids). */
-export function wikiNavKey(node: WikiNavNode, depth: number, index: number): string {
-  return node.doc_uid || node.rel_path || `${depth}:${index}:${node.title}`;
+export function wikiNavKey(node: WikiNavNodeJs, depth: number, index: number): string {
+  return node.docUid || node.relPath || `${depth}:${index}:${node.title}`;
 }
 
 /** A readable page of the navigation tree, in reading order. */
@@ -241,15 +255,15 @@ export interface WikiNavPage {
 }
 
 /** The tree's pages in pre-order (reading order), each page once. */
-export function flattenWikiNav(nav: readonly WikiNavNode[]): WikiNavPage[] {
+export function flattenWikiNav(nav: readonly WikiNavNodeJs[]): WikiNavPage[] {
   const out: WikiNavPage[] = [];
   const seen = new Set<string>();
-  function walk(nodes: readonly WikiNavNode[]) {
+  function walk(nodes: readonly WikiNavNodeJs[]) {
     for (const n of nodes) {
-      const id = n.doc_uid || n.rel_path;
+      const id = n.docUid || n.relPath;
       if (id && !seen.has(id)) {
         seen.add(id);
-        out.push({ title: n.title, docUid: n.doc_uid ?? null, relPath: n.rel_path ?? null });
+        out.push({ title: n.title, docUid: n.docUid ?? null, relPath: n.relPath ?? null });
       }
       if (n.children?.length) walk(n.children);
     }
@@ -273,14 +287,14 @@ export function wikiNeighbours(
 
 /** The keys of the nodes above a document (to expand), outermost first; empty when not found. */
 export function wikiAncestorKeys(
-  nav: readonly WikiNavNode[],
+  nav: readonly WikiNavNodeJs[],
   docUid: string | null | undefined,
   relPath: string | null | undefined,
 ): string[] {
-  function dfs(nodes: readonly WikiNavNode[], depth: number, trail: string[]): string[] | null {
+  function dfs(nodes: readonly WikiNavNodeJs[], depth: number, trail: string[]): string[] | null {
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
-      if ((docUid && n.doc_uid === docUid) || (relPath && n.rel_path === relPath)) return trail;
+      if ((docUid && n.docUid === docUid) || (relPath && n.relPath === relPath)) return trail;
       if (n.children?.length) {
         const found = dfs(n.children, depth + 1, [...trail, wikiNavKey(n, depth, i)]);
         if (found) return found;
@@ -316,14 +330,14 @@ function foldCase(s: string): string {
  * when the query is empty.
  */
 export function highlightWikiSections(
-  sections: readonly WikiRenderSection[],
+  sections: readonly WikiRenderSectionJs[],
   query: string,
   current: number,
   colors: WikiFindColors,
 ): { sections: WikiFindSection[]; total: number } {
   const q = foldCase(query.trim());
   if (!q) {
-    return { sections: sections.map((s) => ({ blocks: s.blocks, count: 0 })), total: 0 };
+    return { sections: sections.map((s) => ({ blocks: s.blocks as unknown as TextViewBlock[], count: 0 })), total: 0 };
   }
   let seen = 0;
 
@@ -403,7 +417,7 @@ export function highlightWikiSections(
   const out: WikiFindSection[] = [];
   for (const s of sections) {
     const before = seen;
-    const highlighted = blocks(s.blocks);
+    const highlighted = blocks(s.blocks as unknown as TextViewBlock[]);
     out.push({ blocks: highlighted, count: seen - before });
   }
   return { sections: out, total: seen };
@@ -497,13 +511,15 @@ function bytesToBase64(bytes: readonly number[]): string {
   return out;
 }
 
-/** Converts a `WikiAssetPayload` returned by `infoWikiReadAsset` into an `<Image src>` data URI. */
-export function assetPayloadToDataUri(payload: WikiAssetPayload | null | undefined): string | null {
+/** Converts a `WikiAssetPayloadJs` returned by `infoWikiReadAsset` into an `<Image src>` data URI. */
+export function assetPayloadToDataUri(
+  payload: (WikiAssetPayloadJs & { bytes?: number[] | null }) | null | undefined,
+): string | null {
   if (!payload) return null;
-  if (payload.data_uri && payload.data_uri.startsWith("data:")) {
-    return payload.data_uri;
+  if (payload.dataUri && payload.dataUri.startsWith("data:")) {
+    return payload.dataUri;
   }
-  const mime = payload.mime_type || "application/octet-stream";
+  const mime = payload.mimeType || "application/octet-stream";
   if (payload.base64) {
     return `data:${mime};base64,${payload.base64}`;
   }

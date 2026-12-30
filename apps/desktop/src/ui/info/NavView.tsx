@@ -37,6 +37,14 @@ import {
   SPACE,
   TYPE,
 } from "../tokens";
+import type {
+  CustomNavInputJs,
+  CustomNavPatchJs,
+  InfoSourceJs,
+  NavCategoryGroupJs,
+  NavEntryJs,
+  NavListJs,
+} from "xcpc-workstation/native";
 import {
   buildNavSidebar,
   defaultNavSelection,
@@ -51,7 +59,6 @@ import {
   navGridGeometry,
   navGroupSourceKey,
   navIconKey,
-  parseInfoReport,
   rankNavMatches,
   resolveNavTableColumns,
   validateCustomNavForm,
@@ -59,16 +66,8 @@ import {
   type NavTableColumns,
 } from "./infoLogic";
 import { requestSiteIcons, SiteIcon } from "./SiteIcon";
-import type {
-  CustomNavInput,
-  CustomNavPatch,
-  InfoSource,
-  NavCategoryGroup,
-  NavEntry,
-  NavListResult,
-} from "./types";
 
-const EMPTY_NAV: NavListResult = { pinned: [], categories: [] };
+const EMPTY_NAV: NavListJs = { pinned: [], categories: [] };
 
 function openExternalSafe(url: string | null | undefined) {
   if (!isSafeExternalUrl(url)) return;
@@ -181,7 +180,7 @@ export function CopyPill(props: {
  * Inline detail under an expanded entry (`9a-polish.md` P-6): only what the row does not already
  * show (the long `detail`, and tags), aligned to the name column and set at a comfortable measure.
  */
-function NavDetailPanel(props: { entry: NavEntry; indent: number; folded?: NavTableColumns["folded"] }) {
+function NavDetailPanel(props: { entry: NavEntryJs; indent: number; folded?: NavTableColumns["folded"] }) {
   const loc = () => locale();
   const detail = () => resolveLocalized(props.entry.detail, loc()).trim();
   const desc = () => (props.folded?.description ? resolveLocalized(props.entry.description, loc()).trim() : "");
@@ -232,7 +231,7 @@ function NavDetailPanel(props: { entry: NavEntry; indent: number; folded?: NavTa
 
 function CustomLinkModal(props: {
   open: boolean;
-  editing?: NavEntry;
+  editing?: NavEntryJs;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -259,8 +258,8 @@ function CustomLinkModal(props: {
       const loc = locale();
       titleVal.set(ed.title);
       urlVal.set(ed.url ?? "");
-      copyValueVal.set(ed.copy_value ?? "");
-      copyLabelVal.set(resolveLocalized(ed.copy_label, loc));
+      copyValueVal.set(ed.copyValue ?? "");
+      copyLabelVal.set(resolveLocalized(ed.copyLabel, loc));
       categoryVal.set(ed.category === "custom" ? "" : ed.category);
       metaVal.set(resolveLocalized(ed.meta, loc));
       descVal.set(resolveLocalized(ed.description, loc));
@@ -287,7 +286,7 @@ function CustomLinkModal(props: {
     const title = titleVal().trim();
     const url = urlVal().trim();
     const copyValue = copyValueVal().trim();
-    const validationErr = validateCustomNavForm({ title, url, copy_value: copyValue });
+    const validationErr = validateCustomNavForm({ title, url, copyValue });
     if (validationErr) {
       if (validationErr === "title_required") {
         errorMsg.set(t("info.nav.modal.titleRequired"));
@@ -313,33 +312,33 @@ function CustomLinkModal(props: {
     const ed = props.editing;
     let res;
     if (ed) {
-      const patch: CustomNavPatch = {
+      const patch: CustomNavPatchJs = {
         title,
         url: url || null,
         category,
         description,
         tags,
-        copy_value: copyValue || null,
-        copy_label: copyLabel || null,
+        copyValue: copyValue || null,
+        copyLabel: copyLabel || null,
         meta: meta || null,
         note: note || null,
         detail: detail || null,
       };
-      res = preview.infoUpdateCustomNav(ed.id, JSON.stringify(patch));
+      res = preview.infoUpdateCustomNav(ed.id, patch);
     } else {
-      const input: CustomNavInput = {
+      const input: CustomNavInputJs = {
         title,
         url: url || null,
         category,
         description: description || null,
         tags,
-        copy_value: copyValue || null,
-        copy_label: copyLabel || null,
+        copyValue: copyValue || null,
+        copyLabel: copyLabel || null,
         meta: meta || null,
         note: note || null,
         detail: detail || null,
       };
-      res = preview.infoAddCustomNav(JSON.stringify(input));
+      res = preview.infoAddCustomNav(input);
     }
 
     if (!res.ok) {
@@ -595,7 +594,7 @@ const SECTION_GAP = SPACE[24];
 /** Comfortable reading measure for long directory details. */
 const READING_MEASURE = 640;
 
-function entryTooltip(entry: NavEntry, loc: Locale, sourceName: string | null): string {
+function entryTooltip(entry: NavEntryJs, loc: Locale, sourceName: string | null): string {
   const parts = [entry.title];
   const desc = resolveLocalized(entry.description, loc).trim();
   if (desc) parts.push(desc);
@@ -607,20 +606,20 @@ function entryTooltip(entry: NavEntry, loc: Locale, sourceName: string | null): 
 }
 
 export function NavTile(props: {
-  entry: NavEntry;
+  entry: NavEntryJs;
   width: number;
   /** Shown in the tooltip only when several sources feed the directory. */
   sourceName: string | null;
-  onTogglePin: (entry: NavEntry) => void;
-  onEdit: (entry: NavEntry) => void;
-  onDelete: (entry: NavEntry) => void;
+  onTogglePin: (entry: NavEntryJs) => void;
+  onEdit: (entry: NavEntryJs) => void;
+  onDelete: (entry: NavEntryJs) => void;
 }) {
   const hovered = signal(false);
   const tileCopied = createTransientFlag(1600);
   const loc = () => locale();
   const desc = () => resolveLocalized(props.entry.description, loc()).trim();
-  const copyValue = () => props.entry.copy_value?.trim() || "";
-  const copyLabel = () => resolveLocalized(props.entry.copy_label, loc()).trim();
+  const copyValue = () => props.entry.copyValue?.trim() || "";
+  const copyLabel = () => resolveLocalized(props.entry.copyLabel, loc()).trim();
   const hasUrl = () => isSafeExternalUrl(props.entry.url);
   const subtitle = () => desc() || resolveLocalized(props.entry.meta, loc()).trim() || (hasUrl() ? extractUrlHost(props.entry.url!) : "");
 
@@ -689,12 +688,12 @@ export function NavTile(props: {
         <IconBtn
           testID={`info-nav-pin-${props.entry.id}`}
           size="sm"
-          icon={props.entry.is_pinned ? "pinOff" : "pin"}
+          icon={props.entry.isPinned ? "pinOff" : "pin"}
           tone="muted-foreground"
-          tooltip={tip(props.entry.is_pinned ? t("info.nav.unpin") : t("info.nav.pin"))}
+          tooltip={tip(props.entry.isPinned ? t("info.nav.unpin") : t("info.nav.pin"))}
           onPress={() => props.onTogglePin(props.entry)}
         />
-        {props.entry.is_custom && (
+        {props.entry.isCustom && (
           <IconBtn
             testID={`info-nav-edit-${props.entry.id}`}
             size="sm"
@@ -704,7 +703,7 @@ export function NavTile(props: {
             onPress={() => props.onEdit(props.entry)}
           />
         )}
-        {props.entry.is_custom && (
+        {props.entry.isCustom && (
           <IconBtn
             testID={`info-nav-delete-${props.entry.id}`}
             size="sm"
@@ -727,17 +726,17 @@ const TABLE_GAP = NAV_TABLE_FIXED.gap;
 const TABLE_NAME_INDENT = TABLE_PAD_X + TABLE_CHEVRON + TABLE_GAP;
 
 function NavTableRow(props: {
-  entry: NavEntry;
+  entry: NavEntryJs;
   columns: NavTableColumns;
-  onTogglePin: (entry: NavEntry) => void;
-  onEdit: (entry: NavEntry) => void;
-  onDelete: (entry: NavEntry) => void;
+  onTogglePin: (entry: NavEntryJs) => void;
+  onEdit: (entry: NavEntryJs) => void;
+  onDelete: (entry: NavEntryJs) => void;
 }) {
   const hovered = signal(false);
   const expanded = signal(false);
   const loc = () => locale();
-  const copyValue = () => props.entry.copy_value?.trim() || "";
-  const copyLabel = () => resolveLocalized(props.entry.copy_label, loc()).trim() || props.columns.labels.copy;
+  const copyValue = () => props.entry.copyValue?.trim() || "";
+  const copyLabel = () => resolveLocalized(props.entry.copyLabel, loc()).trim() || props.columns.labels.copy;
   const meta = () => resolveLocalized(props.entry.meta, loc()).trim();
   const desc = () => resolveLocalized(props.entry.description, loc()).trim();
   const note = () => resolveLocalized(props.entry.note, loc()).trim();
@@ -839,12 +838,12 @@ function NavTableRow(props: {
             <IconBtn
               testID={`info-nav-pin-${props.entry.id}`}
               size="sm"
-              icon={props.entry.is_pinned ? "pinOff" : "pin"}
+              icon={props.entry.isPinned ? "pinOff" : "pin"}
               tone="muted-foreground"
-              tooltip={tip(props.entry.is_pinned ? t("info.nav.unpin") : t("info.nav.pin"))}
+              tooltip={tip(props.entry.isPinned ? t("info.nav.unpin") : t("info.nav.pin"))}
               onPress={() => props.onTogglePin(props.entry)}
             />
-            {props.entry.is_custom && (
+            {props.entry.isCustom && (
               <IconBtn
                 testID={`info-nav-edit-${props.entry.id}`}
                 size="sm"
@@ -878,12 +877,12 @@ function NavTableRow(props: {
 
 /** A directory category laid out as a borderless table (`hub.md` §8.3, `9a-polish.md` P-6). */
 export function NavTableSection(props: {
-  group: NavCategoryGroup;
+  group: NavCategoryGroupJs;
   /** Available width; columns that do not fit fold into the row detail. */
   width?: number;
-  onTogglePin: (entry: NavEntry) => void;
-  onEdit: (entry: NavEntry) => void;
-  onDelete: (entry: NavEntry) => void;
+  onTogglePin: (entry: NavEntryJs) => void;
+  onEdit: (entry: NavEntryJs) => void;
+  onDelete: (entry: NavEntryJs) => void;
 }) {
   const columns = computed(() => fitNavTableColumns(resolveNavTableColumns(props.group, locale()), props.width));
   const header = (label: string, style: ViewStyle, testID?: string) => (
@@ -945,13 +944,13 @@ function SectionHeader(props: { label: string; count: number }) {
 }
 
 function NavGrid(props: {
-  entries: NavEntry[];
+  entries: NavEntryJs[];
   tileWidth: number;
   keyPrefix: string;
-  sourceName: (entry: NavEntry) => string | null;
-  onTogglePin: (entry: NavEntry) => void;
-  onEdit: (entry: NavEntry) => void;
-  onDelete: (entry: NavEntry) => void;
+  sourceName: (entry: NavEntryJs) => string | null;
+  onTogglePin: (entry: NavEntryJs) => void;
+  onEdit: (entry: NavEntryJs) => void;
+  onDelete: (entry: NavEntryJs) => void;
 }) {
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: GRID_GAP }}>
@@ -1011,7 +1010,7 @@ const SIDEBAR_NEST = ICON_SIZE.sm + SPACE[6];
 
 export function NavView(props: {
   active: boolean;
-  sources: InfoSource[];
+  sources: InfoSourceJs[];
   addLinkOpen: boolean;
   onCloseAddLink: () => void;
   onOpenAddLink: () => void;
@@ -1022,14 +1021,15 @@ export function NavView(props: {
   /** The sidebar row the user picked; `null` until then (falls back to `defaultNavSelection`). */
   const picked = signal<string | null>(null);
   const expandedSources = signal<ReadonlySet<string> | null>(null);
-  const allNav = signal<NavListResult>(EMPTY_NAV);
-  const editingEntry = signal<NavEntry | undefined>(undefined);
+  const allNav = signal<NavListJs>(EMPTY_NAV);
+  const editingEntry = signal<NavEntryJs | undefined>(undefined);
   const contentWidth = signal(0);
   const scrollY = signal(0);
   let scrollRef: ScrollRef | undefined;
 
   function reloadNav() {
-    const full = parseInfoReport<NavListResult>(preview.infoListNav(null, null, false), EMPTY_NAV);
+    const res = preview.infoListNav(null, null, false);
+    const full = res.ok && res.nav ? res.nav : EMPTY_NAV;
     allNav.set(full);
     requestSiteIcons([...full.pinned, ...full.categories.flatMap((c) => c.entries)].map(navIconKey));
   }
@@ -1086,7 +1086,7 @@ export function NavView(props: {
   });
 
   /** What the right pane shows: search results across everything, or the selected view. */
-  const visibleNav = computed<NavListResult>(() => {
+  const visibleNav = computed<NavListJs>(() => {
     const full = allNav();
     const q = query().trim();
     const loc = locale();
@@ -1111,14 +1111,14 @@ export function NavView(props: {
     () => visibleNav().pinned.length > 0 || visibleNav().categories.some((c) => c.entries.length > 0),
   );
 
-  function categoryLabel(g: NavCategoryGroup): string {
+  function categoryLabel(g: NavCategoryGroupJs): string {
     return g.id === "custom" ? t("info.nav.customCategory") : resolveLocalized(g.label, locale()) || g.id;
   }
 
-  function sourceNameOf(entry: NavEntry): string | null {
+  function sourceNameOf(entry: NavEntryJs): string | null {
     if (!multiSource()) return null;
-    if (entry.is_custom) return t("info.nav.customCategory");
-    return resolveLocalized(entry.source_name, locale()).trim() || null;
+    if (entry.isCustom) return t("info.nav.customCategory");
+    return resolveLocalized(entry.sourceName, locale()).trim() || null;
   }
 
   /** Height of the pinned block in search results for `count` tiles (header, rows, section gap). */
@@ -1128,9 +1128,9 @@ export function NavView(props: {
     return SECTION_HEADER + rows * NAV_TILE_HEIGHT + (rows - 1) * GRID_GAP + SECTION_GAP;
   }
 
-  function handleTogglePin(entry: NavEntry) {
+  function handleTogglePin(entry: NavEntryJs) {
     const before = pinnedBlockHeight(visibleNav().pinned.length);
-    const res = entry.is_pinned ? preview.infoUnpinNav(entry.id) : preview.infoPinNav(entry.id);
+    const res = entry.isPinned ? preview.infoUnpinNav(entry.id) : preview.infoPinNav(entry.id);
     if (!res.ok) {
       showErrorToast(res, { context: t("info.nav.pin") });
       return;
@@ -1146,9 +1146,9 @@ export function NavView(props: {
     }
   }
 
-  const pendingDelete = signal<NavEntry | undefined>(undefined);
+  const pendingDelete = signal<NavEntryJs | undefined>(undefined);
 
-  function handleDeleteCustom(entry: NavEntry) {
+  function handleDeleteCustom(entry: NavEntryJs) {
     const res = preview.infoRemoveCustomNav(entry.id);
     if (!res.ok) {
       showErrorToast(res, { context: t("common.delete") });
@@ -1157,7 +1157,7 @@ export function NavView(props: {
     bumpInfoRevision();
   }
 
-  function requestDeleteCustom(entry: NavEntry) {
+  function requestDeleteCustom(entry: NavEntryJs) {
     pendingDelete.set(entry);
   }
 

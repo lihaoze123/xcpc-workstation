@@ -4768,11 +4768,6 @@ fn practice_app(label: &str) -> (TempDir, TempDir, Preview) {
     (data, ws, app)
 }
 
-fn report(res: &crate::types::JsonReportResultJs) -> JsonValue {
-    assert!(res.ok, "error: {:?} {:?}", res.code, res.error);
-    serde_json::from_str(res.report_json.as_deref().unwrap()).unwrap()
-}
-
 #[test]
 fn practice_workbench_open_edit_samples_meta_and_source() {
     let (_data, ws, app) = practice_app("bench");
@@ -5367,14 +5362,12 @@ fn workspace_vp_lifecycle_read_only_and_legacy_migration() {
     let no_ws_list = app.info_list_vp_sessions(None, None);
     assert!(!no_ws_list.ok);
     assert_eq!(no_ws_list.code.as_deref(), Some("no_workspace"));
-    let no_ws_start = app.info_start_vp(
-        serde_json::json!({
-            "contest_id": contest_id,
-            "team_name": "NoWsTeam",
-            "apply_freeze": false,
-        })
-        .to_string(),
-    );
+    let no_ws_start = app.info_start_vp(crate::VpStartInputJs {
+        contest_id: contest_id.clone(),
+        team_name: "NoWsTeam".to_owned(),
+        apply_freeze: Some(false),
+        ..Default::default()
+    });
     assert!(!no_ws_start.ok);
     assert_eq!(no_ws_start.code.as_deref(), Some("no_workspace"));
 
@@ -5385,17 +5378,18 @@ fn workspace_vp_lifecycle_read_only_and_legacy_migration() {
             .is_none()
     );
 
-    let started = report(
-        &app.info_start_vp(
-            serde_json::json!({
-                "contest_id": contest_id,
-                "team_name": "FreshTeam",
-                "apply_freeze": false,
-            })
-            .to_string(),
-        ),
+    let started_res = app.info_start_vp(crate::VpStartInputJs {
+        contest_id: contest_id.clone(),
+        team_name: "FreshTeam".to_owned(),
+        apply_freeze: Some(false),
+        ..Default::default()
+    });
+    assert!(
+        started_res.ok,
+        "info_start_vp error: {:?}",
+        started_res.error
     );
-    let new_id = started["id"].as_str().unwrap().to_owned();
+    let new_id = started_res.session.expect("started VP session").id;
     assert!(
         ws_dir
             .0
@@ -5460,21 +5454,60 @@ fn workspace_vp_lifecycle_read_only_and_legacy_migration() {
         .expect("vps group present");
     assert!(vp_group.items.iter().any(|item| item.target == new_id));
 
-    let run = report(
-        &app.info_add_vp_run(
-            new_id.clone(),
-            serde_json::json!({ "problem_index": 0, "timestamp_seconds": 300, "status": "AC" })
-                .to_string(),
-        ),
+    let run_res = app.info_add_vp_run(
+        new_id.clone(),
+        crate::VpAddRunInputJs {
+            problem_index: Some(0),
+            timestamp_seconds: 300.0,
+            status: "AC".to_owned(),
+            ..Default::default()
+        },
     );
-    let run_id = run["id"].as_str().unwrap().to_owned();
-    let elapsed_updated = report(&app.info_update_vp_elapsed(new_id.clone(), 600));
-    assert_eq!(elapsed_updated["elapsed_seconds"], 600);
-    let standings = report(&app.info_compute_vp_standings(new_id.clone(), None, None, None));
-    assert_eq!(standings["virtual_row"]["solved"], 1);
+    assert!(run_res.ok, "info_add_vp_run error: {:?}", run_res.error);
+    let run_id = run_res.run.expect("added VP run").id;
+    let elapsed_res = app.info_update_vp_elapsed(new_id.clone(), 600);
+    assert!(
+        elapsed_res.ok,
+        "info_update_vp_elapsed error: {:?}",
+        elapsed_res.error
+    );
+    assert_eq!(
+        elapsed_res
+            .session
+            .expect("updated VP session")
+            .elapsed_seconds,
+        600.0
+    );
+    let standings_res = app.info_compute_vp_standings(new_id.clone(), None, None, None);
+    assert!(
+        standings_res.ok,
+        "info_compute_vp_standings error: {:?}",
+        standings_res.error
+    );
+    assert_eq!(
+        standings_res
+            .standings
+            .expect("VP standings")
+            .virtual_row
+            .expect("virtual row")
+            .solved,
+        1
+    );
 
-    let finished = report(&app.info_finish_vp(new_id.clone(), Some(18_000)));
-    assert_eq!(finished["session"]["solved_count"], 1);
+    let finished_res = app.info_finish_vp(new_id.clone(), Some(18_000));
+    assert!(
+        finished_res.ok,
+        "info_finish_vp error: {:?}",
+        finished_res.error
+    );
+    assert_eq!(
+        finished_res
+            .summary
+            .expect("VP finish summary")
+            .session
+            .solved_count,
+        1
+    );
     assert!(app.info_delete_vp_run(new_id.clone(), run_id).ok);
     assert!(app.info_delete_vp_session(new_id.clone()).ok);
     assert!(!ws_dir.0.join(format!("training/vp/{new_id}.json")).exists());
@@ -5487,14 +5520,12 @@ fn workspace_vp_lifecycle_read_only_and_legacy_migration() {
             .error
             .is_none()
     );
-    let ro_res = ro_app.info_start_vp(
-        serde_json::json!({
-            "contest_id": contest_id,
-            "team_name": "Blocked",
-            "apply_freeze": true,
-        })
-        .to_string(),
-    );
+    let ro_res = ro_app.info_start_vp(crate::VpStartInputJs {
+        contest_id: contest_id.clone(),
+        team_name: "Blocked".to_owned(),
+        apply_freeze: Some(true),
+        ..Default::default()
+    });
     assert!(!ro_res.ok);
     assert_eq!(ro_res.code.as_deref(), Some("read_only"));
 }

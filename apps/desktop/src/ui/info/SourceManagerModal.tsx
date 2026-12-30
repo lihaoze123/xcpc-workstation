@@ -15,17 +15,17 @@ import { boardFocusContestId, preview } from "../store";
 import { cardFadeImage } from "../theme";
 import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
+import type { InfoSourceJs } from "xcpc-workstation/native";
 import {
   classifySyncError,
   formatRelativeTime,
   isBoardSourceKind,
   isFeedSourceKind,
   isNativeSource,
-  parseInfoReport,
   siteOriginKey,
+  type BoardSourceKindInput,
 } from "./infoLogic";
 import { requestSiteIcons, SiteIcon } from "./SiteIcon";
-import type { BoardCacheClearReport, BoardContestSummary, BoardSourceKindInput, InfoSource, OpmlImportReport } from "./types";
 
 export type AddMode = "feed" | "nav" | "board";
 
@@ -36,11 +36,11 @@ const BOARD_ROW = CONTROL.sm + SPACE[6];
 /** The list's bottom edge fades out instead of cutting a row in half. */
 const LIST_FADE = SPACE[24];
 
-function sourceKindOf(src: InfoSource): AddMode {
+function sourceKindOf(src: InfoSourceJs): AddMode {
   return isFeedSourceKind(src.kind) ? "feed" : isBoardSourceKind(src.kind) ? "board" : "nav";
 }
 
-export function syncFailureText(message: string | null | undefined, kind?: InfoSource["kind"]): string {
+export function syncFailureText(message: string | null | undefined, kind?: InfoSourceJs["kind"]): string {
   switch (classifySyncError(message)) {
     case "not_feed":
       return kind && isBoardSourceKind(kind)
@@ -67,7 +67,7 @@ function parseKeywordList(raw: string): string[] {
 }
 
 function SourceRow(props: {
-  source: () => InfoSource;
+  source: () => InfoSourceJs;
   syncing: boolean;
   onSync: () => void;
   onToggle: (next: boolean) => void;
@@ -86,12 +86,12 @@ function SourceRow(props: {
   const isFeed = () => isFeedSourceKind(src().kind);
   const hasFilter = () => {
     const f = src().filter;
-    return Boolean((f?.exclude_keywords?.length ?? 0) > 0 || (f?.include_keywords?.length ?? 0) > 0);
+    return Boolean((f?.excludeKeywords?.length ?? 0) > 0 || (f?.includeKeywords?.length ?? 0) > 0);
   };
   const status = () => {
     const s = src();
-    if (s.last_error && s.consecutive_failures > 0) return { text: syncFailureText(s.last_error, s.kind), error: true };
-    if (s.last_synced_at) return { text: t("info.sources.lastSynced", { time: formatRelativeTime(s.last_synced_at, locale()) }), error: false };
+    if (s.lastError && s.consecutiveFailures > 0) return { text: syncFailureText(s.lastError, s.kind), error: true };
+    if (s.lastSyncedAt) return { text: t("info.sources.lastSynced", { time: formatRelativeTime(s.lastSyncedAt, locale()) }), error: false };
     return { text: t("info.sources.neverSynced"), error: false };
   };
   const menu = computed((): MenuEntry[] => [
@@ -107,8 +107,8 @@ function SourceRow(props: {
 
   function toggleFilterEditor() {
     if (!filtering()) {
-      excludeDraft.set((src().filter?.exclude_keywords ?? []).join(", "));
-      includeDraft.set((src().filter?.include_keywords ?? []).join(", "));
+      excludeDraft.set((src().filter?.excludeKeywords ?? []).join(", "));
+      includeDraft.set((src().filter?.includeKeywords ?? []).join(", "));
     }
     filtering.set(!filtering());
   }
@@ -289,7 +289,7 @@ export function SourceManagerModal(props: {
   /** Which kind the add row starts on: the view the dialog was opened from. */
   initialMode: AddMode;
   onClose: () => void;
-  sources: InfoSource[];
+  sources: InfoSourceJs[];
   onChanged: () => void;
   /** 「获取更多」: the shared install dialog for the selected kind. */
   onGetMore: (mode: AddMode) => void;
@@ -299,7 +299,7 @@ export function SourceManagerModal(props: {
   const urlInput = signal("");
   const formError = signal<string | undefined>(undefined);
   const busyIds = signal<ReadonlySet<string>>(new Set());
-  const pendingRemove = signal<InfoSource | null>(null);
+  const pendingRemove = signal<InfoSourceJs | null>(null);
   let suppressModalClose = false;
   let suppressModalCloseTimer: ReturnType<typeof setTimeout> | undefined;
   const dismissRemoveModal = () => {
@@ -368,8 +368,7 @@ export function SourceManagerModal(props: {
     }
     urlInput.set("");
     props.onChanged();
-    const added = parseInfoReport<InfoSource | null>(res, null);
-    if (added?.id) void syncOne(added.id);
+    if (res.source?.id) void syncOne(res.source.id);
   }
 
   async function handleImportLocalBoard(pickFolder: boolean) {
@@ -382,7 +381,7 @@ export function SourceManagerModal(props: {
       if (res.code !== "cancelled") showErrorToast(res, { context: t("info.board.importLocal") });
       return;
     }
-    const imported = parseInfoReport<BoardContestSummary | null>(res, null);
+    const imported = res.contest;
     showToast({ tone: "success", text: t("info.board.imported", { title: imported?.title ?? "" }) });
     props.onChanged();
     if (imported?.id) boardFocusContestId.set(imported.id);
@@ -400,8 +399,7 @@ export function SourceManagerModal(props: {
       showErrorToast(res, { context: t("info.sources.clearBoardCache") });
       return;
     }
-    const report = parseInfoReport<BoardCacheClearReport | null>(res, null);
-    const removed = report?.removed ?? 0;
+    const removed = res.removed ?? 0;
     showToast({
       tone: "success",
       text:
@@ -412,7 +410,7 @@ export function SourceManagerModal(props: {
     props.onChanged();
   }
 
-  function handleToggleEnabled(src: InfoSource, next: boolean) {
+  function handleToggleEnabled(src: InfoSourceJs, next: boolean) {
     const res = preview.infoUpdateSource(src.id, null, null, next);
     if (!res.ok) {
       showErrorToast(res, { context: t("info.sources.title") });
@@ -421,7 +419,7 @@ export function SourceManagerModal(props: {
     props.onChanged();
   }
 
-  function handleRename(src: InfoSource, name: string) {
+  function handleRename(src: InfoSourceJs, name: string) {
     const res = preview.infoUpdateSource(src.id, name, null, null);
     if (!res.ok) {
       showErrorToast(res, { context: t("info.sources.rename") });
@@ -430,7 +428,7 @@ export function SourceManagerModal(props: {
     props.onChanged();
   }
 
-  function handleSaveFilter(src: InfoSource, excludeKeywords: string[], includeKeywords: string[]) {
+  function handleSaveFilter(src: InfoSourceJs, excludeKeywords: string[], includeKeywords: string[]) {
     const res = preview.infoSetSourceFilter(src.id, excludeKeywords, includeKeywords);
     if (!res.ok) {
       showErrorToast(res, { context: t("info.sources.filter") });
@@ -439,7 +437,7 @@ export function SourceManagerModal(props: {
     props.onChanged();
   }
 
-  function handleRemove(src: InfoSource) {
+  function handleRemove(src: InfoSourceJs) {
     const res = preview.infoRemoveSource(src.id);
     if (!res.ok) {
       showErrorToast(res, { context: t("common.delete") });
@@ -458,9 +456,9 @@ export function SourceManagerModal(props: {
       if (res.code !== "cancelled") showErrorToast(res, { context: t("info.sources.importOpml") });
       return;
     }
-    const report = parseInfoReport<OpmlImportReport | null>(res, null);
+    const report = res.report;
     const addedCount = report?.added?.length ?? 0;
-    const skipped = report?.skipped_duplicates ?? 0;
+    const skipped = report?.skippedDuplicates ?? 0;
     showToast({
       tone: "success",
       text:

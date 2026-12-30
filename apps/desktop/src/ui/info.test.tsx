@@ -1,6 +1,13 @@
 // Unit & logic tests for Phase 9A Info Hub (`apps/desktop/src/ui/info/**` & 7-slot NavRail).
 
 import { describe, expect, open, test } from "nsh/test";
+import type {
+  BoardContestSummaryJs,
+  BoardRowJs,
+  InfoSourceJs,
+  NavCategoryGroupJs,
+  NavEntryJs,
+} from "xcpc-workstation/native";
 import { en, languagePref, zhCN } from "./i18n";
 import { stripEmptyInlineCode } from "./markdown";
 import { boardColumnWidth } from "./info/BoardView";
@@ -27,7 +34,6 @@ import {
   isPluginSourceKind,
   isSafeExternalUrl,
   matchesNavQuery,
-  parseInfoReport,
   resolveNavTableColumns,
   validateCustomNavForm,
   classifySyncError,
@@ -74,16 +80,15 @@ import {
   vpRemainingSeconds,
 } from "./info/infoLogic";
 import { displayRank, medalCutoffIndices, standingsCellPalette } from "./info/StandingsTable";
-import type { BoardContestSummary, BoardRow, InfoSource, NavCategoryGroup, NavEntry } from "./info/types";
 import { spaceName } from "./logic";
 import { infoSubTab } from "./store";
 
-function makeSource(partial: Partial<InfoSource> & Pick<InfoSource, "id" | "kind" | "name">): InfoSource {
+function makeSource(partial: Partial<InfoSourceJs> & Pick<InfoSourceJs, "id" | "kind" | "name">): InfoSourceJs {
   return {
     enabled: true,
-    ttl_seconds: 1800,
-    consecutive_failures: 0,
-    created_at: 1700000000,
+    ttlSeconds: 1800,
+    consecutiveFailures: 0,
+    createdAt: 1700000000,
     ...partial,
   };
 }
@@ -120,7 +125,7 @@ describe("Phase 9A Info Hub source classification & helpers", () => {
 
     const nativeFeed = makeSource({ id: "feed:1", kind: "feed_url", name: "Blog" });
     const disabledFeed = makeSource({ id: "feed:2", kind: "feed_url", name: "Muted", enabled: false });
-    const pluginNav = makeSource({ id: "plugin:p/nav", kind: "plugin_nav", name: "Starter", plugin_id: "p" });
+    const pluginNav = makeSource({ id: "plugin:p/nav", kind: "plugin_nav", name: "Starter", pluginId: "p" });
 
     expect(isNativeSource(nativeFeed)).toBe(true);
     expect(isNativeSource(pluginNav)).toBe(false);
@@ -157,13 +162,6 @@ describe("Phase 9A Info Hub source classification & helpers", () => {
     expect(isSafeExternalUrl("data:text/html,hi")).toBe(false);
     expect(isSafeExternalUrl("")).toBe(false);
     expect(extractUrlHost("https://qoj.ac/announcements?page=1")).toBe("qoj.ac");
-  });
-
-  test("parses JSON reports safely with fallback", () => {
-    expect(parseInfoReport({ ok: true, reportJson: '{"a":1}' }, { a: 0 })).toEqual({ a: 1 });
-    expect(parseInfoReport({ ok: false, reportJson: '{"a":1}' }, { a: 0 })).toEqual({ a: 0 });
-    expect(parseInfoReport({ ok: true, reportJson: "{broken" }, { a: 0 })).toEqual({ a: 0 });
-    expect(parseInfoReport(undefined, [1, 2])).toEqual([1, 2]);
   });
 
   test("formats relative timestamps and TTL in zh-CN and en", () => {
@@ -224,15 +222,15 @@ describe("Phase 9A Info Hub i18n coverage", () => {
   });
 });
 
-function makeNavEntry(partial: Partial<NavEntry> & Pick<NavEntry, "id" | "title">): NavEntry {
+function makeNavEntry(partial: Partial<NavEntryJs> & Pick<NavEntryJs, "id" | "title">): NavEntryJs {
   return {
     category: "groups",
-    category_label: { zh: "交流群", en: "Groups" },
+    categoryLabel: { zh: "交流群", en: "Groups" },
     description: "",
     tags: [],
-    sort_order: 0,
-    is_pinned: false,
-    is_custom: false,
+    sortOrder: 0,
+    isPinned: false,
+    isCustom: false,
     ...partial,
   };
 }
@@ -250,13 +248,13 @@ describe("Phase 9A Info Hub refinement: default tab, table layout, search & cust
     expect(en["info.feed.emptyNoSources.cta"]).toBe("Add Subscription");
   });
 
-  test("resolves table columns with auto-hiding of empty optional columns and custom column_labels", () => {
-    const group: NavCategoryGroup = {
+  test("resolves table columns with auto-hiding of empty optional columns and custom columnLabels", () => {
+    const group: NavCategoryGroupJs = {
       id: "groups",
       label: { zh: "交流群", en: "Groups" },
       order: 1,
       layout: "table",
-      column_labels: {
+      columnLabels: {
         copy: { zh: "群号", en: "Group ID" },
         meta: { zh: "主办方", en: "Organizer" },
       },
@@ -264,7 +262,7 @@ describe("Phase 9A Info Hub refinement: default tab, table layout, search & cust
         makeNavEntry({
           id: "g1",
           title: "区域赛选手群",
-          copy_value: "123456789",
+          copyValue: "123456789",
           meta: { zh: "ICPC 社区", en: "ICPC Community" },
         }),
       ],
@@ -292,8 +290,8 @@ describe("Phase 9A Info Hub refinement: default tab, table layout, search & cust
       note: "Note",
     });
 
-    // Built-in defaults when column_labels is omitted
-    const defaultGroup: NavCategoryGroup = {
+    // Built-in defaults when columnLabels is omitted
+    const defaultGroup: NavCategoryGroupJs = {
       id: "plain",
       label: "Plain",
       order: 2,
@@ -302,7 +300,7 @@ describe("Phase 9A Info Hub refinement: default tab, table layout, search & cust
         makeNavEntry({
           id: "p1",
           title: "Entry",
-          copy_value: "ABC-123",
+          copyValue: "ABC-123",
           note: { zh: "仅限校内", en: "Campus only" },
         }),
       ],
@@ -317,13 +315,13 @@ describe("Phase 9A Info Hub refinement: default tab, table layout, search & cust
     expect(defaultZh.labels.note).toBe("备注");
   });
 
-  test("client-side instant search matches copy_value, meta, note, and detail", () => {
+  test("client-side instant search matches copyValue, meta, note, and detail", () => {
     const entry = makeNavEntry({
       id: "qq-1",
       title: "区域赛选手交流群",
       url: null,
-      copy_value: "987654321",
-      copy_label: { zh: "QQ 群号", en: "QQ Group" },
+      copyValue: "987654321",
+      copyLabel: { zh: "QQ 群号", en: "QQ Group" },
       meta: { zh: "华东赛区", en: "East China" },
       note: { zh: "需实名验证", en: "Verification required" },
       detail: { zh: "提供赛后补题与直播回放链接", en: "Includes upsolving and VOD links" },
@@ -339,13 +337,13 @@ describe("Phase 9A Info Hub refinement: default tab, table layout, search & cust
     expect(hasNavDetailContent(entry, "zh-CN")).toBe(true);
   });
 
-  test("validates custom entry form requiring title and at least one of url or copy_value", () => {
+  test("validates custom entry form requiring title and at least one of url or copyValue", () => {
     expect(validateCustomNavForm({ title: "  ", url: "https://qoj.ac" })).toBe("title_required");
-    expect(validateCustomNavForm({ title: "Group", url: "", copy_value: "" })).toBe("url_or_copy_required");
-    expect(validateCustomNavForm({ title: "Group", url: "", copy_value: "123456789" })).toBeNull();
-    expect(validateCustomNavForm({ title: "QOJ", url: "https://qoj.ac", copy_value: "" })).toBeNull();
-    expect(validateCustomNavForm({ title: "Both", url: "https://qoj.ac", copy_value: "INV-2026" })).toBeNull();
-    expect(validateCustomNavForm({ title: "Bad", url: "javascript:alert(1)", copy_value: "123" })).toBe("url_invalid");
+    expect(validateCustomNavForm({ title: "Group", url: "", copyValue: "" })).toBe("url_or_copy_required");
+    expect(validateCustomNavForm({ title: "Group", url: "", copyValue: "123456789" })).toBeNull();
+    expect(validateCustomNavForm({ title: "QOJ", url: "https://qoj.ac", copyValue: "" })).toBeNull();
+    expect(validateCustomNavForm({ title: "Both", url: "https://qoj.ac", copyValue: "INV-2026" })).toBeNull();
+    expect(validateCustomNavForm({ title: "Bad", url: "javascript:alert(1)", copyValue: "123" })).toBe("url_invalid");
   });
 
   test("renders table layout with custom headers, hides empty columns, handles copy-only row and inline detail expansion", async () => {
@@ -459,13 +457,13 @@ describe("Phase 9A Info Hub refinement: default tab, table layout, search & cust
   });
 
   test("sidebar groups categories by source and picks a default view", () => {
-    const entry = (id: string, source: string | null, custom = false): NavEntry => ({
+    const entry = (id: string, source: string | null, custom = false): NavEntryJs => ({
       ...gridEntryFor(id),
-      source_id: source,
-      source_name: source ? { zh: `源 ${source}`, en: `Source ${source}` } : null,
-      is_custom: custom,
+      sourceId: source,
+      sourceName: source ? { zh: `源 ${source}`, en: `Source ${source}` } : null,
+      isCustom: custom,
     });
-    const group = (id: string, entries: NavEntry[]): NavCategoryGroup => ({ id, label: { zh: `类 ${id}`, en: id }, order: 0, entries });
+    const group = (id: string, entries: NavEntryJs[]): NavCategoryGroupJs => ({ id, label: { zh: `类 ${id}`, en: id }, order: 0, layout: "grid", entries });
     const groups = [
       group("a1", [entry("x", "A"), entry("y", "A")]),
       group("a2", [entry("z", "A")]),
@@ -492,7 +490,7 @@ describe("Phase 9A Info Hub refinement: default tab, table layout, search & cust
         label: "G",
         order: 0,
         layout: "table",
-        entries: [{ ...gridEntryFor("q"), copy_value: "1", meta: "m", description: "d", note: "n" }],
+        entries: [{ ...gridEntryFor("q"), copyValue: "1", meta: "m", description: "d", note: "n" }],
       },
       "zh-CN",
     );
@@ -506,42 +504,42 @@ describe("Phase 9A Info Hub refinement: default tab, table layout, search & cust
   });
 });
 
-function gridEntryFor(title: string): NavEntry {
+function gridEntryFor(title: string): NavEntryJs {
   return {
     id: title,
     category: "oj",
-    category_label: "OJ",
+    categoryLabel: "OJ",
     title,
     url: "https://example.com/",
     description: "",
     tags: [],
-    sort_order: 0,
-    is_pinned: false,
-    is_custom: false,
+    sortOrder: 0,
+    isPinned: false,
+    isCustom: false,
   };
 }
 
-function makeBoardContest(partial: Partial<BoardContestSummary> & Pick<BoardContestSummary, "id" | "title">): BoardContestSummary {
+function makeBoardContest(partial: Partial<BoardContestSummaryJs> & Pick<BoardContestSummaryJs, "id" | "title">): BoardContestSummaryJs {
   return {
-    source_id: "xcpcio:1",
+    sourceId: "xcpcio:1",
     year: 2025,
-    start_time: 1740000000,
-    duration_seconds: 18000,
-    frozen_seconds: 3600,
-    problem_count: 13,
+    startTime: 1740000000,
+    durationSeconds: 18000,
+    frozenSeconds: 3600,
+    problemCount: 13,
     meta: {
       id: partial.id,
-      source_id: partial.source_id ?? "xcpcio:1",
+      sourceId: partial.sourceId ?? "xcpcio:1",
       title: partial.title,
       year: partial.year ?? 2025,
-      duration_seconds: 18000,
-      frozen_seconds: 3600,
-      problem_count: 13,
-      problem_labels: ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"],
-      penalty_minutes: 20,
+      durationSeconds: 18000,
+      frozenSeconds: 3600,
+      problemCount: 13,
+      problemLabels: ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"],
+      penaltyMinutes: 20,
     },
-    data_cached_at: null,
-    is_cached: false,
+    dataCachedAt: null,
+    isCached: false,
     ...partial,
   };
 }
@@ -564,11 +562,11 @@ describe("Phase 9B Boards & Local VP logic", () => {
 
   test("filters board contests by query (incl. group and short name), year, and cache state", () => {
     const list = [
-      makeBoardContest({ id: "c1", title: "ICPC Nanjing 2025", year: 2025, is_cached: true }),
-      makeBoardContest({ id: "c2", title: "CCPC Harbin 2024", year: 2024, is_cached: false }),
-      makeBoardContest({ id: "c3", title: "Zhejiang Provincial 2025", year: 2025, is_cached: true }),
+      makeBoardContest({ id: "c1", title: "ICPC Nanjing 2025", year: 2025, isCached: true }),
+      makeBoardContest({ id: "c2", title: "CCPC Harbin 2024", year: 2024, isCached: false }),
+      makeBoardContest({ id: "c3", title: "Zhejiang Provincial 2025", year: 2025, isCached: true }),
     ];
-    list[2].meta = { ...list[2].meta, group: ["省赛", "浙江省赛"], short_title: "2025 浙江" };
+    list[2].meta = { ...list[2].meta, group: ["省赛", "浙江省赛"], shortTitle: "2025 浙江" };
 
     expect(extractBoardYears(list)).toEqual([2025, 2024]);
     expect(filterBoardContests(list, { year: 2025 }).map((c) => c.id)).toEqual(["c1", "c3"]);
@@ -589,61 +587,61 @@ describe("Phase 9B Boards & Local VP logic", () => {
 
     expect(
       formatBoardCellPrimary({
-        problem_index: 0,
+        problemIndex: 0,
         status: "first_blood",
         attempts: 1,
-        pending_attempts: 0,
-        is_first_blood: true,
+        pendingAttempts: 0,
+        isFirstBlood: true,
       }),
     ).toBe("+");
     expect(
       formatBoardCellPrimary({
-        problem_index: 1,
+        problemIndex: 1,
         status: "accepted",
         attempts: 3,
-        pending_attempts: 0,
-        is_first_blood: false,
+        pendingAttempts: 0,
+        isFirstBlood: false,
       }),
     ).toBe("+2");
     expect(
       formatBoardCellPrimary({
-        problem_index: 2,
+        problemIndex: 2,
         status: "attempted",
         attempts: 2,
-        pending_attempts: 0,
-        is_first_blood: false,
+        pendingAttempts: 0,
+        isFirstBlood: false,
       }),
     ).toBe("-2");
     expect(
       formatBoardCellPrimary({
-        problem_index: 3,
+        problemIndex: 3,
         status: "frozen",
         attempts: 1,
-        pending_attempts: 2,
-        is_first_blood: false,
+        pendingAttempts: 2,
+        isFirstBlood: false,
       }),
     ).toBe("?3");
   });
 
   test("enforces anti-spoiler guard during active VP and unlocks once finished", () => {
-    const activeSession = { ended_at: null, elapsed_seconds: 15000, apply_freeze: true };
+    const activeSession = { endedAt: null, elapsedSeconds: 15000, applyFreeze: true };
     expect(
-      isVpStandingsSpoilerSafe(activeSession, { cutoff_seconds: 15000, duration_seconds: 18000, is_frozen: true }),
+      isVpStandingsSpoilerSafe(activeSession, { cutoffSeconds: 15000, durationSeconds: 18000, isFrozen: true }),
     ).toBe(true);
-    // Rejects standings whose cutoff is ahead of elapsed_seconds
+    // Rejects standings whose cutoff is ahead of elapsedSeconds
     expect(
-      isVpStandingsSpoilerSafe(activeSession, { cutoff_seconds: 18000, duration_seconds: 18000, is_frozen: true }),
+      isVpStandingsSpoilerSafe(activeSession, { cutoffSeconds: 18000, durationSeconds: 18000, isFrozen: true }),
     ).toBe(false);
-    // Rejects unfrozen standings inside the final hour when apply_freeze is true
+    // Rejects unfrozen standings inside the final hour when applyFreeze is true
     expect(
-      isVpStandingsSpoilerSafe(activeSession, { cutoff_seconds: 15000, duration_seconds: 18000, is_frozen: false }),
+      isVpStandingsSpoilerSafe(activeSession, { cutoffSeconds: 15000, durationSeconds: 18000, isFrozen: false }),
     ).toBe(false);
 
     // Finished sessions allow unfrozen final standings
-    const finishedSession = { ended_at: 1750000000, elapsed_seconds: 18000, apply_freeze: true };
+    const finishedSession = { endedAt: 1750000000, elapsedSeconds: 18000, applyFreeze: true };
     expect(isVpFinished(finishedSession)).toBe(true);
     expect(
-      isVpStandingsSpoilerSafe(finishedSession, { cutoff_seconds: 18000, duration_seconds: 18000, is_frozen: false }),
+      isVpStandingsSpoilerSafe(finishedSession, { cutoffSeconds: 18000, durationSeconds: 18000, isFrozen: false }),
     ).toBe(true);
   });
 
@@ -654,11 +652,11 @@ describe("Phase 9B Boards & Local VP logic", () => {
     expect(isWarmupContest({ id: "x::ccpc/12th/xiamen", title: "厦门站 - 正式赛" })).toBe(false);
 
     const withWarmups = [
-      makeBoardContest({ id: "s::ccpc/12th/xiamen", title: "CCPC 厦门站 - 正式赛", year: 2026, start_time: 300 }),
-      makeBoardContest({ id: "s::ccpc/12th/xiamen-warmup", title: "CCPC 厦门站 - 热身赛", year: 2026, start_time: 200 }),
-      makeBoardContest({ id: "s::prov/2026/shanghai", title: "2026 上海市赛", year: 2026, start_time: 500 }),
-      makeBoardContest({ id: "s::prov/2026/shanghai-warmup", title: "2026 上海市赛 热身赛", year: 2026, start_time: 400 }),
-      makeBoardContest({ id: "s::lonely-warmup", title: "孤立热身赛", year: 2025, start_time: 100 }),
+      makeBoardContest({ id: "s::ccpc/12th/xiamen", title: "CCPC 厦门站 - 正式赛", year: 2026, startTime: 300 }),
+      makeBoardContest({ id: "s::ccpc/12th/xiamen-warmup", title: "CCPC 厦门站 - 热身赛", year: 2026, startTime: 200 }),
+      makeBoardContest({ id: "s::prov/2026/shanghai", title: "2026 上海市赛", year: 2026, startTime: 500 }),
+      makeBoardContest({ id: "s::prov/2026/shanghai-warmup", title: "2026 上海市赛 热身赛", year: 2026, startTime: 400 }),
+      makeBoardContest({ id: "s::lonely-warmup", title: "孤立热身赛", year: 2025, startTime: 100 }),
       makeBoardContest({ id: "s::undated", title: "Undated Cup", year: null }),
     ];
     const paired = pairBoardWarmups(withWarmups);
@@ -677,21 +675,21 @@ describe("Phase 9B Boards & Local VP logic", () => {
 
     // Groups from the sources: fixed type order first, then by the sources' order; sections in
     // the sources' order; same-named types and sections from two sources merge, nothing deduplicated.
-    const grouped = (id: string, group: string[], order: number, extra: Partial<BoardContestSummary> = {}, short?: string) => {
-      const c = makeBoardContest({ id, title: `${id} 正式赛`, source_id: id.slice(0, 1), ...extra });
-      c.meta = { ...c.meta, group, index_order: order, short_title: short };
+    const grouped = (id: string, group: string[], order: number, extra: Partial<BoardContestSummaryJs> = {}, short?: string) => {
+      const c = makeBoardContest({ id, title: `${id} 正式赛`, sourceId: id.slice(0, 1), ...extra });
+      c.meta = { ...c.meta, group, indexOrder: order, shortTitle: short };
       return c;
     };
     const tree = buildBoardTree(
       pairBoardWarmups([
-        grouped("a::ucup", ["Universal Cup", "Season 3"], 0, { start_time: 10 }),
-        grouped("a::bj", ["省赛", "北京市赛"], 1, { start_time: 10 }),
-        grouped("a::hb", ["省赛", "河北省赛"], 2, { start_time: 10 }),
-        grouped("a::icpc-xa", ["ICPC", "ICPC 2026 (51st)"], 3, { start_time: 30 }, "西安站"),
-        grouped("a::icpc-old", ["ICPC", "ICPC 2025 (50th)"], 4, { start_time: 5 }),
-        grouped("b::icpc-nj", ["ICPC", "ICPC 2026 (51st)"], 0, { start_time: 40 }, "南京站"),
-        grouped("b::icpc-xa", ["ICPC", "ICPC 2026 (51st)"], 1, { start_time: 30 }, "西安站"),
-        grouped("a::ccpc", ["CCPC"], 5, { start_time: 10 }),
+        grouped("a::ucup", ["Universal Cup", "Season 3"], 0, { startTime: 10 }),
+        grouped("a::bj", ["省赛", "北京市赛"], 1, { startTime: 10 }),
+        grouped("a::hb", ["省赛", "河北省赛"], 2, { startTime: 10 }),
+        grouped("a::icpc-xa", ["ICPC", "ICPC 2026 (51st)"], 3, { startTime: 30 }, "西安站"),
+        grouped("a::icpc-old", ["ICPC", "ICPC 2025 (50th)"], 4, { startTime: 5 }),
+        grouped("b::icpc-nj", ["ICPC", "ICPC 2026 (51st)"], 0, { startTime: 40 }, "南京站"),
+        grouped("b::icpc-xa", ["ICPC", "ICPC 2026 (51st)"], 1, { startTime: 30 }, "西安站"),
+        grouped("a::ccpc", ["CCPC"], 5, { startTime: 10 }),
         makeBoardContest({ id: "a::loose", title: "Loose Cup", year: 2024 }),
       ]),
       "其他",
@@ -724,9 +722,9 @@ describe("Phase 9B Boards & Local VP logic", () => {
     expect(boardShortName(icpc.sections[0].entries[0].contest)).toBe("南京站");
 
     // Row dates: `MM-DD` under a section named by its year, the full date under a province.
-    expect(boardRowDate({ start_time: 1795838400, year: 2026 }, "ICPC 2026 (51st)")).toMatch(/^\d{2}-\d{2}$/);
-    expect(boardRowDate({ start_time: 1795838400, year: 2026 }, "北京市赛")).toMatch(/^2026-\d{2}-\d{2}$/);
-    expect(boardRowDate({ start_time: null, year: 2016 }, "北京市赛")).toBe("2016");
+    expect(boardRowDate({ startTime: 1795838400, year: 2026 }, "ICPC 2026 (51st)")).toMatch(/^\d{2}-\d{2}$/);
+    expect(boardRowDate({ startTime: 1795838400, year: 2026 }, "北京市赛")).toMatch(/^2026-\d{2}-\d{2}$/);
+    expect(boardRowDate({ startTime: null, year: 2016 }, "北京市赛")).toBe("2016");
     expect(boardShortName(icpc.sections[1].entries[0].contest)).toBe("a::icpc-old");
     expect(formatContestMonthDay(null)).toBe("");
     expect(formatContestMonthDay(1795838400)).toMatch(/^\d{2}-\d{2}$/);
@@ -735,40 +733,40 @@ describe("Phase 9B Boards & Local VP logic", () => {
   test("formats compact tries/min cells, computes VP progress freeze segment, and filters official rows", () => {
     expect(
       formatBoardCellCompact({
-        problem_index: 0,
+        problemIndex: 0,
         status: "first_blood",
         attempts: 1,
-        pending_attempts: 0,
-        ac_time_minutes: 9,
-        is_first_blood: true,
+        pendingAttempts: 0,
+        acTimeMinutes: 9,
+        isFirstBlood: true,
       }),
     ).toBe("1/9");
     expect(
       formatBoardCellCompact({
-        problem_index: 1,
+        problemIndex: 1,
         status: "accepted",
         attempts: 2,
-        pending_attempts: 0,
-        ac_time_minutes: 114,
-        is_first_blood: false,
+        pendingAttempts: 0,
+        acTimeMinutes: 114,
+        isFirstBlood: false,
       }),
     ).toBe("2/114");
     expect(
       formatBoardCellCompact({
-        problem_index: 2,
+        problemIndex: 2,
         status: "attempted",
         attempts: 3,
-        pending_attempts: 0,
-        is_first_blood: false,
+        pendingAttempts: 0,
+        isFirstBlood: false,
       }),
     ).toBe("-3");
     expect(
       formatBoardCellCompact({
-        problem_index: 3,
+        problemIndex: 3,
         status: "frozen",
         attempts: 1,
-        pending_attempts: 1,
-        is_first_blood: false,
+        pendingAttempts: 1,
+        isFirstBlood: false,
       }),
     ).toBe("2?");
 
@@ -791,52 +789,52 @@ describe("Phase 9B Boards & Local VP logic", () => {
 
     // OKLCH cell & header palette produce valid hex/rgba strings in both light & dark themes
     const fbLight = standingsCellPalette(
-      { problem_index: 0, status: "first_blood", attempts: 1, pending_attempts: 0, is_first_blood: true },
+      { problemIndex: 0, status: "first_blood", attempts: 1, pendingAttempts: 0, isFirstBlood: true },
       false,
     );
     expect(fbLight.bg).toMatch(/^#[0-9A-F]{6}$/);
     expect(fbLight.fg).toMatch(/^#[0-9A-F]{6}$/);
 
     // Official-only filter excludes unofficial real teams but always preserves virtual rows
-    const mockRows: BoardRow[] = [
-      { rank: 1, official_rank: 1, school_rank: 1, is_unofficial: false, team_id: "o1", team_name: "Official", is_virtual: false, solved: 5, penalty_minutes: 300, last_ac_seconds: 5000, cells: [] },
-      { rank: 2, official_rank: null, school_rank: null, is_unofficial: true, team_id: "u1", team_name: "Star", is_virtual: false, solved: 4, penalty_minutes: 200, last_ac_seconds: 4000, cells: [] },
-      { rank: 3, official_rank: 2, school_rank: null, is_unofficial: true, team_id: "vp", team_name: "My Team", is_virtual: true, solved: 3, penalty_minutes: 150, last_ac_seconds: 3000, cells: [] },
+    const mockRows: BoardRowJs[] = [
+      { rank: 1, officialRank: 1, schoolRank: 1, isUnofficial: false, teamId: "o1", teamName: "Official", isVirtual: false, solved: 5, penaltyMinutes: 300, lastAcSeconds: 5000, cells: [] },
+      { rank: 2, officialRank: null, schoolRank: null, isUnofficial: true, teamId: "u1", teamName: "Star", isVirtual: false, solved: 4, penaltyMinutes: 200, lastAcSeconds: 4000, cells: [] },
+      { rank: 3, officialRank: 2, schoolRank: null, isUnofficial: true, teamId: "vp", teamName: "My Team", isVirtual: true, solved: 3, penaltyMinutes: 150, lastAcSeconds: 3000, cells: [] },
     ];
-    expect(filterStandingsRows(mockRows, false).map((r) => r.team_id)).toEqual(["o1", "u1", "vp"]);
-    expect(filterStandingsRows(mockRows, true).map((r) => r.team_id)).toEqual(["o1", "vp"]);
+    expect(filterStandingsRows(mockRows, false).map((r) => r.teamId)).toEqual(["o1", "u1", "vp"]);
+    expect(filterStandingsRows(mockRows, true).map((r) => r.teamId)).toEqual(["o1", "vp"]);
 
     // Issue #11: team/school search matches team name OR organization (never AND)
-    const searchRows: BoardRow[] = [
-      { ...mockRows[0], team_id: "t1", team_name: "PERFECT GIRL", organization: "清华大学", is_unofficial: false },
-      { ...mockRows[0], team_id: "t2", team_name: "至亮之焰+", organization: "浙江大学", is_unofficial: false },
-      { ...mockRows[0], team_id: "t3", team_name: "未名湖畔", organization: "北京大学", is_unofficial: false },
-      { ...mockRows[0], team_id: "t4", team_name: "镇北皇", organization: "北京邮电大学", is_unofficial: false },
-      { ...mockRows[1], team_id: "t5", team_name: "北大打星队", organization: "北京大学", is_unofficial: true },
+    const searchRows: BoardRowJs[] = [
+      { ...mockRows[0], teamId: "t1", teamName: "PERFECT GIRL", organization: "清华大学", isUnofficial: false },
+      { ...mockRows[0], teamId: "t2", teamName: "至亮之焰+", organization: "浙江大学", isUnofficial: false },
+      { ...mockRows[0], teamId: "t3", teamName: "未名湖畔", organization: "北京大学", isUnofficial: false },
+      { ...mockRows[0], teamId: "t4", teamName: "镇北皇", organization: "北京邮电大学", isUnofficial: false },
+      { ...mockRows[1], teamId: "t5", teamName: "北大打星队", organization: "北京大学", isUnofficial: true },
     ];
-    expect(filterStandingsRows(searchRows, true, "P").map((r) => r.team_id)).toEqual(["t1"]);
-    expect(filterStandingsRows(searchRows, true, "之").map((r) => r.team_id)).toEqual(["t2"]);
-    expect(filterStandingsRows(searchRows, true, "北京").map((r) => r.team_id)).toEqual(["t3", "t4"]);
-    expect(filterStandingsRows(searchRows, false, "北京").map((r) => r.team_id)).toEqual(["t3", "t4", "t5"]);
-    expect(filterStandingsRows(searchRows, true, "北").map((r) => r.team_id)).toEqual(["t3", "t4"]);
-    expect(filterStandingsRows(searchRows, true, "清华 perfect").map((r) => r.team_id)).toEqual(["t1"]);
-    expect(filterStandingsRows(searchRows, true, "不存在的队").map((r) => r.team_id)).toEqual([]);
+    expect(filterStandingsRows(searchRows, true, "P").map((r) => r.teamId)).toEqual(["t1"]);
+    expect(filterStandingsRows(searchRows, true, "之").map((r) => r.teamId)).toEqual(["t2"]);
+    expect(filterStandingsRows(searchRows, true, "北京").map((r) => r.teamId)).toEqual(["t3", "t4"]);
+    expect(filterStandingsRows(searchRows, false, "北京").map((r) => r.teamId)).toEqual(["t3", "t4", "t5"]);
+    expect(filterStandingsRows(searchRows, true, "北").map((r) => r.teamId)).toEqual(["t3", "t4"]);
+    expect(filterStandingsRows(searchRows, true, "清华 perfect").map((r) => r.teamId)).toEqual(["t1"]);
+    expect(filterStandingsRows(searchRows, true, "不存在的队").map((r) => r.teamId)).toEqual([]);
 
     // One rank column: overall rank, or official rank while 「仅正式队」 is on
     // One rank column: star teams `*`, everyone else (the VP row too) the official rank
     expect(displayRank(mockRows[0])).toBe("1");
     expect(displayRank(mockRows[1])).toBe("*");
     expect(displayRank(mockRows[2])).toBe("2");
-    expect(displayRank({ ...mockRows[0], rank: 4, official_rank: null })).toBe("4");
-    expect(displayRank({ ...mockRows[0], rank: null, official_rank: null })).toBe("—");
+    expect(displayRank({ ...mockRows[0], rank: 4, officialRank: null })).toBe("4");
+    expect(displayRank({ ...mockRows[0], rank: null, officialRank: null })).toBe("—");
 
     // Medal cutoff lines go under the last official medalist of each tier
-    const medalRows: BoardRow[] = [
-      { ...mockRows[0], team_id: "g1", medal: "gold" },
-      { ...mockRows[0], team_id: "g2", medal: "gold" },
-      { ...mockRows[1], team_id: "star", medal: "silver" },
-      { ...mockRows[0], team_id: "s1", medal: "silver" },
-      { ...mockRows[0], team_id: "n1", medal: null },
+    const medalRows: BoardRowJs[] = [
+      { ...mockRows[0], teamId: "g1", medal: "gold" },
+      { ...mockRows[0], teamId: "g2", medal: "gold" },
+      { ...mockRows[1], teamId: "star", medal: "silver" },
+      { ...mockRows[0], teamId: "s1", medal: "silver" },
+      { ...mockRows[0], teamId: "n1", medal: null },
     ];
     expect([...medalCutoffIndices(medalRows).entries()]).toEqual([
       [1, "gold"],

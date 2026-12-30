@@ -637,7 +637,7 @@ fn static_ui_metadata_no_muted_guardrail() {
         (
             "src/ui/info/BoardView.tsx",
             "board run timestamp",
-            "formatRunTimestamp(entry.timestamp_seconds)",
+            "formatRunTimestamp(entry.timestampSeconds)",
         ),
         (
             "src/ui/library/cells.tsx",

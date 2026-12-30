@@ -41,6 +41,7 @@ import {
   TYPE,
 } from "../tokens";
 import { requestSiteIcons, SiteIcon } from "./SiteIcon";
+import type { FeedRenderDocJs, InfoItemJs, InfoItemSummaryJs, InfoSourceJs } from "xcpc-workstation/native";
 import {
   extractUrlHost,
   formatAbsoluteDateTime,
@@ -48,10 +49,9 @@ import {
   hasEnabledFeedSources,
   isFeedSourceKind,
   isSafeExternalUrl,
-  parseInfoReport,
   siteOriginKey,
+  type FeedStatusFilter,
 } from "./infoLogic";
-import type { FeedRenderDoc, FeedStatusFilter, InfoItem, InfoItemSummary, InfoSource } from "./types";
 import { READER_TEXT_CLASSES, READER_TEXT_STYLES, stripEmptyInlineCode, useActiveTextViewScheme } from "../markdown";
 import { MissingImage } from "./WikiReader";
 
@@ -61,11 +61,16 @@ function openExternalSafe(url: string) {
 }
 
 /** The article's body: one `TextView`, never refetched images (Core `feed_render`). */
-export function FeedReaderBody(props: { render: FeedRenderDoc; fallbackUrl: string; active?: boolean }) {
+export function FeedReaderBody(props: { render: FeedRenderDocJs; fallbackUrl: string; active?: boolean }) {
   const { hasActivated, scheme: activeScheme } = useActiveTextViewScheme(() => props.active ?? true);
-  const blocks = computed(() => stripEmptyInlineCode(props.render.blocks));
+  const blocks = computed(() =>
+    stripEmptyInlineCode(props.render.blocks as Parameters<typeof stripEmptyInlineCode>[0]),
+  );
   const footnotes = computed(() =>
-    (props.render.footnotes ?? []).map((f) => ({ ...f, children: stripEmptyInlineCode(f.children) })),
+    (props.render.footnotes ?? []).map((f) => ({
+      ...f,
+      children: stripEmptyInlineCode(f.children as Parameters<typeof stripEmptyInlineCode>[0]),
+    })),
   );
   return (
     <If
@@ -120,7 +125,7 @@ export function FeedReaderBody(props: { render: FeedRenderDoc; fallbackUrl: stri
 
 export function FeedView(props: {
   active: boolean;
-  sources: InfoSource[];
+  sources: InfoSourceJs[];
   onOpenSourceManager: () => void;
   onBrowsePacks: () => void;
   onRefresh: () => void;
@@ -128,11 +133,11 @@ export function FeedView(props: {
   const query = signal("");
   const sourceFilter = signal<string>("__all__");
   const statusFilter = signal<FeedStatusFilter>("all");
-  const items = signal<InfoItemSummary[]>([]);
+  const items = signal<InfoItemSummaryJs[]>([]);
   const selectedId = signal<string | undefined>(undefined);
   /** The article shown and its body: both change together, once the next one is rendered. */
-  const selectedDetail = signal<InfoItem | undefined>(undefined);
-  const selectedRender = signal<FeedRenderDoc>({ blocks: [] });
+  const selectedDetail = signal<InfoItemJs | undefined>(undefined);
+  const selectedRender = signal<FeedRenderDocJs>({ blocks: [], footnotes: [] });
   let renderSeq = 0;
   let readerScroll: ScrollRef | null = null;
   const markAllFeedback = createTransientFlag(1600);
@@ -162,12 +167,12 @@ export function FeedView(props: {
       .infoRenderItemAsync(id)
       .then((res) => {
         if (seq !== renderSeq) return;
-        const loaded = parseInfoReport<{ item: InfoItem; render: FeedRenderDoc } | null>(res, null);
-        if (!loaded) return;
-        const sameArticle = selectedDetail()?.id === loaded.item.id;
+        const { item, render } = res;
+        if (!res.ok || !item || !render) return;
+        const sameArticle = selectedDetail()?.id === item.id;
         batch(() => {
-          selectedDetail.set(loaded.item);
-          selectedRender.set(loaded.render);
+          selectedDetail.set(item);
+          selectedRender.set(render);
         });
         if (!sameArticle) readerScroll?.scrollTo({ y: 0, animated: false });
       })
@@ -185,9 +190,9 @@ export function FeedView(props: {
     const starredOnly = statusFilter() === "starred";
     const q = query().trim() || null;
     const res = preview.infoListItems(srcId, unreadOnly, starredOnly, q, 200, 0);
-    const list = parseInfoReport<InfoItemSummary[]>(res, []);
+    const list = res.ok ? res.items : [];
     items.set(list);
-    requestSiteIcons([...new Set(list.map((it) => it.source_id))].map(sourceIconKey));
+    requestSiteIcons([...new Set(list.map((it) => it.sourceId))].map(sourceIconKey));
     const curId = selectedId();
     if (curId && list.some((it) => it.id === curId)) {
       showItem(curId);
@@ -200,12 +205,12 @@ export function FeedView(props: {
     }
   }
 
-  function selectItem(item: InfoItemSummary) {
+  function selectItem(item: InfoItemSummaryJs) {
     selectedId.set(item.id);
-    if (!item.is_read) {
+    if (!item.isRead) {
       const res = preview.infoMarkItemRead(item.id, true);
       if (res.ok) {
-        items.set(items().map((it) => (it.id === item.id ? { ...it, is_read: true } : it)));
+        items.set(items().map((it) => (it.id === item.id ? { ...it, isRead: true } : it)));
       }
     }
     showItem(item.id);
@@ -214,34 +219,34 @@ export function FeedView(props: {
   /** The article j/k landed on (its list row): m/s/o act on it even before it is shown. */
   const currentItem = () => items().find((it) => it.id === selectedId()) ?? selectedDetail();
 
-  function toggleRead(item: InfoItemSummary) {
-    const next = !item.is_read;
+  function toggleRead(item: InfoItemSummaryJs) {
+    const next = !item.isRead;
     const res = preview.infoMarkItemRead(item.id, next);
     if (!res.ok) {
       showErrorToast(res, { context: t("info.feed.markRead") });
       return;
     }
-    items.set(items().map((it) => (it.id === item.id ? { ...it, is_read: next } : it)));
+    items.set(items().map((it) => (it.id === item.id ? { ...it, isRead: next } : it)));
     const cur = selectedDetail();
     if (cur && cur.id === item.id) {
-      selectedDetail.set({ ...cur, is_read: next });
+      selectedDetail.set({ ...cur, isRead: next });
     }
     if (statusFilter() === "unread" && next) {
       loadItems();
     }
   }
 
-  function toggleStar(item: InfoItemSummary) {
-    const next = !item.is_starred;
+  function toggleStar(item: InfoItemSummaryJs) {
+    const next = !item.isStarred;
     const res = preview.infoSetItemStar(item.id, next);
     if (!res.ok) {
       showErrorToast(res, { context: t("info.feed.star") });
       return;
     }
-    items.set(items().map((it) => (it.id === item.id ? { ...it, is_starred: next } : it)));
+    items.set(items().map((it) => (it.id === item.id ? { ...it, isStarred: next } : it)));
     const cur = selectedDetail();
     if (cur && cur.id === item.id) {
-      selectedDetail.set({ ...cur, is_starred: next });
+      selectedDetail.set({ ...cur, isStarred: next });
     }
     if (statusFilter() === "starred" && !next) {
       loadItems();
@@ -488,8 +493,8 @@ export function FeedView(props: {
                     const row = () => it();
                     const isSelected = () => selectedId() === row().id;
                     // No publish date, no time: the fetch time would read 「3 分钟前」 on every row.
-                    const ts = () => (row().published_at ? formatRelativeTime(row().published_at, locale()) : "");
-                    const sourceLabel = () => resolveLocalized(row().source_name, locale()) || row().source_id;
+                    const ts = () => (row().publishedAt ? formatRelativeTime(row().publishedAt, locale()) : "");
+                    const sourceLabel = () => resolveLocalized(row().sourceName, locale()) || row().sourceId;
                     const hovered = signal(false);
                     return (
                       <View
@@ -500,11 +505,11 @@ export function FeedView(props: {
                           void DesktopMenu.popup(
                             [
                               {
-                                label: cur.is_read ? t("info.feed.markUnread") : t("info.feed.markRead"),
+                                label: cur.isRead ? t("info.feed.markUnread") : t("info.feed.markRead"),
                                 onSelect: () => toggleRead(cur),
                               },
                               {
-                                label: cur.is_starred ? t("info.feed.unstar") : t("info.feed.star"),
+                                label: cur.isStarred ? t("info.feed.unstar") : t("info.feed.star"),
                                 onSelect: () => toggleStar(cur),
                               },
                               { type: "separator" },
@@ -541,18 +546,18 @@ export function FeedView(props: {
                           style={{
                             fontSize: FONT_SIZE.body,
                             lineHeight: LINE_HEIGHT.body,
-                            fontWeight: row().is_read ? FONT_WEIGHT.regular : FONT_WEIGHT.semibold,
+                            fontWeight: row().isRead ? FONT_WEIGHT.regular : FONT_WEIGHT.semibold,
                             numberOfLines: 2,
                             textOverflow: "ellipsis",
                           }}
-                          class={row().is_read ? "text-secondary-foreground" : "text-foreground"}
+                          class={row().isRead ? "text-secondary-foreground" : "text-foreground"}
                         >
                           {row().title}
                         </Text>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], height: CONTROL.sm }}>
                           <If when={!singleSource()}>
                             <>
-                              <SiteIcon size={14} title={sourceLabel()} seed={sourceSeed(row().source_id, sourceLabel())} iconKey={sourceIconKey(row().source_id)} fallbackIcon="rss" />
+                              <SiteIcon size={14} title={sourceLabel()} seed={sourceSeed(row().sourceId, sourceLabel())} iconKey={sourceIconKey(row().sourceId)} fallbackIcon="rss" />
                               <TruncText style={{ ...TYPE.caption, flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
                                 {sourceLabel()}
                               </TruncText>
@@ -564,13 +569,13 @@ export function FeedView(props: {
                             </Text>
                           ) : null}
                           <View style={{ flex: 1 }} />
-                          <View style={{ opacity: row().is_starred || hovered() || isSelected() ? 1 : 0, ...opacityTransition("base") }}>
+                          <View style={{ opacity: row().isStarred || hovered() || isSelected() ? 1 : 0, ...opacityTransition("base") }}>
                             <IconBtn
                               testID={`info-feed-star-${row().id}`}
                               size="sm"
                               icon="star"
-                              tone={row().is_starred ? "chart-4" : "muted-foreground"}
-                              tooltip={tip(row().is_starred ? t("info.feed.unstar") : t("info.feed.star"))}
+                              tone={row().isStarred ? "chart-4" : "muted-foreground"}
+                              tooltip={tip(row().isStarred ? t("info.feed.unstar") : t("info.feed.star"))}
                               onPress={() => toggleStar(row())}
                             />
                           </View>
@@ -592,7 +597,7 @@ export function FeedView(props: {
             >
               {(detail) => {
                 const item = () => detail();
-                const absTime = () => (item().published_at ? formatAbsoluteDateTime(item().published_at) : "");
+                const absTime = () => (item().publishedAt ? formatAbsoluteDateTime(item().publishedAt) : "");
                 return (
                   <View style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
                     {/* Fixed reader header */}
@@ -617,16 +622,16 @@ export function FeedView(props: {
                         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0 }}>
                           <IconBtn
                             testID="info-reader-toggle-read"
-                            icon={item().is_read ? "mail" : "mailOpen"}
+                            icon={item().isRead ? "mail" : "mailOpen"}
                             tone="secondary-foreground"
-                            tooltip={tip(item().is_read ? t("info.feed.markUnread") : t("info.feed.markRead"), "m")}
+                            tooltip={tip(item().isRead ? t("info.feed.markUnread") : t("info.feed.markRead"), "m")}
                             onPress={() => toggleRead(item())}
                           />
                           <IconBtn
                             testID="info-reader-toggle-star"
                             icon="star"
-                            tone={item().is_starred ? "chart-4" : "secondary-foreground"}
-                            tooltip={tip(item().is_starred ? t("info.feed.unstar") : t("info.feed.star"), "s")}
+                            tone={item().isStarred ? "chart-4" : "secondary-foreground"}
+                            tooltip={tip(item().isStarred ? t("info.feed.unstar") : t("info.feed.star"), "s")}
                             onPress={() => toggleStar(item())}
                           />
                           <Btn
@@ -646,13 +651,13 @@ export function FeedView(props: {
                         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
                           <SiteIcon
                             size={16}
-                            title={resolveLocalized(item().source_name, locale()) || item().source_id}
-                            seed={sourceSeed(item().source_id, resolveLocalized(item().source_name, locale()) || item().source_id)}
-                            iconKey={sourceIconKey(item().source_id)}
+                            title={resolveLocalized(item().sourceName, locale()) || item().sourceId}
+                            seed={sourceSeed(item().sourceId, resolveLocalized(item().sourceName, locale()) || item().sourceId)}
+                            iconKey={sourceIconKey(item().sourceId)}
                             fallbackIcon="rss"
                           />
                           <Text style={TYPE.caption} class="text-secondary-foreground">
-                            {resolveLocalized(item().source_name, locale()) || item().source_id}
+                            {resolveLocalized(item().sourceName, locale()) || item().sourceId}
                           </Text>
                         </View>
                         {item().author ? (

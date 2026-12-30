@@ -12,7 +12,15 @@
 // its scroll position; every level has only a 「←」 at its top left.
 
 import { colorScheme, computed, effect, Scroll, signal, Text, untracked, View, type JSX } from "nsh";
-import { Preview } from "xcpc-workstation/native";
+import {
+  Preview,
+  type BoardContestSummaryJs,
+  type BoardRowJs,
+  type BoardRuleSetJs,
+  type BoardStandingsJs,
+  type TeamTimelineEntryJs,
+  type VpSessionJs,
+} from "xcpc-workstation/native";
 import { locale, t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
@@ -55,14 +63,12 @@ import {
   formatVpRemainingHm,
   isVpFinished,
   pairBoardWarmups,
-  parseInfoReport,
   resolveProblemLabels,
   vpRemainingSeconds,
   type BoardListEntry,
   type BoardSection,
 } from "./infoLogic";
 import { isPodiumMedal, medalAccentStyle, medalLabel, StandingsTable, standingsCellPalette } from "./StandingsTable";
-import type { BoardContestSummary, BoardRow, BoardRuleSet, BoardStandings, TeamTimelineEntry, VpSession } from "./types";
 import { VpView } from "./VpView";
 
 const TIMELINE_DRAWER_W = 280;
@@ -87,18 +93,18 @@ export type BoardPlayedFilter = "all" | "unplayed";
 /** Filters board list entries by played status (`entrySessions(e).length === 0`, including paired warmups). */
 export function filterBoardEntriesByPlayed(
   entries: readonly BoardListEntry[],
-  sessions: readonly Pick<VpSession, "contest_id">[],
+  sessions: readonly Pick<VpSessionJs, "contestId">[],
   filter: BoardPlayedFilter,
 ): BoardListEntry[] {
   if (filter !== "unplayed" || sessions.length === 0) return [...entries];
-  const played = new Set(sessions.map((s) => s.contest_id));
+  const played = new Set(sessions.map((s) => s.contestId));
   return entries.filter((e) => !played.has(e.contest.id) && !(e.warmup && played.has(e.warmup.id)));
 }
 
 /** Filters board sections by played status while preserving section order and dropping empty sections. */
 export function filterBoardSectionsByPlayed(
   sections: readonly BoardSection[],
-  sessions: readonly Pick<VpSession, "contest_id">[],
+  sessions: readonly Pick<VpSessionJs, "contestId">[],
   filter: BoardPlayedFilter,
 ): BoardSection[] {
   if (filter !== "unplayed" || sessions.length === 0) return [...sections];
@@ -129,26 +135,26 @@ function Fact(props: { label: string; children: JSX.Element }) {
   );
 }
 
-function sessionRemainingSeconds(s: VpSession, durationSeconds?: number): number {
+function sessionRemainingSeconds(s: VpSessionJs, durationSeconds?: number): number {
   if (runningVpSession()?.id === s.id) return runningVpRemaining();
-  return vpRemainingSeconds(s.elapsed_seconds, durationSeconds ?? 18000);
+  return vpRemainingSeconds(s.elapsedSeconds, durationSeconds ?? 18000);
 }
 
-function sessionSummary(s: VpSession, durationSeconds?: number): string {
+function sessionSummary(s: VpSessionJs, durationSeconds?: number): string {
   if (!isVpFinished(s)) {
     return t("info.vp.clockRemaining", { remaining: formatVpRemainingHm(sessionRemainingSeconds(s, durationSeconds)) });
   }
   const parts = [
-    t("info.vp.review.solvedCount", { count: s.solved_count }),
-    t("info.vp.review.penaltyValue", { penalty: s.penalty_minutes }),
-    s.final_rank != null ? `#${s.final_rank}` : "",
+    t("info.vp.review.solvedCount", { count: s.solvedCount }),
+    t("info.vp.review.penaltyValue", { penalty: s.penaltyMinutes }),
+    s.finalRank != null ? `#${s.finalRank}` : "",
   ];
   return parts.filter(Boolean).join("  ");
 }
 
 export function BoardView(props: { active: boolean; onOpenSourceManager: () => void; onBrowsePacks: () => void }) {
-  const contests = signal<BoardContestSummary[]>([]);
-  const sessions = signal<VpSession[]>([]);
+  const contests = signal<BoardContestSummaryJs[]>([]);
+  const sessions = signal<VpSessionJs[]>([]);
 
   const query = signal("");
   const typeTab = signal<string | null>(null);
@@ -164,25 +170,27 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   const canBindContest = computed(() => hasWorkspace() && !workspaceInfo().readOnly);
 
   const applyFreeze = signal(true);
-  const ruleSet = signal<BoardRuleSet>("original");
+  const ruleSet = signal<BoardRuleSetJs>("original");
   const starting = signal(false);
-  const pendingDeleteSession = signal<VpSession | null>(null);
+  const pendingDeleteSession = signal<VpSessionJs | null>(null);
 
   // Standings (only after 「查看终榜」)
   const standingsOpen = signal(false);
-  const standings = signal<BoardStandings | null>(null);
+  const standings = signal<BoardStandingsJs | null>(null);
   const loadingStandings = signal(false);
   const standingsError = signal<string | null>(null);
   const teamQuery = signal("");
   const officialOnly = signal(true);
-  const timelineTeam = signal<BoardRow | null>(null);
-  const timelineEntries = signal<TeamTimelineEntry[]>([]);
+  const timelineTeam = signal<BoardRowJs | null>(null);
+  const timelineEntries = signal<TeamTimelineEntryJs[]>([]);
   let standingsSeq = 0;
   let timelineSeq = 0;
 
   function loadDirectory() {
-    contests.set(parseInfoReport<BoardContestSummary[]>(preview.infoListBoards(null, null, null, null, false, 2000, 0), []));
-    sessions.set(parseInfoReport<VpSession[]>(preview.infoListVpSessions(null, 200), []));
+    const boardsRes = preview.infoListBoards(null, null, null, null, false, 2000, 0);
+    contests.set(boardsRes.ok ? boardsRes.contests : []);
+    const sessionsRes = preview.infoListVpSessions(null, 200);
+    sessions.set(sessionsRes.ok ? sessionsRes.sessions : []);
   }
 
   effect(() => {
@@ -225,21 +233,21 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
 
   /** Sessions by contest id, newest first (the list comes newest first). */
   const sessionsByContest = computed(() => {
-    const map = new Map<string, VpSession[]>();
+    const map = new Map<string, VpSessionJs[]>();
     for (const s of sessions()) {
-      const list = map.get(s.contest_id);
+      const list = map.get(s.contestId);
       if (list) list.push(s);
-      else map.set(s.contest_id, [s]);
+      else map.set(s.contestId, [s]);
     }
     return map;
   });
-  const entrySessions = (e: BoardListEntry): VpSession[] => [
+  const entrySessions = (e: BoardListEntry): VpSessionJs[] => [
     ...(sessionsByContest().get(e.contest.id) ?? []),
     ...(e.warmup ? (sessionsByContest().get(e.warmup.id) ?? []) : []),
   ];
   const runningSession = computed(() => sessions().find((s) => !isVpFinished(s)) ?? null);
   const contestDurationById = (contestId: string): number =>
-    contests().find((c) => c.id === contestId)?.duration_seconds ?? 18000;
+    contests().find((c) => c.id === contestId)?.durationSeconds ?? 18000;
 
   // ── Contest page ───────────────────────────────────────────────────────────
   const openEntry = computed(() => {
@@ -274,17 +282,17 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   }
 
   /** Opens a VP in 训练 → 做题 (or here, leaving it on its contest's page, with 训练 hidden). */
-  function openVp(s: VpSession) {
+  function openVp(s: VpSessionJs) {
     if (!vpInTraining()) {
-      openContestPage(s.contest_id);
+      openContestPage(s.contestId);
       closeStandings();
     }
     openVpSession(s.id);
   }
 
   /** A VP record: the running one reopens, a finished one jumps to its group in 做题. */
-  function openSession(s: VpSession) {
-    if (vpInTraining() && isVpFinished(s)) focusPracticeContest(s.contest_id);
+  function openSession(s: VpSessionJs) {
+    if (vpInTraining() && isVpFinished(s)) focusPracticeContest(s.contestId);
     else openVp(s);
   }
 
@@ -398,7 +406,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   });
 
   function defaultTeamName(): string {
-    return sessions()[0]?.team_name?.trim() || t("info.vp.defaultTeam");
+    return sessions()[0]?.teamName?.trim() || t("info.vp.defaultTeam");
   }
 
   function handleStartVp() {
@@ -411,9 +419,13 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     }
     starting.set(true);
     try {
-      const payload = { contest_id: contest.id, team_name: defaultTeamName(), apply_freeze: applyFreeze(), rule_set: ruleSet() };
-      const res = preview.infoStartVp(JSON.stringify(payload));
-      const session = res.ok ? parseInfoReport<VpSession | null>(res, null) : null;
+      const res = preview.infoStartVp({
+        contestId: contest.id,
+        teamName: defaultTeamName(),
+        applyFreeze: applyFreeze(),
+        ruleSet: ruleSet(),
+      });
+      const session = res.ok ? (res.session ?? null) : null;
       if (!session) {
         showErrorToast(res, { fallbackKey: "info.board.standingsError" });
         return;
@@ -454,7 +466,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
         standingsError.set(res.error ?? t("info.board.standingsError"));
         return;
       }
-      standings.set(parseInfoReport<BoardStandings | null>(res, null));
+      standings.set(res.standings ?? null);
     } finally {
       if (seq === standingsSeq) loadingStandings.set(false);
     }
@@ -478,10 +490,10 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     untracked(() => void loadStandings(cid));
   });
 
-  async function toggleTimeline(row: BoardRow) {
+  async function toggleTimeline(row: BoardRowJs) {
     const cid = openContest()?.id;
     if (!cid) return;
-    if (timelineTeam()?.team_id === row.team_id) {
+    if (timelineTeam()?.teamId === row.teamId) {
       timelineTeam.set(null);
       timelineEntries.set([]);
       return;
@@ -489,23 +501,23 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     timelineTeam.set(row);
     timelineEntries.set([]);
     const seq = ++timelineSeq;
-    const res = await preview.infoGetBoardTeamTimelineAsync(cid, row.team_id, null, false);
+    const res = await preview.infoGetBoardTeamTimelineAsync(cid, row.teamId, null, false);
     if (seq !== timelineSeq) return;
-    timelineEntries.set(parseInfoReport<TeamTimelineEntry[]>(res, []));
+    timelineEntries.set(res.ok ? res.entries : []);
   }
 
   const firstBlood = () =>
-    standingsCellPalette({ problem_index: 0, status: "first_blood", attempts: 1, pending_attempts: 0, is_first_blood: true }, colorScheme() === "dark");
+    standingsCellPalette({ problemIndex: 0, status: "first_blood", attempts: 1, pendingAttempts: 0, isFirstBlood: true }, colorScheme() === "dark");
 
   // ── Browse views ───────────────────────────────────────────────────────────
   /** My VP status of a row: running (with its clock), else my best finished rank. */
-  function VpStatus(p: { list: VpSession[] }) {
+  function VpStatus(p: { list: VpSessionJs[] }) {
     const running = () => p.list.find((s) => !isVpFinished(s)) ?? null;
     const best = () =>
       p.list
-        .filter((s) => isVpFinished(s) && s.final_rank != null)
-        .reduce<VpSession | null>((acc, s) => (acc == null || (s.final_rank ?? Infinity) < (acc.final_rank ?? Infinity) ? s : acc), null);
-    const label = () => (running() ? t("info.vp.status.running") : best() ? t("info.board.vpRank", { rank: best()!.final_rank ?? 0 }) : t("info.board.vpDone"));
+        .filter((s) => isVpFinished(s) && s.finalRank != null)
+        .reduce<VpSessionJs | null>((acc, s) => (acc == null || (s.finalRank ?? Infinity) < (acc.finalRank ?? Infinity) ? s : acc), null);
+    const label = () => (running() ? t("info.vp.status.running") : best() ? t("info.board.vpRank", { rank: best()!.finalRank ?? 0 }) : t("info.board.vpDone"));
     return (
       <Text
         style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }}
@@ -518,7 +530,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
 
   function ContestRow(p: { entry: BoardListEntry; sectionLabel: string | null; colWidth?: number }) {
     const c = p.entry.contest;
-    const hasShort = Boolean(c.meta.short_title?.trim());
+    const hasShort = Boolean(c.meta.shortTitle?.trim());
     const mine = () => entrySessions(p.entry);
     const textStyle = { flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, lineHeight: LINE_HEIGHT.body, numberOfLines: 1, textOverflow: "ellipsis" } as const;
     return (
@@ -650,13 +662,13 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
               {t("info.board.resumeVp")}
             </Text>
             <TruncText style={{ flex: 1, minWidth: 0, fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
-              {runningSession()?.contest_title ?? ""}
+              {runningSession()?.contestTitle ?? ""}
             </TruncText>
             <Text testID="board-continue-vp-remaining" style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
               {runningSession()
                 ? t("info.vp.clockRemaining", {
                     remaining: formatVpRemainingHm(
-                      sessionRemainingSeconds(runningSession()!, contestDurationById(runningSession()!.contest_id)),
+                      sessionRemainingSeconds(runningSession()!, contestDurationById(runningSession()!.contestId)),
                     ),
                   })
                 : ""}
@@ -719,7 +731,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   const openContestProblems = computed(() => {
     const c = openContest();
     if (!c) return [];
-    const labels = resolveProblemLabels(c.meta.problem_labels, c.problem_count);
+    const labels = resolveProblemLabels(c.meta.problemLabels, c.problemCount);
     const bound = boundProblems();
     return labels.map((label) => {
       const b = bound[label];
@@ -765,28 +777,28 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
             testID="board-detail-title"
             style={{ ...TYPE.title }}
             class="text-foreground"
-            tooltip={openContest()?.meta.short_title?.trim() ? tip(openContest()!.title) : undefined}
+            tooltip={openContest()?.meta.shortTitle?.trim() ? tip(openContest()!.title) : undefined}
           >
             {openContest() ? boardShortName(openContest()!) : ""}
           </Text>
 
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: SPACE[24] }}>
-            <If when={Boolean(openContest()?.start_time)}>
+            <If when={Boolean(openContest()?.startTime)}>
               <Fact label={t("info.board.overview.date")}>
                 <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"] }} class="text-foreground">
-                  {formatContestDate(openContest()?.start_time)}
+                  {formatContestDate(openContest()?.startTime)}
                 </Text>
               </Fact>
             </If>
             <Fact label={t("info.board.overview.duration")}>
               <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"] }} class="text-foreground">
-                {formatContestDuration(openContest()?.duration_seconds ?? 18000, locale())}
+                {formatContestDuration(openContest()?.durationSeconds ?? 18000, locale())}
               </Text>
             </Fact>
-            <If when={(openContest()?.problem_count ?? 0) > 0}>
+            <If when={(openContest()?.problemCount ?? 0) > 0}>
               <Fact label={t("info.board.overview.problems")}>
                 <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"] }} class="text-foreground">
-                  {t("info.board.problemsCount", { count: openContest()?.problem_count ?? 0 })}
+                  {t("info.board.problemsCount", { count: openContest()?.problemCount ?? 0 })}
                 </Text>
               </Fact>
             </If>
@@ -825,7 +837,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                 minWidth={200}
                 onSelect={(id) => {
                   if (id === "freeze") applyFreeze.set(!applyFreeze());
-                  else if (id.startsWith("rule:")) ruleSet.set(id.slice(5) as BoardRuleSet);
+                  else if (id.startsWith("rule:")) ruleSet.set(id.slice(5) as BoardRuleSetJs);
                 }}
                 trigger={
                   <Btn testID="board-vp-options" variant="ghost" label={t("info.board.vpOptions")} style={{ paddingRight: SPACE[6] }} textStyle={{ numberOfLines: 1 }}>
@@ -862,16 +874,16 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                   }}
                 >
                   <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
-                    {formatContestDate(s.started_at)}
+                    {formatContestDate(s.startedAt)}
                   </Text>
                   <TruncText style={{ flexShrink: 1, minWidth: 0, fontSize: FONT_SIZE.body, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-                    {s.team_name}
+                    {s.teamName}
                   </TruncText>
-                  {isVpFinished(s) && isPodiumMedal(s.final_medal) ? (
-                    <Text style={{ ...TYPE.body, color: medalAccentStyle(s.final_medal)?.fg, flexShrink: 0, numberOfLines: 1 }}>{medalLabel(s.final_medal)}</Text>
+                  {isVpFinished(s) && isPodiumMedal(s.finalMedal) ? (
+                    <Text style={{ ...TYPE.body, color: medalAccentStyle(s.finalMedal)?.fg, flexShrink: 0, numberOfLines: 1 }}>{medalLabel(s.finalMedal)}</Text>
                   ) : null}
                   <Text style={{ ...TYPE.body, fontVariant: ["tabular-nums"], flexShrink: 0, numberOfLines: 1 }} class="text-secondary-foreground">
-                    {sessionSummary(s, openContest()?.duration_seconds)}
+                    {sessionSummary(s, openContest()?.durationSeconds)}
                   </Text>
                   <IconBtn
                     testID={`board-session-delete-${s.id}`}
@@ -1039,7 +1051,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
               teamQuery={teamQuery()}
               onTeamQueryChange={(v) => teamQuery.set(v)}
               loading={loadingStandings()}
-              selectedTeamId={timelineTeam()?.team_id}
+              selectedTeamId={timelineTeam()?.teamId}
               onSelectTeam={(row) => void toggleTimeline(row)}
             />
           </If>
@@ -1050,7 +1062,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
             <View class="border-b border-border" style={{ flexDirection: "row", alignItems: "center", gap: SPACE[8], padding: SPACE[12] }}>
               <View style={{ flex: 1, minWidth: 0, gap: SPACE[2] }}>
                 <TruncText style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-foreground">
-                  {timelineTeam()?.team_name ?? ""}
+                  {timelineTeam()?.teamName ?? ""}
                 </TruncText>
                 <TruncText style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-secondary-foreground">
                   {timelineTeam()?.organization ?? ""}
@@ -1072,10 +1084,10 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                 {timelineEntries().map((entry) => (
                   <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], height: CONTROL.md }}>
                     <Text style={{ ...TYPE.caption, fontVariant: ["tabular-nums"], width: 40, textAlign: "right" }} class="text-secondary-foreground">
-                      {formatRunTimestamp(entry.timestamp_seconds)}
+                      {formatRunTimestamp(entry.timestampSeconds)}
                     </Text>
                     <Text style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.semibold, width: 24 }} class="text-foreground">
-                      {entry.problem_label}
+                      {entry.problemLabel}
                     </Text>
                     <Text
                       style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }}
@@ -1083,7 +1095,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
                     >
                       {entry.status}
                     </Text>
-                    {entry.is_first_blood ? (
+                    {entry.isFirstBlood ? (
                       <View style={{ paddingHorizontal: SPACE[6], borderRadius: RADIUS.xs, backgroundColor: firstBlood().bg }}>
                         <Text style={{ fontSize: FONT_SIZE.micro, lineHeight: LINE_HEIGHT.micro + SPACE[4], fontWeight: FONT_WEIGHT.semibold, color: firstBlood().fg, numberOfLines: 1 }}>
                           {t("info.board.firstBlood")}
@@ -1161,10 +1173,10 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
         testID="board-delete-session-modal"
         confirmTestID="board-delete-session-confirm"
         cancelTestID="board-delete-session-cancel"
-        title={pendingDeleteSession() ? t("info.vp.deleteSessionTitle", { team: pendingDeleteSession()!.team_name }) : ""}
+        title={pendingDeleteSession() ? t("info.vp.deleteSessionTitle", { team: pendingDeleteSession()!.teamName }) : ""}
         description={
           pendingDeleteSession()
-            ? t("info.vp.deleteSessionDesc", { date: formatContestDate(pendingDeleteSession()!.started_at) })
+            ? t("info.vp.deleteSessionDesc", { date: formatContestDate(pendingDeleteSession()!.startedAt) })
             : undefined
         }
         onConfirm={() => {

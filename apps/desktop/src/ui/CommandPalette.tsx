@@ -5,6 +5,7 @@
 
 import { cleanup, Clipboard, computed, effect, signal, Text, View } from "nsh";
 import { Command, type CommandEntry, type CommandItem, type CommandRef } from "nsh/base";
+import type { WikiSearchHitJs } from "xcpc-workstation/native";
 import { t, resolveLocalized } from "./i18n";
 import { hasRunningVp, runningVpSession } from "./training/vpSessionStore";
 import { Kbd, TruncText } from "./kit";
@@ -20,7 +21,6 @@ import { showErrorToast, showToast } from "./Toast";
 import type { SnippetListPayload, TrdSummaryItem } from "./snippets/types";
 import { runSnippetVerifyJob } from "./snippets/verifyJob";
 import { wikiListPacks, wikiResolveSkill, wikiSearch } from "./info/wikiBridge";
-import type { WikiSearchHit } from "./info/types";
 import { parseWikiPalettePrefix, resolvePackIdByHint } from "./info/wikiLogic";
 import {
   parseJsonReport,
@@ -289,8 +289,8 @@ function actions(): Action[] {
             id: "a:resume-vp",
             category: "nav" as const,
             icon: "trophy" as const,
-            label: t("palette.action.resumeVp", { name: runningVp.contest_title || runningVp.contest_id }),
-            keywords: ["vp", "virtual", "resume", "continue", "board", "standings", "继续", "模拟赛", "榜单", runningVp.contest_title || "", runningVp.contest_id],
+            label: t("palette.action.resumeVp", { name: runningVp.contestTitle || runningVp.contestId }),
+            keywords: ["vp", "virtual", "resume", "continue", "board", "standings", "继续", "模拟赛", "榜单", runningVp.contestTitle || "", runningVp.contestId],
             run: () => openVp(runningVp.id),
           },
         ]
@@ -605,12 +605,12 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
   const wikiPrefix = computed(() => parseWikiPalettePrefix(query()));
 
   /** One palette row per page: the matched section (or the pack) as meta. */
-  function wikiHitRows(hits: WikiSearchHit[], kind: WikiPaletteHit["kind"], multiPack: boolean): WikiPaletteHit[] {
+  function wikiHitRows(hits: WikiSearchHitJs[], kind: WikiPaletteHit["kind"], multiPack: boolean): WikiPaletteHit[] {
     return hits.map((h, i) => {
       const title = h.title.trim();
-      const path = h.heading_path.trim();
+      const path = h.headingPath.trim();
       const section =
-        h.match_kind === "heading" || h.match_kind === "body"
+        h.matchKind === "heading" || h.matchKind === "body"
           ? path.startsWith(`${title} / `)
             ? path.slice(title.length + 3)
             : path === title
@@ -618,12 +618,12 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
               : path
           : "";
       return {
-        id: `w:${kind}:${i}:${h.doc_uid}`,
+        id: `w:${kind}:${i}:${h.docUid}`,
         kind,
-        docUid: h.doc_uid,
-        anchor: h.section_id !== "intro" ? h.section_id : undefined,
+        docUid: h.docUid,
+        anchor: h.sectionId !== "intro" ? h.sectionId : undefined,
         label: h.title,
-        meta: section || (multiPack ? h.pack_name : undefined),
+        meta: section || (multiPack ? h.packName : undefined),
         group: t("palette.group.wiki"),
       };
     });
@@ -644,11 +644,11 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
         const res = wikiResolveSkill(pref.query);
         if (res && res.docs.length > 0) {
           return res.docs.slice(0, 10).map((d, i) => ({
-            id: `w:sk:${i}:${d.doc_uid}`,
+            id: `w:sk:${i}:${d.docUid}`,
             kind: "skill",
-            docUid: d.doc_uid,
+            docUid: d.docUid,
             label: d.title,
-            meta: res.skill_node_id,
+            meta: res.skillNodeId,
             group: t("palette.group.wiki"),
           }));
         }

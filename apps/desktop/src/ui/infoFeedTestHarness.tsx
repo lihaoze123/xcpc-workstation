@@ -2,14 +2,14 @@
 // article in a `TextView` (title kept, formulas, a blocked image card) and the empty fallback.
 
 import { mount, Scroll, View } from "nsh";
+import type { FeedRenderDocJs } from "xcpc-workstation/native";
 import { languagePref } from "./i18n";
 import { FeedReaderBody } from "./info/FeedView";
-import type { FeedRenderDoc } from "./info/types";
 import { SPACE } from "./tokens";
 
 languagePref.set("zh-CN");
 
-const article: FeedRenderDoc = {
+const article: FeedRenderDocJs = {
   blocks: [
     { type: "heading", level: 1, content: [{ type: "text", text: "Round 1 题解" }] },
     {

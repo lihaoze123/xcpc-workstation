@@ -8,13 +8,13 @@ import { Icon } from "../Icon";
 import { Btn, DelayedSpinner, IconBtn, tip, TruncText } from "../kit";
 import { DialogHeader, Modal } from "../Modal";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, SPACE, TYPE } from "../tokens";
+import type { WikiPackJs } from "xcpc-workstation/native";
 import { formatRelativeTime } from "./infoLogic";
-import type { WikiPack } from "./types";
 
 export interface WikiPackManagerProps {
   open: boolean;
   onClose: () => void;
-  packs: WikiPack[];
+  packs: WikiPackJs[];
   /** The pack being synced or relocated now (its row shows progress). */
   busyPackId: string | null;
   /** Packs synced moments ago (their row says so briefly). */
@@ -25,13 +25,13 @@ export interface WikiPackManagerProps {
   onManageInExtensions: () => void;
   onMount: () => void;
   onImport: () => void;
-  onSync: (pack: WikiPack) => void;
-  onRelocate: (pack: WikiPack) => void;
-  onRemove: (pack: WikiPack) => void;
+  onSync: (pack: WikiPackJs) => void;
+  onRelocate: (pack: WikiPackJs) => void;
+  onRemove: (pack: WikiPackJs) => void;
 }
 
 function PackRow(props: {
-  pack: () => WikiPack;
+  pack: () => WikiPackJs;
   busy: boolean;
   justSynced: boolean;
   onSync: () => void;
@@ -44,15 +44,15 @@ function PackRow(props: {
   const isPlugin = () => pack().kind === "plugin_pack";
   const status = () => {
     const p = pack();
-    if (p.root_missing) return { text: t("info.wiki.manager.missing"), error: true };
+    if (p.rootMissing) return { text: t("info.wiki.manager.missing"), error: true };
     if (props.justSynced) return { text: t("info.wiki.manager.justSynced"), error: false };
-    if (p.last_synced_at) {
-      return { text: t("info.wiki.manager.lastSynced", { time: formatRelativeTime(p.last_synced_at, locale()) }), error: false };
+    if (p.lastSyncedAt) {
+      return { text: t("info.wiki.manager.lastSynced", { time: formatRelativeTime(p.lastSyncedAt, locale()) }), error: false };
     }
     return { text: "", error: false };
   };
   return (
-    <View testID={`wiki-pack-row-${pack().pack_id}`} style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], height: 52, paddingHorizontal: SPACE[4] }}>
+    <View testID={`wiki-pack-row-${pack().packId}`} style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12], height: 52, paddingHorizontal: SPACE[4] }}>
       <Icon
         name={pack().kind === "local_dir" ? "folder" : isPlugin() ? "wrench" : "package"}
         size="md"
@@ -72,7 +72,7 @@ function PackRow(props: {
             </Text>
           </If>
           <Text style={{ ...TYPE.caption, flexShrink: 0, fontVariant: ["tabular-nums"] }} class="text-muted-foreground">
-            {t("info.wiki.docCount", { count: pack().doc_count })}
+            {t("info.wiki.docCount", { count: pack().docCount })}
           </Text>
           <If when={Boolean(pack().license)}>
             <Text style={{ ...TYPE.caption, flexShrink: 0, numberOfLines: 1 }} class="text-muted-foreground">
@@ -97,7 +97,7 @@ function PackRow(props: {
             </Text>
             <Btn size="sm" variant="ghost" label={t("common.cancel")} onPress={() => confirming.set(false)} />
             <Btn
-              testID={`wiki-pack-remove-confirm-${pack().pack_id}`}
+              testID={`wiki-pack-remove-confirm-${pack().packId}`}
               size="sm"
               variant="danger"
               label={t("info.wiki.manager.remove")}
@@ -111,12 +111,12 @@ function PackRow(props: {
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], flexShrink: 0 }}>
           <If
-            when={pack().root_missing}
+            when={pack().rootMissing}
             else={
               <View style={{ width: CONTROL.sm, height: CONTROL.sm, alignItems: "center", justifyContent: "center" }}>
                 <If when={!props.busy} else={<DelayedSpinner active size={14} />}>
                   <IconBtn
-                    testID={`wiki-pack-sync-${pack().pack_id}`}
+                    testID={`wiki-pack-sync-${pack().packId}`}
                     size="sm"
                     icon="refreshCw"
                     tone="muted-foreground"
@@ -128,7 +128,7 @@ function PackRow(props: {
             }
           >
             <Btn
-              testID={`wiki-pack-relocate-${pack().pack_id}`}
+              testID={`wiki-pack-relocate-${pack().packId}`}
               size="sm"
               variant="outline"
               label={t("info.wiki.manager.relocate")}
@@ -140,7 +140,7 @@ function PackRow(props: {
             when={!isPlugin()}
             else={
               <IconBtn
-                testID={`wiki-pack-manage-ext-${pack().pack_id}`}
+                testID={`wiki-pack-manage-ext-${pack().packId}`}
                 size="sm"
                 icon="wrench"
                 tone="muted-foreground"
@@ -150,7 +150,7 @@ function PackRow(props: {
             }
           >
             <IconBtn
-              testID={`wiki-pack-remove-${pack().pack_id}`}
+              testID={`wiki-pack-remove-${pack().packId}`}
               size="sm"
               icon="trash"
               tone="muted-foreground"
@@ -175,12 +175,12 @@ export function WikiPackManager(props: WikiPackManagerProps) {
           <IconBtn icon="x" tone="muted-foreground" tooltip={tip(t("common.close"))} onPress={props.onClose} />
         </View>
         <View class="border-border" style={{ borderTopWidth: 1, borderBottomWidth: 1 }}>
-          <Each of={props.packs} key={(p) => p.pack_id}>
+          <Each of={props.packs} key={(p) => p.packId}>
             {(p) => (
               <PackRow
                 pack={p}
-                busy={props.busyPackId === p().pack_id}
-                justSynced={props.justSynced.has(p().pack_id)}
+                busy={props.busyPackId === p().packId}
+                justSynced={props.justSynced.has(p().packId)}
                 onSync={() => props.onSync(p())}
                 onRelocate={() => props.onRelocate(p())}
                 onRemove={() => props.onRemove(p())}
