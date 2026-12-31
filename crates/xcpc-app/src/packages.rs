@@ -2,11 +2,14 @@
 //! and desktop shells.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use xcpc_judge::{
     AdoptSolutionOptions, AdoptSolutionResult, BatchBuildReport, BuildMode, BuildOptions,
     BuildReport, ExternalProblemReport, ExternalRunOptions, InitPackageOptions, InitPackageResult,
     JudgeError, PackageInspection, SanitizeOptions, SanitizerReport, StressOptions, StressResult,
+    TestCasePreview,
 };
 use xcpc_storage::Workspace;
 
@@ -14,13 +17,24 @@ pub use xcpc_packages::{
     BatchExportItemStatus, BatchExportOjResult, BatchExportXcpcResult, ExportOjOptions,
     ExportOjResult, ExportTarget, ExportXcpcOptions, ExportXcpcResult, ImportXcpcOptions,
     ImportXcpcResult, OjFormat, PackageError, PackageWarning, PolygonImportKind,
-    PolygonImportOptions, PolygonImportResult, XcpcPackageKind,
+    PolygonImportOptions, PolygonImportResult, XcpcPackageKind, default_batch_export_dir,
+    default_batch_xcpc_export_dir, default_xcpc_export_path,
 };
 
 // ── Problem package judging ─────────────────────────────────────────────────
 
 pub fn inspect_package(ws: &Workspace, id: &str) -> Result<PackageInspection, JudgeError> {
     xcpc_judge::inspect_package(ws, id)
+}
+
+pub fn inspect_test_case(
+    ws: &Workspace,
+    id: &str,
+    selector: &str,
+    head_lines: usize,
+    tail_lines: usize,
+) -> Result<TestCasePreview, JudgeError> {
+    xcpc_judge::inspect_test_case(ws, id, selector, head_lines, tail_lines)
 }
 
 pub fn init_package(
@@ -94,11 +108,12 @@ pub fn stress_package(
     ws: &Workspace,
     id: &str,
     opts: &StressOptions,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> Result<StressResult, JudgeError> {
     if ws.is_read_only() {
         return Err(xcpc_storage::Error::ReadOnly.into());
     }
-    xcpc_judge::stress_package(ws, id, opts, None)
+    xcpc_judge::stress_package(ws, id, opts, cancel)
 }
 
 pub fn verify_external_problem(
@@ -218,6 +233,42 @@ pub fn export_oj_packages_batch(
     let plugin_mounts = data_dir
         .map(crate::plugins::list_plugin_template_mounts)
         .unwrap_or_default();
+    let opts = ExportOjOptions {
+        format,
+        output_path,
+        force,
+        language: None,
+        plugin_mounts,
+    };
+    xcpc_packages::export_oj_packages_batch(ws, ids, &opts, None, None)
+}
+
+pub fn export_oj_package_with_mounts(
+    ws: &Workspace,
+    target: &ExportTarget,
+    format: OjFormat,
+    output_path: PathBuf,
+    force: bool,
+    plugin_mounts: Vec<xcpc_engine::PluginMount>,
+) -> Result<ExportOjResult, PackageError> {
+    let opts = ExportOjOptions {
+        format,
+        output_path,
+        force,
+        language: None,
+        plugin_mounts,
+    };
+    xcpc_packages::export_oj_package(ws, target, &opts)
+}
+
+pub fn export_oj_packages_batch_with_mounts(
+    ws: &Workspace,
+    ids: &[String],
+    format: OjFormat,
+    output_path: PathBuf,
+    force: bool,
+    plugin_mounts: Vec<xcpc_engine::PluginMount>,
+) -> Result<BatchExportOjResult, PackageError> {
     let opts = ExportOjOptions {
         format,
         output_path,

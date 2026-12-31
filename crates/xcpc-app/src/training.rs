@@ -62,6 +62,16 @@ pub struct DomainSetOutcome {
     pub progression: TrainingProgression,
 }
 
+/// Outcome of appending items to a workspace problem sheet section.
+#[derive(Debug, Clone)]
+pub struct AddSheetItemsOutcome {
+    pub sheet_id: String,
+    pub section_id: String,
+    pub added: usize,
+    pub skipped: usize,
+    pub sheet: Option<xcpc_sync::ProblemSheetState>,
+}
+
 /// Appends a training log entry for either a `board:<contest>/<label>` ref or a workspace
 /// problem and derives its updated training status (merging synced OJ status when `data_dir`
 /// is available).
@@ -70,11 +80,17 @@ pub fn record_problem_training_status(
     data_dir: Option<&Path>,
     problem_id: &str,
     log_status: TrainingLogStatus,
+    source_override: Option<(&str, &str)>,
 ) -> Result<RecordedTrainingStatus, TrainingError> {
     if ws.is_read_only() {
         return Err(xcpc_storage::Error::ReadOnly.into());
     }
     if let Some(board) = xcpc_domain::parse_board_problem_ref(problem_id) {
+        if source_override.is_some() {
+            return Err(TrainingError::Invalid(
+                "`platform` / `source_id` do not apply to a `board:` problem".to_owned(),
+            ));
+        }
         let entry = TrainingLogEntry::for_problem(
             xcpc_sync::now_rfc3339_utc(),
             None,
@@ -95,10 +111,27 @@ pub fn record_problem_training_status(
     }
 
     let problem = ws.load_problem(problem_id)?;
+    let source = match source_override {
+        Some((p, sid)) => {
+            let existing_url = problem
+                .meta
+                .sources
+                .iter()
+                .find(|s| s.matches(p, sid))
+                .and_then(|s| s.url.clone());
+            Some(xcpc_domain::ProblemSource {
+                platform: p.to_owned(),
+                id: sid.to_owned(),
+                url: existing_url,
+                difficulty: None,
+            })
+        }
+        None => problem.meta.sources.first().cloned(),
+    };
     let entry = TrainingLogEntry::for_problem(
         xcpc_sync::now_rfc3339_utc(),
         Some(problem.id.clone()),
-        problem.meta.sources.first().cloned(),
+        source,
         log_status,
     );
     ws.append_training_log(&entry)?;
@@ -432,4 +465,165 @@ pub fn add_workspace_sheet_item(
     }
     let updated = xcpc_sync::add_workspace_sheet_item(ws, sheet_id, section_id, item)?;
     Ok(updated)
+}
+
+/// Atomically creates or replaces a workspace problem sheet under `training/sheets/<id>.toml`
+/// with a scoped lock, then recomputes its derived completion state.
+pub fn upsert_workspace_sheet(
+    ws: &Workspace,
+    data_dir: &Path,
+    sheet: &xcpc_domain::ProblemSheetDef,
+) -> Result<Option<xcpc_sync::ProblemSheetState>, TrainingError> {
+    if ws.is_read_only() {
+        return Err(xcpc_storage::Error::ReadOnly.into());
+    }
+    {
+        let _lock = ws.lock_scope(&format!("sheet-{}", sheet.id.trim()))?;
+        xcpc_sync::save_workspace_sheet(ws, sheet)?;
+    }
+    let derived = list_problem_sheets(data_dir, Some(ws))?
+        .into_iter()
+        .find(|s| s.id == sheet.id);
+    Ok(derived)
+}
+
+/// Appends one or more problem items to a workspace problem sheet section under a scoped lock,
+/// optionally creating the section when `section_name` is provided, skipping exact duplicates,
+/// and recomputing the sheet's derived completion state.
+pub fn add_workspace_sheet_items(
+    ws: &Workspace,
+    data_dir: &Path,
+    sheet_id: &str,
+    section_id: &str,
+    section_name: Option<xcpc_domain::LocalizedText>,
+    section_skill_nodes: Vec<String>,
+    new_items: Vec<xcpc_domain::ProblemSheetItemDef>,
+) -> Result<AddSheetItemsOutcome, TrainingError> {
+    if ws.is_read_only() {
+        return Err(xcpc_storage::Error::ReadOnly.into());
+    }
+    let sheet_id = sheet_id.trim();
+    if sheet_id.is_empty() {
+        return Err(TrainingError::Invalid(
+            "sheet_id cannot be empty".to_owned(),
+        ));
+    }
+    let section_id = section_id.trim();
+    if section_id.is_empty() {
+        return Err(TrainingError::Invalid(
+            "section_id cannot be empty".to_owned(),
+        ));
+    }
+
+    let (saved_sheet_id, added, skipped) = {
+        let _lock = ws.lock_scope(&format!("sheet-{sheet_id}"))?;
+        let mut sheet = xcpc_sync::read_workspace_sheet(ws, sheet_id)?.ok_or_else(|| {
+            TrainingError::NotFound(format!("workspace problem sheet '{sheet_id}' not found"))
+        })?;
+
+        let sec = if let Some(existing) = sheet.sections.iter_mut().find(|s| s.id == section_id) {
+            existing
+        } else if let Some(name) = section_name {
+            sheet.sections.push(xcpc_domain::ProblemSheetSectionDef {
+                id: section_id.to_owned(),
+                name,
+                description: None,
+                skill_nodes: section_skill_nodes,
+                items: Vec::new(),
+            });
+            sheet.sections.last_mut().expect("section just pushed")
+        } else {
+            return Err(TrainingError::NotFound(format!(
+                "section '{section_id}' not found in workspace sheet '{sheet_id}' (pass `section_name` to create it)"
+            )));
+        };
+
+        let mut added = 0usize;
+        let mut skipped = 0usize;
+        for item in new_items {
+            let duplicate = sec.items.iter().any(|existing| {
+                let same_external = match (
+                    existing.platform.as_deref(),
+                    existing.problem_key.as_deref(),
+                    item.platform.as_deref(),
+                    item.problem_key.as_deref(),
+                ) {
+                    (Some(ep), Some(ek), Some(ip), Some(ik)) => {
+                        ep.trim().eq_ignore_ascii_case(ip.trim())
+                            && ek.trim().eq_ignore_ascii_case(ik.trim())
+                    }
+                    _ => false,
+                };
+                let same_local = match (existing.problem_id.as_deref(), item.problem_id.as_deref())
+                {
+                    (Some(el), Some(il)) => el.trim() == il.trim(),
+                    _ => false,
+                };
+                same_external || same_local
+            });
+            if duplicate {
+                skipped += 1;
+            } else {
+                sec.items.push(item);
+                added += 1;
+            }
+        }
+
+        xcpc_sync::save_workspace_sheet(ws, &sheet)?;
+        (sheet.id, added, skipped)
+    };
+
+    let derived = list_problem_sheets(data_dir, Some(ws))?
+        .into_iter()
+        .find(|s| s.id == saved_sheet_id);
+    Ok(AddSheetItemsOutcome {
+        sheet_id: saved_sheet_id,
+        section_id: section_id.to_owned(),
+        added,
+        skipped,
+        sheet: derived,
+    })
+}
+
+/// Computes the aggregated practice queue view for `ws` using `data_dir`'s `oj_sync.db` and
+/// plugin difficulty resolver.
+pub fn practice_view_for_workspace(
+    svc: &xcpc_info::InfoService,
+    ws: &Workspace,
+    data_dir: &Path,
+) -> Result<crate::practice::PracticeView, (String, String)> {
+    let db = SyncDb::open_read_only_or_empty(data_dir)
+        .map_err(|e| ("sqlite".to_owned(), e.to_string()))?;
+    let resolver = DifficultyResolver::from_data_dir(data_dir);
+    crate::practice::practice_view_with_resolver(svc, ws, &db, &resolver)
+}
+
+/// Binds (or unbinds) a VP contest to an external OJ contest URL using `data_dir`'s plugins.
+pub fn bind_practice_contest(
+    svc: &xcpc_info::InfoService,
+    ws: &Workspace,
+    data_dir: &Path,
+    contest_id: &str,
+    url: &str,
+) -> Result<
+    (
+        xcpc_domain::TrainingBindings,
+        crate::practice::BindContestResult,
+    ),
+    (String, String),
+> {
+    let pm = xcpc_plugin::PluginManager::new(data_dir);
+    crate::practice::bind_contest_with_report(svc, ws, &pm, data_dir, contest_id, url)
+}
+
+/// Binds (or unbinds) a single VP problem label to an external OJ problem URL using `data_dir`'s plugins.
+pub fn bind_practice_problem(
+    ws: &Workspace,
+    data_dir: &Path,
+    contest_id: &str,
+    label: &str,
+    url: &str,
+) -> Result<xcpc_domain::TrainingBindings, (String, String)> {
+    let pm = xcpc_plugin::PluginManager::new(data_dir);
+    crate::practice::bind_problem(ws, &pm, data_dir, contest_id, label, url)
 }

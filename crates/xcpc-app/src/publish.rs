@@ -424,3 +424,102 @@ pub fn eject_plugin_template(
     let engine = engine_with_plugins(ws, font_opts);
     publish::eject_plugin_template(ws, &engine, plugin_id, template_id, name)
 }
+
+// ── Warm-engine variants (shared with xcpc-agent ToolDispatcher) ────────────
+
+/// Checks and compiles a problem or contest using a caller-owned warm [`Engine`].
+pub fn check_with_engine(
+    ws: &Workspace,
+    engine: &mut Engine,
+    target: &Target,
+    kind: Kind,
+    language: Option<Language>,
+) -> Result<(Option<xcpc_engine::Compiled>, Report), xcpc_storage::Error> {
+    let (compiled, _, report) = publish::check(ws, engine, target, kind, language, None)?;
+    Ok((compiled, report))
+}
+
+/// Checks and compiles a TRD using a caller-owned warm [`Engine`] and snippet verify statuses.
+pub fn check_trd_with_engine(
+    ws: &Workspace,
+    engine: &mut Engine,
+    id: &str,
+    cxx_override: Option<&Path>,
+) -> Result<Report, (String, String)> {
+    let statuses = xcpc_judge::all_snippet_verify_statuses_with_cxx(ws, cxx_override)
+        .map_err(|e| (e.code().to_owned(), e.to_string()))?;
+    let (_, _, report) = publish::check_trd(ws, engine, id, &statuses)
+        .map_err(|e| (e.code().to_owned(), e.to_string()))?;
+    Ok(report)
+}
+
+/// Compiles a TRD using a caller-owned warm [`Engine`].
+pub fn compile_trd_with_engine(
+    ws: &Workspace,
+    engine: &mut Engine,
+    id: &str,
+) -> Result<(Option<xcpc_engine::Compiled>, Report), xcpc_storage::Error> {
+    let (compiled, _, report) = publish::compile_trd(ws, engine, id)?;
+    Ok((compiled, report))
+}
+
+/// Exports a TRD PDF using a caller-owned warm [`Engine`].
+pub fn export_trd_pdf_with_engine(
+    ws: &Workspace,
+    engine: &mut Engine,
+    id: &str,
+    output: Option<&Path>,
+) -> Result<(Option<String>, Report), xcpc_storage::Error> {
+    publish::export_trd_pdf(ws, engine, id, output)
+}
+
+/// Exports a problem or contest PDF into the workspace using a caller-owned warm [`Engine`].
+pub fn export_pdf_with_engine(
+    ws: &Workspace,
+    engine: &mut Engine,
+    target: &Target,
+    kind: Kind,
+    language: Option<Language>,
+    output: Option<&str>,
+) -> Result<(Option<String>, Report), (String, String)> {
+    let output = match output {
+        Some(path) => path.to_owned(),
+        None => publish::default_output(ws, target, kind),
+    };
+    ws.check_writable(&output)
+        .map_err(|e| (e.code().to_owned(), e.to_string()))?;
+    let (compiled, _, report) = publish::check(ws, engine, target, kind, language, None)
+        .map_err(|e| (e.code().to_owned(), e.to_string()))?;
+    let mut written = None;
+    if let (Some(compiled), true) = (compiled, report.ok) {
+        let pdf = compiled.pdf().map_err(|e| {
+            (
+                "pdf_failed".to_owned(),
+                e.first().map(|d| d.message.clone()).unwrap_or_default(),
+            )
+        })?;
+        ws.write(&output, &pdf)
+            .map_err(|e| (e.code().to_owned(), e.to_string()))?;
+        written = Some(output);
+    }
+    Ok((written, report))
+}
+
+/// Lists all available templates and presets using a caller-owned warm [`Engine`].
+pub fn list_templates_with_engine(ws: &Workspace, engine: &mut Engine) -> TemplateListOutcome {
+    engine.reset_files();
+    let templates = publish::list_templates(ws, engine);
+    let presets = xcpc_engine::list_presets();
+    let default_template = ws
+        .default_template()
+        .unwrap_or_else(|| "olymp-classic".into());
+    let default_editorial_template = ws.default_editorial_template();
+    let workspace_options = ws.workspace_template_options();
+    TemplateListOutcome {
+        default_template,
+        default_editorial_template,
+        workspace_options,
+        templates,
+        presets,
+    }
+}
