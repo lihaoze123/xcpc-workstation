@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name || 'default' }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
   NSH_VERSION: "0.10.1"
@@ -22,18 +26,26 @@ jobs:
   prepare:
     name: Resolve version & tag
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            Cargo.toml
+            apps/desktop/nsh.json
+          sparse-checkout-cone-mode: false
       - id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           if [[ "${{ github.event_name }}" == "push" ]]; then
             TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${{ inputs.tag }}" ]]; then
-            TAG="${{ inputs.tag }}"
+          elif [[ -n "$INPUT_TAG" ]]; then
+            TAG="$INPUT_TAG"
           else
             VER=$(python3 -c 'import json; print(json.load(open("apps/desktop/nsh.json"))["version"])')
             TAG="v${VER}"
@@ -46,6 +58,71 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate release tag matches Cargo.toml and nsh.json
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ.get("TAG", "").strip()
+          version = os.environ.get("VERSION", "").strip()
+          if not version:
+              print("::error::Resolved release VERSION is empty.", file=sys.stderr)
+              sys.exit(1)
+
+          nsh_path = Path("apps/desktop/nsh.json")
+          cargo_path = Path("Cargo.toml")
+
+          try:
+              nsh_data = json.loads(nsh_path.read_text(encoding="utf-8"))
+              nsh_version = nsh_data.get("version")
+          except Exception as exc:
+              print(f"::error::Failed to read {nsh_path}: {exc}", file=sys.stderr)
+              sys.exit(1)
+
+          if not isinstance(nsh_version, str) or not nsh_version.strip():
+              print(f"::error::{nsh_path} is missing a valid 'version' string.", file=sys.stderr)
+              sys.exit(1)
+
+          try:
+              cargo_data = tomllib.loads(cargo_path.read_text(encoding="utf-8"))
+              cargo_version = cargo_data.get("workspace", {}).get("package", {}).get("version")
+          except Exception as exc:
+              print(f"::error::Failed to read {cargo_path}: {exc}", file=sys.stderr)
+              sys.exit(1)
+
+          if not isinstance(cargo_version, str) or not cargo_version.strip():
+              print(f"::error::{cargo_path} is missing a valid [workspace.package].version string.", file=sys.stderr)
+              sys.exit(1)
+
+          mismatches = []
+          if nsh_version != version:
+              mismatches.append(f"apps/desktop/nsh.json ({nsh_version})")
+          if cargo_version != version:
+              mismatches.append(f"Cargo.toml [workspace.package].version ({cargo_version})")
+
+          if mismatches:
+              print(
+                  f"::error::Release tag '{tag}' (expected version '{version}') does not match "
+                  f"{', '.join(mismatches)}. "
+                  f"Update both Cargo.toml ([workspace.package].version) and apps/desktop/nsh.json (version) "
+                  f"to '{version}', commit, and re-tag '{tag}' before releasing.",
+                  file=sys.stderr,
+              )
+              print(f"Expected VERSION: {version}", file=sys.stderr)
+              print(f"apps/desktop/nsh.json version: {nsh_version}", file=sys.stderr)
+              print(f"Cargo.toml [workspace.package].version: {cargo_version}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Verified release tag '{tag}' matches Cargo.toml and apps/desktop/nsh.json ({version}).")
+          PY
 
   build:
     name: Build cross-platform artifacts
@@ -60,6 +137,7 @@ jobs:
     name: Publish Draft GitHub Release
     needs: [prepare, build]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 

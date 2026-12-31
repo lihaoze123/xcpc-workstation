@@ -16,11 +16,13 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   NSH_VERSION: "0.10.1"
+  TSC_VERSION: "7.0.2"
 
 jobs:
   changes:
     name: Detect changed paths
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
@@ -44,6 +46,7 @@ jobs:
               - 'rust-toolchain.toml'
               - '.github/actions/setup-rust/**'
               - '.cargo/**'
+              - '.config/nextest.toml'
               - 'crates/**'
               - 'tests/**'
               - 'scripts/fetch-bundled-fonts.py'
@@ -66,6 +69,7 @@ jobs:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
@@ -124,13 +128,14 @@ jobs:
       - name: Unit & integration tests
         env:
           XCPC_JUDGE_OPT_LEVEL: "0"
-        run: cargo nextest run --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
+        run: cargo nextest run --profile ci --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
 
   windows-check:
     name: Windows x86_64 (cargo check)
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       XCPC_SKIP_EMBED_FONTS: "1"
     steps:
@@ -151,6 +156,7 @@ jobs:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
@@ -251,6 +257,26 @@ jobs:
           echo "$NSH_BIN" >> "$GITHUB_PATH"
           "$NSH_BIN/nsh" --version
 
+      - name: Cache TypeScript compiler
+        id: cache-tsc
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/tsc
+          key: tsc-linux-x64-${{ env.TSC_VERSION }}
+
+      - name: Install TypeScript compiler
+        if: steps.cache-tsc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/tsc
+          curl -fsSL "https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-${TSC_VERSION}.tgz" \
+            | tar -xz -C ~/.local/tsc
+
+      - name: Add TypeScript compiler to PATH
+        run: |
+          test -x "$HOME/.local/tsc/package/lib/tsc"
+          echo "$HOME/.local/tsc/package/lib" >> "$GITHUB_PATH"
+          "$HOME/.local/tsc/package/lib/tsc" --version
+
       - name: Cache NSH packages
         uses: actions/cache@v4
         with:
@@ -294,11 +320,12 @@ jobs:
           opt-level = 1
           EOF
 
-      - name: Type check & headless tests
+      - name: Headless tests, Rust check & TypeScript check
         working-directory: apps/desktop
         run: |
-          nsh check
           nsh test
+          cargo check -p xcpc-desktop --all-targets
+          tsc --noEmit -p tsconfig.json
 
       - name: Save unified target cache
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && steps.target-cache.outputs.cache-hit != 'true'
@@ -316,6 +343,7 @@ jobs:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-macos')) && needs.changes.outputs.rust == 'true')
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -348,13 +376,14 @@ jobs:
       - name: Unit & integration tests
         env:
           XCPC_JUDGE_OPT_LEVEL: "0"
-        run: cargo nextest run --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
+        run: cargo nextest run --profile ci --config 'profile.dev.package."*".opt-level=1' --workspace --exclude xcpc-desktop
 
   macos-desktop:
     name: macOS arm64 (Desktop)
     needs: changes
     if: github.event_name == 'workflow_dispatch' || ((github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'run-macos')) && needs.changes.outputs.desktop == 'true')
     runs-on: macos-15
+    timeout-minutes: 45
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
@@ -394,6 +423,26 @@ jobs:
           echo "$NSH_BIN" >> "$GITHUB_PATH"
           "$NSH_BIN/nsh" --version
 
+      - name: Cache TypeScript compiler
+        id: cache-tsc
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/tsc
+          key: tsc-darwin-arm64-${{ env.TSC_VERSION }}
+
+      - name: Install TypeScript compiler
+        if: steps.cache-tsc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/tsc
+          curl -fsSL "https://registry.npmjs.org/@typescript/typescript-darwin-arm64/-/typescript-darwin-arm64-${TSC_VERSION}.tgz" \
+            | tar -xz -C ~/.local/tsc
+
+      - name: Add TypeScript compiler to PATH
+        run: |
+          test -x "$HOME/.local/tsc/package/lib/tsc"
+          echo "$HOME/.local/tsc/package/lib" >> "$GITHUB_PATH"
+          "$HOME/.local/tsc/package/lib/tsc" --version
+
       - name: Cache NSH packages
         uses: actions/cache@v4
         with:
@@ -437,11 +486,12 @@ jobs:
           opt-level = 1
           EOF
 
-      - name: Desktop type check & headless tests
+      - name: Desktop headless tests, Rust check & TypeScript check
         working-directory: apps/desktop
         run: |
-          nsh check
           nsh test
+          cargo check -p xcpc-desktop --all-targets
+          tsc --noEmit -p tsconfig.json
 
       - name: Save unified target cache
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && steps.target-cache.outputs.cache-hit != 'true'
