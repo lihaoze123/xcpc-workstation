@@ -1,16 +1,20 @@
 //! Phase 5 CLI subcommands: `xcpc snippet`, `xcpc bundle`, and `xcpc trd`.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command as ProcessCommand, ExitCode, Stdio};
+use std::process::ExitCode;
 
 use clap::Subcommand;
 use serde_json::json;
-use xcpc_convert::publish;
+use xcpc_app::snippets::{
+    JudgeError, SnippetVerifyMode, SnippetVerifyOptions, bundle_local_file, bundle_snippet,
+    check_trd_with_verify, compile_trd, compile_trd_pdf_bytes, compose_trd,
+    create_snippet_with_header_sync, delete_snippet_with_header_sync, diff_trd_for_unfreeze,
+    freeze_trd_with_pdf, list_snippets_with_status, list_trd_summaries, load_snippet_with_verify,
+    load_trd_with_preflight, unfreeze_trd, verify_snippets,
+};
 use xcpc_domain::{
     BundleOptions, Patch, SnippetMeta, SnippetVerifyStatus, TrdChapter, TrdMetaPatch,
 };
-use xcpc_judge::SnippetVerifyOptions;
 
 use crate::{
     Cli, ConfirmExpect, Fatal, confirm_or_fail, engine_with_plugins, fonts, open_workspace,
@@ -177,41 +181,27 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
             status,
             formula_only,
         } => {
-            let summaries = ws.list_snippet_summaries()?;
             let cxx_override = crate::env_cli::resolve_cxx_override(None);
-            let statuses =
-                xcpc_judge::all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref())
-                    .unwrap_or_default();
+            let entries = list_snippets_with_status(&ws, cxx_override.as_deref())?;
             let want_status = match status.as_deref() {
                 None => None,
                 Some(s) => Some(parse_verify_status(s)?),
             };
-            let filtered: Vec<_> = summaries
+            let filtered: Vec<_> = entries
                 .into_iter()
-                .filter(|s| {
+                .filter(|(s, st)| {
                     if *formula_only && s.has_code {
                         return false;
                     }
                     if !tags.iter().all(|t| s.tags.iter().any(|st| st == t)) {
                         return false;
                     }
-                    let st = statuses
-                        .get(&s.slug)
-                        .copied()
-                        .unwrap_or(SnippetVerifyStatus::Unverified);
                     if let Some(want) = want_status
-                        && st != want
+                        && *st != want
                     {
                         return false;
                     }
                     true
-                })
-                .map(|s| {
-                    let st = statuses
-                        .get(&s.slug)
-                        .copied()
-                        .unwrap_or(SnippetVerifyStatus::Unverified);
-                    (s, st)
                 })
                 .collect();
 
@@ -254,11 +244,9 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
             Ok(ExitCode::SUCCESS)
         }
         SnippetCommand::Show { slug } => {
-            let detail = ws.load_snippet(slug)?;
             let cxx_override = crate::env_cli::resolve_cxx_override(None);
-            let status =
-                xcpc_judge::snippet_verify_status_with_cxx(&ws, slug, cxx_override.as_deref());
-            let report = xcpc_judge::load_snippet_verify_report(&ws, slug);
+            let (detail, status, report) =
+                load_snippet_with_verify(&ws, slug, cxx_override.as_deref())?;
             if cli.json {
                 println!(
                     "{}",
@@ -329,10 +317,14 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
                 Some("#pragma once\n")
             };
             let starter_notes = Some("");
-            let detail = ws.create_snippet(slug, &meta, starter_code, starter_notes)?;
-            if starter_code.is_some() {
-                let _ = xcpc_judge::sync_snippets_header_checked(&ws, None, None);
-            }
+            let detail = create_snippet_with_header_sync(
+                &ws,
+                slug,
+                &meta,
+                starter_code,
+                starter_notes,
+                None,
+            )?;
             if cli.json {
                 println!(
                     "{}",
@@ -351,8 +343,7 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
             if !*yes {
                 confirm_or_fail(cli, "snippet", slug, ConfirmExpect::Exact(slug))?;
             }
-            ws.delete_snippet(slug)?;
-            let _ = xcpc_judge::sync_snippets_header_checked(&ws, None, None);
+            delete_snippet_with_header_sync(&ws, slug, None)?;
             if cli.json {
                 println!(
                     "{}",
@@ -385,13 +376,14 @@ pub(crate) fn run_snippet(cli: &Cli, action: &SnippetCommand) -> Result<ExitCode
                 ..Default::default()
             };
             let reports = if *all {
-                xcpc_judge::verify_all_snippets(&ws, &opts).map_err(judge_fatal)?
+                verify_snippets(&ws, SnippetVerifyMode::All, &opts).map_err(judge_fatal)?
             } else if let Some(s) = slug {
-                if *cascade {
-                    xcpc_judge::verify_snippet_cascade(&ws, s, &opts).map_err(judge_fatal)?
+                let mode = if *cascade {
+                    SnippetVerifyMode::Cascade(s)
                 } else {
-                    vec![xcpc_judge::verify_snippet(&ws, s, &opts).map_err(judge_fatal)?]
-                }
+                    SnippetVerifyMode::Single(s)
+                };
+                verify_snippets(&ws, mode, &opts).map_err(judge_fatal)?
             } else {
                 return Err(Fatal {
                     code: "invalid_arguments",
@@ -475,9 +467,9 @@ pub(crate) fn run_bundle(
     };
 
     let result = if let Some(slug) = snippet {
-        ws.bundle_snippet(slug, &opts)?
+        bundle_snippet(&ws, slug, &opts)?
     } else if let Some(path) = file {
-        ws.bundle_local_file(path, &opts)?
+        bundle_local_file(Some(&ws), path, &opts)?
     } else {
         unreachable!()
     };
@@ -525,7 +517,7 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
     let ws = open_workspace(cli)?;
     match action {
         TrdCommand::List => {
-            let list = ws.list_trd_summaries()?;
+            let list = list_trd_summaries(&ws)?;
             if cli.json {
                 println!(
                     "{}",
@@ -547,15 +539,8 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
             Ok(ExitCode::SUCCESS)
         }
         TrdCommand::Show { id } => {
-            let trd = ws.load_trd(id)?;
-            let statuses = if trd.meta.frozen {
-                std::collections::BTreeMap::new()
-            } else {
-                let cxx_override = crate::env_cli::resolve_cxx_override(None);
-                xcpc_judge::all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref())
-                    .unwrap_or_default()
-            };
-            let preflight = ws.preflight_trd(id, &statuses)?;
+            let cxx_override = crate::env_cli::resolve_cxx_override(None);
+            let (trd, preflight) = load_trd_with_preflight(&ws, id, cxx_override.as_deref())?;
             if cli.json {
                 println!(
                     "{}",
@@ -600,7 +585,7 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
                 template: template.clone().map_or(Patch::Keep, Patch::Set),
                 ..Default::default()
             };
-            let detail = ws.compose_trd(id, &parsed_chapters, Some(&patch))?;
+            let detail = compose_trd(&ws, id, &parsed_chapters, Some(&patch))?;
             if cli.json {
                 println!(
                     "{}",
@@ -619,11 +604,8 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
         TrdCommand::Freeze { id, strict } => {
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
             let cxx_override = crate::env_cli::resolve_cxx_override(None);
-            let statuses =
-                xcpc_judge::all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref())
-                    .unwrap_or_default();
             let (result, report) =
-                publish::freeze_trd_with_pdf(&ws, &mut engine, id, *strict, &statuses)?;
+                freeze_trd_with_pdf(&ws, &mut engine, id, *strict, cxx_override.as_deref())?;
             let frozen = result.is_some();
             if cli.json {
                 println!(
@@ -656,7 +638,7 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
             })
         }
         TrdCommand::Unfreeze { id, yes } => {
-            let diff = ws.diff_trd_for_unfreeze(id)?;
+            let diff = diff_trd_for_unfreeze(&ws, id)?;
             if !*yes {
                 if !cli.json && diff.has_changes {
                     eprintln!("Changes between snapshot and live snippets:");
@@ -666,7 +648,7 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
                 }
                 confirm_or_fail(cli, "trd", id, ConfirmExpect::Exact(id))?;
             }
-            let detail = ws.unfreeze_trd(id)?;
+            let detail = unfreeze_trd(&ws, id)?;
             if cli.json {
                 println!(
                     "{}",
@@ -685,10 +667,7 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
         TrdCommand::Check { id } => {
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
             let cxx_override = crate::env_cli::resolve_cxx_override(None);
-            let statuses =
-                xcpc_judge::all_snippet_verify_statuses_with_cxx(&ws, cxx_override.as_deref())
-                    .unwrap_or_default();
-            let (_, _, report) = publish::check_trd(&ws, &mut engine, id, &statuses)?;
+            let report = check_trd_with_verify(&ws, &mut engine, id, cxx_override.as_deref())?;
             if cli.json {
                 println!(
                     "{}",
@@ -718,14 +697,14 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
             emit_typst,
         } => {
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
-            let (pdf_bytes, doc, report) = publish::compile_trd_pdf_bytes(&ws, &mut engine, id)?;
+            let (pdf_bytes, doc, report, default_rel) =
+                compile_trd_pdf_bytes(&ws, &mut engine, id)?;
             let mut outputs = Vec::new();
             if let Some(typst_path) = emit_typst {
                 let written = write_explicit_file(&ws, typst_path, doc.source.as_bytes())?;
                 outputs.push(written);
             }
             if let Some(bytes) = pdf_bytes {
-                let default_rel = publish::default_trd_output(&ws, id);
                 let written = write_output(&ws, out.as_ref(), &default_rel, &bytes)?;
                 outputs.push(written);
             }
@@ -763,7 +742,7 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
             page,
         } => {
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
-            let (compiled, _doc, report) = publish::compile_trd(&ws, &mut engine, id)?;
+            let (compiled, _doc, report) = compile_trd(&ws, &mut engine, id)?;
             let mut outputs = Vec::new();
             if let Some(compiled) = compiled {
                 let total = compiled.page_count();
@@ -825,7 +804,7 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
     }
 }
 
-fn judge_fatal(e: xcpc_judge::JudgeError) -> Fatal {
+fn judge_fatal(e: JudgeError) -> Fatal {
     Fatal {
         code: e.code(),
         message: e.to_string(),
@@ -898,49 +877,23 @@ fn parse_cli_chapters(
 }
 
 pub(crate) fn copy_to_clipboard(text: &str) -> Result<(), Fatal> {
-    if cfg!(windows) {
-        return xcpc_app::clipboard::write_clipboard_text(text)
-            .map(|_| ())
-            .map_err(|e| Fatal {
-                code: "clipboard_unavailable",
-                message: format!(
-                    "failed to write to Windows clipboard: {e}; use `-o <file>` or redirect stdout instead"
-                ),
-                human: Some(format!(
-                    "写入 Windows 剪贴板失败（{e}），请改用 `-o <文件>` 或重定向标准输出。"
-                )),
-                exit_code: 2,
-            });
+    match xcpc_app::clipboard::write_clipboard_text(text) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Fatal {
+            code: "clipboard_unavailable",
+            message: "no working clipboard utility found (tried wl-copy, xclip, xsel, pbcopy); use `-o <file>` or redirect stdout instead".into(),
+            human: Some("未找到可用的系统剪贴板工具（wl-copy / xclip / xsel / pbcopy），请改用 `-o <文件>` 或重定向标准输出。".into()),
+            exit_code: 2,
+        }),
+        Err(e) => Err(Fatal {
+            code: "clipboard_unavailable",
+            message: format!(
+                "failed to write to Windows clipboard: {e}; use `-o <file>` or redirect stdout instead"
+            ),
+            human: Some(format!(
+                "写入 Windows 剪贴板失败（{e}），请改用 `-o <文件>` 或重定向标准输出。"
+            )),
+            exit_code: 2,
+        }),
     }
-    let candidates: &[(&str, &[&str])] = &[
-        ("wl-copy", &[]),
-        ("xclip", &["-selection", "clipboard"]),
-        ("xsel", &["--clipboard", "--input"]),
-        ("pbcopy", &[]),
-    ];
-    for &(cmd, args) in candidates {
-        let Ok(mut child) = ProcessCommand::new(cmd)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
-            continue;
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        if let Ok(status) = child.wait()
-            && status.success()
-        {
-            return Ok(());
-        }
-    }
-    Err(Fatal {
-        code: "clipboard_unavailable",
-        message: "no working clipboard utility found (tried wl-copy, xclip, xsel, pbcopy); use `-o <file>` or redirect stdout instead".into(),
-        human: Some("未找到可用的系统剪贴板工具（wl-copy / xclip / xsel / pbcopy），请改用 `-o <文件>` 或重定向标准输出。".into()),
-        exit_code: 2,
-    })
 }

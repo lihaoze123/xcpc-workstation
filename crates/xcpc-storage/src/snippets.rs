@@ -534,7 +534,7 @@ impl Workspace {
 
     /// Unrestricted local-file bundler (for CLI `xcpc bundle` and GUI).
     pub fn bundle_local_file(&self, path: &Path, opts: &BundleOptions) -> Result<BundleResult> {
-        bundle_local_file(self, path, opts)
+        bundle_local_file(Some(self), path, opts)
     }
 
     /// Unrestricted pasted-source bundler (for GUI/CLI).
@@ -544,7 +544,7 @@ impl Workspace {
         base_dir: Option<&Path>,
         opts: &BundleOptions,
     ) -> Result<BundleResult> {
-        bundle_local_source(self, source_text, base_dir, opts)
+        bundle_local_source(Some(self), source_text, base_dir, opts)
     }
 
     // ---- TRDs CRUD ---------------------------------------------------------------------

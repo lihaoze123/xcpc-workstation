@@ -139,10 +139,14 @@ pub fn text_to_cf_unicodetext(text: &str) -> Vec<u8> {
     out
 }
 
-/// Writes UTF-8 text to the native Windows clipboard as `CF_UNICODETEXT`.
+/// Writes UTF-8 text to the system clipboard.
 ///
-/// Returns `Ok(true)` when handled natively (Windows) or `Ok(false)` on non-Windows so
-/// callers can use platform clipboard utilities.
+/// On Windows, writes native `CF_UNICODETEXT`. On non-Windows platforms, tries common
+/// system clipboard utilities (`wl-copy`, `xclip`, `xsel`, `pbcopy`).
+///
+/// Returns `Ok(true)` when text was written to the clipboard, `Ok(false)` when no
+/// working clipboard utility is available on non-Windows platforms, or `Err(msg)` on
+/// native Windows clipboard failure.
 pub fn write_clipboard_text(text: &str) -> Result<bool, String> {
     #[cfg(windows)]
     {
@@ -152,7 +156,34 @@ pub fn write_clipboard_text(text: &str) -> Result<bool, String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = text;
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+
+        let candidates: &[(&str, &[&str])] = &[
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard"]),
+            ("xsel", &["--clipboard", "--input"]),
+            ("pbcopy", &[]),
+        ];
+        for &(cmd, args) in candidates {
+            let Ok(mut child) = Command::new(cmd)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            else {
+                continue;
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if let Ok(status) = child.wait()
+                && status.success()
+            {
+                return Ok(true);
+            }
+        }
         Ok(false)
     }
 }

@@ -5,25 +5,26 @@
 //! include directory, `<workspace>/practice/` as the default practice root (unless overridden in
 //! `<data_dir>/prefs.json` or `--dir`), and `prefs.json`'s `cxxOverride`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use serde_json::json;
-use xcpc_domain::{BundleOptions, BundleResult};
-use xcpc_judge::{
+use xcpc_app::practice_bench::{
     DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB, DEFAULT_PRACTICE_TIME_LIMIT_MS,
     DEFAULT_STRESS_MAX_ITERATIONS, DEFAULT_STRESS_TIMEOUT_SECS, DiffKind, DiffLine,
     PracticeCaseResult, PracticeCaseVerdict, PracticeRunReport, PracticeRunRequest,
-    PracticeStressReport, PracticeStressRequest, run_cpp_samples, run_cpp_stress,
+    PracticeStressReport, PracticeStressRequest, apply_3tier_practice_template,
+    bundle_practice_source, collect_practice_include_dirs, ingest_practice_companion_task,
+    list_practice_problems, load_practice_config_with_workspace, open_practice_problem,
+    resolve_practice_root, run_practice_samples, run_practice_stress,
 };
+use xcpc_domain::{BundleOptions, BundleResult};
 use xcpc_storage::{
-    CompanionListener, DEFAULT_COMPANION_PORT, PracticeConfig, PracticeMeta, PracticeProblemEntry,
-    PracticeProblemSpec, Workspace, detect_practice_dir, expand_tilde, ingest_companion_task,
-    open_or_create_practice_problem, read_practice_meta, save_hack_to_samples,
-    scan_practice_problems,
+    CompanionListener, DEFAULT_COMPANION_PORT, PracticeMeta, PracticeProblemEntry,
+    PracticeProblemSpec, detect_practice_dir, read_practice_meta,
 };
 
 use crate::env_cli::{
@@ -183,68 +184,6 @@ pub(crate) enum PracticeCommand {
         #[arg(long)]
         once: bool,
     },
-}
-
-/// Lists a freshly opened problem in 训练 → 做题 as 待做 (inside a workspace; best effort).
-fn record_todo(ws: Option<&Workspace>, entry: &PracticeProblemEntry) {
-    if entry.meta.platform == "vp" {
-        return;
-    }
-    if let (Some(ws), Some(data_dir)) = (ws, xcpc_sync::default_data_dir())
-        && let Err(e) = xcpc_app::practice_bench::record_practice_todo(ws, &data_dir, &entry.meta)
-    {
-        eprintln!("warning: could not add the problem to 做题: {e}");
-    }
-}
-
-fn load_practice_config_for_workspace(ws: Option<&Workspace>) -> PracticeConfig {
-    let data_dir = xcpc_sync::default_data_dir();
-    let base = xcpc_app::prefs::load_practice_config(data_dir.as_deref());
-    let Some(ws) = ws else {
-        return base;
-    };
-    if let Ok(Some(profile)) = ws.read_workspace_profile() {
-        xcpc_app::workspace_config::merge_practice_config_with_profile(&base, &profile)
-    } else {
-        base
-    }
-}
-
-fn apply_3tier_template(config: &mut PracticeConfig, root: &Path) {
-    let data_dir = xcpc_sync::default_data_dir();
-    let resolved = xcpc_storage::resolve_practice_template(Some(root), data_dir.as_deref());
-    config.skeleton_default = resolved.content;
-}
-
-fn resolve_practice_root(
-    explicit_dir: Option<&Path>,
-    config: &PracticeConfig,
-    ws_root: Option<&Path>,
-) -> PathBuf {
-    if let Some(dir) = explicit_dir {
-        let raw = dir.to_string_lossy();
-        return expand_tilde(&raw);
-    }
-    config.resolve_root_dir(ws_root)
-}
-
-fn collect_include_dirs(user_dirs: &[PathBuf], ws: Option<&Workspace>) -> Vec<PathBuf> {
-    let mut dirs = Vec::with_capacity(user_dirs.len() + 1);
-    let mut seen = HashSet::new();
-    for dir in user_dirs {
-        if seen.insert(dir.clone()) {
-            dirs.push(dir.clone());
-        }
-    }
-    if let Some(ws) = ws {
-        // `#include "snippets.h"` needs the aggregate header up to date before compiling.
-        let _ = xcpc_judge::sync_snippets_header_checked(ws, None, None);
-        let snippets = ws.root().join("snippets");
-        if snippets.is_dir() && seen.insert(snippets.clone()) {
-            dirs.push(snippets);
-        }
-    }
-    dirs
 }
 
 fn format_memory_kib(kib: u64) -> String {
@@ -427,117 +366,6 @@ fn print_run_report_human(
     }
 }
 
-/// Standalone local `#include "..."` bundler fallback used when `xcpc run --bundle` is invoked
-/// outside any workspace.
-fn bundle_standalone_file(path: &Path, include_dirs: &[PathBuf]) -> Result<BundleResult, Fatal> {
-    let canonical = std::fs::canonicalize(path).map_err(|e| Fatal {
-        code: if e.kind() == std::io::ErrorKind::NotFound {
-            "not_found"
-        } else {
-            "io"
-        },
-        message: format!("failed to read {}: {e}", path.display()),
-        human: None,
-        exit_code: 2,
-    })?;
-    let mut visited = HashSet::new();
-    let mut visiting = Vec::new();
-    let mut inlined_files = Vec::new();
-    let mut out = String::new();
-
-    fn expand_recursive(
-        file: &Path,
-        include_dirs: &[PathBuf],
-        visiting: &mut Vec<PathBuf>,
-        visited: &mut HashSet<PathBuf>,
-        inlined_files: &mut Vec<String>,
-        out: &mut String,
-    ) -> Result<(), Fatal> {
-        let canon = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-        if visited.contains(&canon) {
-            return Ok(());
-        }
-        if visiting.contains(&canon) {
-            return Err(Fatal {
-                code: "dependency_cycle",
-                message: format!("cyclic #include involving {}", canon.display()),
-                human: None,
-                exit_code: 2,
-            });
-        }
-        let source = std::fs::read_to_string(&canon).map_err(|e| Fatal {
-            code: "io",
-            message: format!("failed to read {}: {e}", canon.display()),
-            human: None,
-            exit_code: 2,
-        })?;
-        visiting.push(canon.clone());
-        visited.insert(canon.clone());
-        inlined_files.push(canon.display().to_string());
-
-        let parent = canon.parent().map(Path::to_path_buf);
-        for line in source.lines() {
-            let trimmed = line.trim();
-            if trimmed == "#pragma once" {
-                continue;
-            }
-            if let Some(rest) = trimmed.strip_prefix("#include") {
-                let rest = rest.trim();
-                if let Some(inner) = rest.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-                    let mut candidate: Option<PathBuf> = None;
-                    if let Some(ref p) = parent {
-                        let local = p.join(inner);
-                        if local.is_file() {
-                            candidate = Some(local);
-                        }
-                    }
-                    if candidate.is_none() {
-                        for dir in include_dirs {
-                            let alt = dir.join(inner);
-                            if alt.is_file() {
-                                candidate = Some(alt);
-                                break;
-                            }
-                        }
-                    }
-                    if let Some(target) = candidate {
-                        expand_recursive(
-                            &target,
-                            include_dirs,
-                            visiting,
-                            visited,
-                            inlined_files,
-                            out,
-                        )?;
-                        continue;
-                    }
-                }
-            }
-            out.push_str(line);
-            out.push('\n');
-        }
-        visiting.pop();
-        Ok(())
-    }
-
-    expand_recursive(
-        &canonical,
-        include_dirs,
-        &mut visiting,
-        &mut visited,
-        &mut inlined_files,
-        &mut out,
-    )?;
-
-    Ok(BundleResult {
-        code: out,
-        system_includes: Vec::new(),
-        inlined_files,
-        inlined_snippets: Vec::new(),
-        edges: Vec::new(),
-    })
-}
-
 pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
     if args.copy && !args.bundle {
         return Err(Fatal {
@@ -645,7 +473,7 @@ pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
         })
         .unwrap_or(DEFAULT_PRACTICE_MEMORY_LIMIT_MB);
 
-    let include_dirs = collect_include_dirs(&args.include_dirs, ws.as_ref());
+    let include_dirs = collect_practice_include_dirs(&args.include_dirs, ws.as_ref(), None);
     let cli_extra_flags = parse_cli_extra_flags(args.flags.as_deref())?;
     let resolved = resolve_compile_for_cli(
         args.cpp_std.map(CppStdArg::into_std),
@@ -669,13 +497,13 @@ pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
         sanitize: args.sanitize,
         extra_flags: resolved.extra_flags,
         include_dirs: include_dirs.clone(),
-        cxx_override,
+        cxx_override: cxx_override.clone(),
         cache_dir: None,
         pch_cache_root: None,
         jobs: None,
     };
 
-    let report = run_cpp_samples(&req, None)?;
+    let report = run_practice_samples(&req, None, None)?;
 
     let mut bundled: Option<BundleResult> = None;
     let mut bundled_copied = false;
@@ -688,23 +516,11 @@ pub(crate) fn run_cpp(cli: &Cli, args: &RunArgs) -> Result<ExitCode, Fatal> {
             compact: false,
             include_boundary_comments: true,
         };
-        // `#include "snippets.h"` first: only the snippets it uses, checked by compiling once.
-        let snippets = xcpc_judge::bundle_snippets_solution(
-            ws.as_ref(),
-            &source_file,
-            &bundle_opts,
-            resolve_cxx_override(args.compiler.as_deref()),
-        )?;
-        let res = if let Some(b) = snippets {
-            if b.all_snippets && !cli.json {
-                eprintln!("没认全用到了哪些板子，已展开全部板子。");
-            }
-            b.result
-        } else if let Some(ws_ref) = ws.as_ref() {
-            ws_ref.bundle_local_file(&source_file, &bundle_opts)?
-        } else {
-            bundle_standalone_file(&source_file, &include_dirs)?
-        };
+        let b = bundle_practice_source(ws.as_ref(), &source_file, &bundle_opts, cxx_override)?;
+        if b.all_snippets && !cli.json {
+            eprintln!("没认全用到了哪些板子，已展开全部板子。");
+        }
+        let res = b.result;
         if args.copy {
             copy_to_clipboard(&res.code)?;
             bundled_copied = true;
@@ -871,7 +687,7 @@ pub(crate) fn run_stress(cli: &Cli, args: &StressArgs) -> Result<ExitCode, Fatal
         .map(|s| s.split_whitespace().map(str::to_owned).collect())
         .unwrap_or_default();
 
-    let include_dirs = collect_include_dirs(&args.include_dirs, ws.as_ref());
+    let include_dirs = collect_practice_include_dirs(&args.include_dirs, ws.as_ref(), None);
     let cli_extra_flags = parse_cli_extra_flags(args.flags.as_deref())?;
     let resolved = resolve_compile_for_cli(
         args.cpp_std.map(CppStdArg::into_std),
@@ -883,7 +699,7 @@ pub(crate) fn run_stress(cli: &Cli, args: &StressArgs) -> Result<ExitCode, Fatal
     let cxx_override = resolve_cxx_override(args.compiler.as_deref());
 
     // Determine whether to delegate hack saving to `save_hack_to_samples` (numbered `NN.in`/`NN.ans`)
-    // or pass `save_hack` directly to `run_cpp_stress`.
+    // or pass `save_hack` directly to `run_practice_stress`.
     let samples_save_parent: Option<PathBuf> = if args.save_to_samples {
         practice_dir.clone()
     } else if let Some(ref target) = args.save_hack
@@ -922,15 +738,8 @@ pub(crate) fn run_stress(cli: &Cli, args: &StressArgs) -> Result<ExitCode, Fatal
         save_hack: direct_save_hack,
     };
 
-    let mut report: PracticeStressReport = run_cpp_stress(&req, None)?;
-
-    if let Some(parent_dir) = samples_save_parent
-        && let Some(ref mut ce) = report.counterexample
-    {
-        let (in_path, ans_path) = save_hack_to_samples(&parent_dir, &ce.input, &ce.brute_stdout)?;
-        ce.saved_input_path = Some(in_path);
-        ce.saved_answer_path = Some(ans_path);
-    }
+    let report: PracticeStressReport =
+        run_practice_stress(&req, samples_save_parent.as_deref(), None, None)?;
 
     let ok = report.compile_error.is_none() && !report.found_counterexample;
     if cli.json {
@@ -996,7 +805,8 @@ fn print_practice_entry_human(verb: &str, entry: &PracticeProblemEntry) {
 pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCode, Fatal> {
     let ws = open_workspace_optional(cli)?;
     let ws_root = ws.as_ref().map(|w| w.root().to_path_buf());
-    let mut config = load_practice_config_for_workspace(ws.as_ref());
+    let data_dir = xcpc_sync::default_data_dir();
+    let mut config = load_practice_config_with_workspace(ws.as_ref(), data_dir.as_deref());
 
     match action {
         PracticeCommand::Open { target, dir, title } => {
@@ -1004,14 +814,17 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
             let root = resolve_practice_root(dir.as_deref(), &config, ws_root.as_deref());
-            apply_3tier_template(&mut config, &root);
+            apply_3tier_practice_template(&mut config, &root, data_dir.as_deref());
             let spec = PracticeProblemSpec {
                 target: target.clone(),
                 title: title.clone(),
                 ..Default::default()
             };
-            let entry = open_or_create_practice_problem(&root, &config, &spec)?;
-            record_todo(ws.as_ref(), &entry);
+            let (entry, todo_warn) =
+                open_practice_problem(&root, &config, &spec, ws.as_ref(), data_dir.as_deref())?;
+            if let Some(e) = todo_warn {
+                eprintln!("warning: could not add the problem to 做题: {e}");
+            }
             if cli.json {
                 let body = json!({
                     "ok": true,
@@ -1041,7 +854,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
             let root = resolve_practice_root(dir.as_deref(), &config, ws_root.as_deref());
-            apply_3tier_template(&mut config, &root);
+            apply_3tier_practice_template(&mut config, &root, data_dir.as_deref());
             let target = match platform.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(p) if !slug.contains(':') => format!("{p}:{}", slug.trim()),
                 _ => slug.trim().to_owned(),
@@ -1051,8 +864,11 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
                 title: title.clone(),
                 ..Default::default()
             };
-            let entry = open_or_create_practice_problem(&root, &config, &spec)?;
-            record_todo(ws.as_ref(), &entry);
+            let (entry, todo_warn) =
+                open_practice_problem(&root, &config, &spec, ws.as_ref(), data_dir.as_deref())?;
+            if let Some(e) = todo_warn {
+                eprintln!("warning: could not add the problem to 做题: {e}");
+            }
             if cli.json {
                 let body = json!({
                     "ok": true,
@@ -1074,16 +890,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
         }
         PracticeCommand::List { dir, group } => {
             let root = resolve_practice_root(dir.as_deref(), &config, ws_root.as_deref());
-            let mut entries = scan_practice_problems(&root)?;
-            if let Some(prefix) = group.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                let normalized = prefix.trim_end_matches('/');
-                let slash_prefix = format!("{normalized}/");
-                entries.retain(|e| {
-                    e.group == normalized
-                        || e.rel_path == normalized
-                        || e.rel_path.starts_with(&slash_prefix)
-                });
-            }
+            let entries = list_practice_problems(&root, group.as_deref())?;
 
             if cli.json {
                 let body = json!({
@@ -1124,7 +931,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
                 return Err(xcpc_storage::Error::ReadOnly.into());
             }
             let root = resolve_practice_root(dir.as_deref(), &config, ws_root.as_deref());
-            apply_3tier_template(&mut config, &root);
+            apply_3tier_practice_template(&mut config, &root, data_dir.as_deref());
             let listener = CompanionListener::bind(*port)?;
             let actual_port = listener.local_port();
             eprintln!("Listening on http://127.0.0.1:{actual_port}");
@@ -1132,7 +939,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
 
             if *once {
                 let task = listener.accept_one()?;
-                let entry = ingest_companion_task(&root, &config, &task)?;
+                let entry = ingest_practice_companion_task(&root, &config, &task)?;
                 if cli.json {
                     let body = json!({
                         "ok": true,
@@ -1150,7 +957,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
             }
 
             listener.serve_loop(|task| {
-                match ingest_companion_task(&root, &config, &task) {
+                match ingest_practice_companion_task(&root, &config, &task) {
                     Ok(entry) => {
                         if cli.json {
                             let body = json!({
@@ -1191,7 +998,7 @@ pub(crate) fn run_practice(cli: &Cli, action: &PracticeCommand) -> Result<ExitCo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xcpc_judge::{CompilerKind, CppStd, DetectedCompiler};
+    use xcpc_app::practice_bench::{CompilerKind, CppStd, DetectedCompiler};
 
     fn sample_report(compile_stderr: &str) -> PracticeRunReport {
         PracticeRunReport {
