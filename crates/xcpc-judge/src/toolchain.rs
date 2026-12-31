@@ -1,10 +1,11 @@
 //! Native C++ toolchain detection, thin `Language` abstraction, and cached compilation.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -247,12 +248,20 @@ impl SourceLanguage {
     }
 
     /// Returns ASan + UBSan instrumentation compiler flags for this language.
+    ///
+    /// Honors `XCPC_JUDGE_OPT_LEVEL` when set (e.g. `0` -> `-O0` in CI) and defaults to `-O1`
+    /// when unset.
     pub fn sanitizer_compile_flags(self) -> Vec<String> {
+        let val = std::env::var("XCPC_JUDGE_OPT_LEVEL").ok();
+        self.sanitizer_compile_flags_for_env(val.as_deref())
+    }
+
+    fn sanitizer_compile_flags_for_env(self, opt_env: Option<&str>) -> Vec<String> {
         match self {
             SourceLanguage::Cpp { std } => {
                 #[allow(unused_mut)]
                 let mut flags = vec![
-                    "-O1".to_owned(),
+                    sanitizer_opt_flag_from_env_value(opt_env).to_owned(),
                     std.flag().to_owned(),
                     "-fsanitize=address,undefined".to_owned(),
                     "-fno-omit-frame-pointer".to_owned(),
@@ -698,12 +707,59 @@ fn platform_install_guide() -> &'static str {
     }
 }
 
-/// Probes whether `compiler` can compile and execute a minimal binary with
-/// `-fsanitize=address,undefined -fno-omit-frame-pointer -g`.
-///
-/// Returns `Ok(())` if supported, or `Err(reason)` if the toolchain lacks ASan/UBSan runtime
-/// support on this host.
-pub fn probe_sanitizer_support(compiler: &DetectedCompiler) -> std::result::Result<(), String> {
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SanitizerProbeKey {
+    canon_compiler: PathBuf,
+    version: String,
+    target: String,
+    opt_flag: &'static str,
+}
+
+impl SanitizerProbeKey {
+    fn from_compiler(compiler: &DetectedCompiler) -> Self {
+        Self {
+            canon_compiler: canonical_or_self(Path::new(&compiler.path)),
+            version: compiler.version.clone(),
+            target: compiler.target.clone(),
+            opt_flag: resolved_sanitizer_opt_flag(),
+        }
+    }
+
+    fn fingerprint(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(b"xcpc-sanitizer-probe-v1\0");
+        hasher.update(
+            xcpc_storage::strip_verbatim_prefix(&self.canon_compiler)
+                .to_string_lossy()
+                .as_bytes(),
+        );
+        hasher.update(b"\0");
+        hasher.update(self.version.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(self.target.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(self.opt_flag.as_bytes());
+        format!("{:x}", hasher.finalize())[..16].to_owned()
+    }
+}
+
+fn sanitizer_probe_cache()
+-> &'static Mutex<HashMap<SanitizerProbeKey, std::result::Result<(), String>>> {
+    static CACHE: OnceLock<Mutex<HashMap<SanitizerProbeKey, std::result::Result<(), String>>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn sanitizer_probe_marker_path(cache: &JudgeCache, key: &SanitizerProbeKey) -> PathBuf {
+    cache
+        .root()
+        .join("sanitize")
+        .join(format!("probe-{}.ok", key.fingerprint()))
+}
+
+fn probe_sanitizer_support_uncached(
+    compiler: &DetectedCompiler,
+) -> std::result::Result<(), String> {
     let tmp_dir = tempfile::tempdir().map_err(|e| format!("create temp dir: {e}"))?;
     let src = xcpc_storage::strip_verbatim_prefix(&tmp_dir.path().join("probe_san.cpp"));
     let bin = xcpc_storage::strip_verbatim_prefix(&tmp_dir.path().join(if cfg!(windows) {
@@ -747,6 +803,57 @@ pub fn probe_sanitizer_support(compiler: &DetectedCompiler) -> std::result::Resu
         return Err(format!("ASan/UBSan 运行库不可用：{first}"));
     }
     Ok(())
+}
+
+/// Probes whether `compiler` can compile and execute a minimal binary with
+/// `-fsanitize=address,undefined -fno-omit-frame-pointer -g`.
+///
+/// Results are memoized in-process keyed by canonical compiler path, version, target, and
+/// active sanitizer optimization flag. Returns `Ok(())` if supported, or `Err(reason)` if the
+/// toolchain lacks ASan/UBSan runtime support on this host.
+pub fn probe_sanitizer_support(compiler: &DetectedCompiler) -> std::result::Result<(), String> {
+    let key = SanitizerProbeKey::from_compiler(compiler);
+    if let Ok(guard) = sanitizer_probe_cache().lock()
+        && let Some(cached) = guard.get(&key)
+    {
+        return cached.clone();
+    }
+    let result = probe_sanitizer_support_uncached(compiler);
+    if let Ok(mut guard) = sanitizer_probe_cache().lock() {
+        guard.insert(key, result.clone());
+    }
+    result
+}
+
+/// Like [`probe_sanitizer_support`], additionally persisting positive (`Ok(())`) probe markers
+/// atomically under `<cache>/sanitize/` so separate processes (e.g. `cargo nextest`) reuse the
+/// probe result. Negative results are never persisted on disk so toolchain fixes take effect
+/// immediately in future runs.
+pub fn probe_sanitizer_support_cached(
+    cache: &JudgeCache,
+    compiler: &DetectedCompiler,
+) -> std::result::Result<(), String> {
+    let key = SanitizerProbeKey::from_compiler(compiler);
+    if let Ok(guard) = sanitizer_probe_cache().lock()
+        && let Some(cached) = guard.get(&key)
+    {
+        return cached.clone();
+    }
+    let marker = sanitizer_probe_marker_path(cache, &key);
+    if marker.is_file() {
+        if let Ok(mut guard) = sanitizer_probe_cache().lock() {
+            guard.insert(key, Ok(()));
+        }
+        return Ok(());
+    }
+    let result = probe_sanitizer_support_uncached(compiler);
+    if result.is_ok() {
+        let _ = crate::cache::write_atomic(&marker, b"ok\n");
+    }
+    if let Ok(mut guard) = sanitizer_probe_cache().lock() {
+        guard.insert(key, result.clone());
+    }
+    result
 }
 
 /// Compiles a C++ source file with ASan + UBSan into the isolated sanitizer cache namespace
@@ -903,7 +1010,7 @@ pub fn compile_cached_with_includes(
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-fn opt_flag_from_env_value(val: Option<&str>) -> &'static str {
+fn opt_flag_from_env_value_or(val: Option<&str>, default: &'static str) -> &'static str {
     match val.map(str::trim) {
         Some("0") => "-O0",
         Some("1") => "-O1",
@@ -911,13 +1018,26 @@ fn opt_flag_from_env_value(val: Option<&str>) -> &'static str {
         Some("3") => "-O3",
         Some("s") => "-Os",
         Some("z") => "-Oz",
-        _ => "-O2",
+        _ => default,
     }
+}
+
+fn opt_flag_from_env_value(val: Option<&str>) -> &'static str {
+    opt_flag_from_env_value_or(val, "-O2")
+}
+
+fn sanitizer_opt_flag_from_env_value(val: Option<&str>) -> &'static str {
+    opt_flag_from_env_value_or(val, "-O1")
 }
 
 fn resolved_opt_flag() -> &'static str {
     let val = std::env::var("XCPC_JUDGE_OPT_LEVEL").ok();
     opt_flag_from_env_value(val.as_deref())
+}
+
+fn resolved_sanitizer_opt_flag() -> &'static str {
+    let val = std::env::var("XCPC_JUDGE_OPT_LEVEL").ok();
+    sanitizer_opt_flag_from_env_value(val.as_deref())
 }
 
 fn source_mentions_testlib(source_bytes: &[u8]) -> bool {
@@ -926,11 +1046,91 @@ fn source_mentions_testlib(source_bytes: &[u8]) -> bool {
         .any(|w| w == b"testlib.h")
 }
 
-/// Ensures a GCC precompiled header (`testlib.h.gch`) exists in `<cache>/pch-testlib/<fp>/`
-/// for the bundled `testlib.h` matching `(compiler, flags, testlib_hash)`.
+/// Returns `true` if `source_bytes` contains any local quoted `#include "..."` (or non-`<...>`
+/// computed `#include`) directive whose target is not listed in `allowed`.
+fn has_local_quoted_include_outside(source_bytes: &[u8], allowed: &[&str]) -> bool {
+    let text = String::from_utf8_lossy(source_bytes);
+    let stripped = xcpc_storage::code_hash::strip_cpp_comments(&text);
+    for line in stripped.lines() {
+        let trimmed = line.trim_start_matches('\u{feff}').trim();
+        let Some(after_hash) = trimmed.strip_prefix('#') else {
+            continue;
+        };
+        let after_hash = after_hash.trim_start();
+        let rest = if let Some(r) = after_hash.strip_prefix("include_next") {
+            r
+        } else if let Some(r) = after_hash.strip_prefix("include") {
+            r
+        } else {
+            continue;
+        };
+        // Ensure `include` is a complete directive token (not e.g. `#included`).
+        if let Some(first) = rest.chars().next()
+            && (first.is_ascii_alphanumeric() || first == '_')
+        {
+            continue;
+        }
+        let arg = rest.trim_start();
+        if arg.starts_with('<') {
+            continue;
+        }
+        if let Some(after_quote) = arg.strip_prefix('"')
+            && let Some(end) = after_quote.find('"')
+        {
+            let target = &after_quote[..end];
+            if allowed.contains(&target) {
+                continue;
+            }
+        }
+        return true;
+    }
+    false
+}
+
+/// Returns `true` iff the first non-comment, non-empty line in `source_bytes` is
+/// `#include "testlib.h"` or `#include <testlib.h>`.
+///
+/// Strictly rejects any leading macro definition, code, or other header before `testlib.h` so
+/// Clang `-include-pch` can never alter compilation semantics.
+fn first_preprocessor_directive_is_testlib(source_bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(source_bytes);
+    let stripped = xcpc_storage::code_hash::strip_cpp_comments(&text);
+    let Some(first_line) = stripped
+        .lines()
+        .map(|l| l.trim_start_matches('\u{feff}').trim())
+        .find(|l| !l.is_empty())
+    else {
+        return false;
+    };
+    let Some(after_hash) = first_line.strip_prefix('#') else {
+        return false;
+    };
+    let after_hash = after_hash.trim_start();
+    let Some(rest) = after_hash.strip_prefix("include") else {
+        return false;
+    };
+    if let Some(first) = rest.chars().next()
+        && (first.is_ascii_alphanumeric() || first == '_')
+    {
+        return false;
+    }
+    let arg = rest.trim();
+    arg == "\"testlib.h\"" || arg == "<testlib.h>"
+}
+
+#[derive(Debug, Clone)]
+enum BundledTestlibPch {
+    /// GCC discovers `testlib.h.gch` automatically when its directory precedes `inc_dir` via `-I`.
+    GccIncludeDir(PathBuf),
+    /// Clang requires an explicit `-include-pch <path>/testlib.h.pch`.
+    ClangPchFile(PathBuf),
+}
+
+/// Ensures a precompiled header (`testlib.h.gch` for GCC or `testlib.h.pch` for Clang) exists in
+/// `<cache>/pch-testlib/<fp>/` for the bundled `testlib.h` matching `(compiler, flags, testlib_hash)`.
 ///
 /// Uses atomic temp-file renames so concurrent `nextest` processes never observe partial PCH
-/// artifacts. Returns `None` on non-GCC compilers or if PCH compilation fails (callers fall
+/// artifacts. Returns `None` on unsupported compilers or if PCH compilation fails (callers fall
 /// back cleanly to normal `testlib.h`).
 fn ensure_bundled_testlib_pch(
     cache: &JudgeCache,
@@ -938,10 +1138,12 @@ fn ensure_bundled_testlib_pch(
     flags: &[String],
     testlib_hash: &str,
     inc_dir: &Path,
-) -> Option<PathBuf> {
-    if compiler.kind != CompilerKind::Gpp {
-        return None;
-    }
+) -> Option<BundledTestlibPch> {
+    let (artifact_name, tmp_suffix) = match compiler.kind {
+        CompilerKind::Gpp => ("testlib.h.gch", "gch"),
+        CompilerKind::Clangpp => ("testlib.h.pch", "pch"),
+        CompilerKind::Other => return None,
+    };
     let header_path = inc_dir.join("testlib.h");
     if !header_path.is_file() {
         return None;
@@ -950,6 +1152,8 @@ fn ensure_bundled_testlib_pch(
     let canon_compiler = canonical_or_self(Path::new(&compiler.path));
     let mut hasher = Sha256::new();
     hasher.update(b"xcpc-testlib-pch-v1\0");
+    hasher.update(tmp_suffix.as_bytes());
+    hasher.update(b"\0");
     hasher.update(
         xcpc_storage::strip_verbatim_prefix(&canon_compiler)
             .to_string_lossy()
@@ -968,9 +1172,14 @@ fn ensure_bundled_testlib_pch(
     let fp = format!("{:x}", hasher.finalize())[..16].to_owned();
 
     let pch_dir = cache.root().join("pch-testlib").join(fp);
-    let gch_path = pch_dir.join("testlib.h.gch");
-    if gch_path.is_file() {
-        return Some(pch_dir);
+    let artifact_path = pch_dir.join(artifact_name);
+    let wrap = || match compiler.kind {
+        CompilerKind::Gpp => BundledTestlibPch::GccIncludeDir(pch_dir.clone()),
+        CompilerKind::Clangpp => BundledTestlibPch::ClangPchFile(artifact_path.clone()),
+        CompilerKind::Other => unreachable!(),
+    };
+    if artifact_path.is_file() {
+        return Some(wrap());
     }
     let failed_marker = pch_dir.join("failed");
     if failed_marker.is_file() {
@@ -978,7 +1187,7 @@ fn ensure_bundled_testlib_pch(
     }
 
     fs::create_dir_all(&pch_dir).ok()?;
-    let tmp_gch = pch_dir.join(format!(".testlib.h.{}.gch", unique_tmp_ext()));
+    let tmp_artifact = pch_dir.join(format!(".testlib.h.{}.{tmp_suffix}", unique_tmp_ext()));
 
     let mut cmd = Command::new(&compiler.path);
     crate::runner::configure_no_window(&mut cmd);
@@ -988,19 +1197,19 @@ fn ensure_bundled_testlib_pch(
     }
     cmd.arg(xcpc_storage::strip_verbatim_prefix(&header_path))
         .arg("-o")
-        .arg(xcpc_storage::strip_verbatim_prefix(&tmp_gch));
+        .arg(xcpc_storage::strip_verbatim_prefix(&tmp_artifact));
 
     let ok = cmd.output().is_ok_and(|o| o.status.success());
     if !ok {
-        let _ = fs::remove_file(&tmp_gch);
+        let _ = fs::remove_file(&tmp_artifact);
         let _ = crate::cache::write_atomic(&failed_marker, b"");
         return None;
     }
-    if replace_binary_atomic(&tmp_gch, &gch_path).is_err() {
-        let _ = fs::remove_file(&tmp_gch);
-        return gch_path.is_file().then_some(pch_dir);
+    if replace_binary_atomic(&tmp_artifact, &artifact_path).is_err() {
+        let _ = fs::remove_file(&tmp_artifact);
+        return artifact_path.is_file().then(wrap);
     }
-    Some(pch_dir)
+    Some(wrap())
 }
 
 fn unique_tmp_ext() -> String {
@@ -1327,6 +1536,13 @@ fn compile_cached_inner(
     extra_include_dirs: &[PathBuf],
     extra_hash_salt: &[u8],
 ) -> std::result::Result<CompileResult, CompileFailure> {
+    let has_sibling_testlib = source_disk_path
+        .and_then(Path::parent)
+        .is_some_and(|dir| dir.join("testlib.h").is_file());
+    let path_independent = extra_include_dirs.is_empty()
+        && !has_sibling_testlib
+        && !has_local_quoted_include_outside(source_bytes, &["testlib.h"]);
+
     let mut hasher = Sha256::new();
     hasher.update(namespace);
     hasher.update(compiler.path.as_bytes());
@@ -1341,14 +1557,18 @@ fn compile_cached_inner(
     }
     hasher.update(testlib.content_hash().as_bytes());
     hasher.update(b"\0");
-    if let Some(p) = source_disk_path {
-        let canon = canonical_or_self(p);
-        hasher.update(canon.to_string_lossy().as_bytes());
-    }
-    hasher.update(b"\0");
-    for dir in extra_include_dirs {
-        let canon = canonical_or_self(dir);
-        hasher.update(canon.to_string_lossy().as_bytes());
+    if !path_independent {
+        if let Some(p) = source_disk_path {
+            let canon = canonical_or_self(p);
+            hasher.update(canon.to_string_lossy().as_bytes());
+        }
+        hasher.update(b"\0");
+        for dir in extra_include_dirs {
+            let canon = canonical_or_self(dir);
+            hasher.update(canon.to_string_lossy().as_bytes());
+            hasher.update(b"\0");
+        }
+    } else {
         hasher.update(b"\0");
     }
     if !extra_hash_salt.is_empty() {
@@ -1414,11 +1634,25 @@ fn compile_cached_inner(
 
     let src_to_compile = xcpc_storage::strip_verbatim_prefix(&src_to_compile);
     let inc_dir = xcpc_storage::strip_verbatim_prefix(&inc_dir);
-    let testlib_pch_dir = if matches!(testlib, ResolvedTestlib::Bundled { .. })
-        && source_mentions_testlib(source_bytes)
-    {
-        ensure_bundled_testlib_pch(cache, compiler, flags, testlib.content_hash(), &inc_dir)
-            .map(|p| xcpc_storage::strip_verbatim_prefix(&p))
+    let testlib_pch = if matches!(testlib, ResolvedTestlib::Bundled { .. }) {
+        let eligible = match compiler.kind {
+            CompilerKind::Gpp => source_mentions_testlib(source_bytes),
+            CompilerKind::Clangpp => first_preprocessor_directive_is_testlib(source_bytes),
+            CompilerKind::Other => false,
+        };
+        if eligible {
+            ensure_bundled_testlib_pch(cache, compiler, flags, testlib.content_hash(), &inc_dir)
+                .map(|pch| match pch {
+                    BundledTestlibPch::GccIncludeDir(p) => {
+                        BundledTestlibPch::GccIncludeDir(xcpc_storage::strip_verbatim_prefix(&p))
+                    }
+                    BundledTestlibPch::ClangPchFile(p) => {
+                        BundledTestlibPch::ClangPchFile(xcpc_storage::strip_verbatim_prefix(&p))
+                    }
+                })
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -1434,8 +1668,14 @@ fn compile_cached_inner(
         if with_depfile {
             cmd.arg("-MMD").arg("-MF").arg(&dep_file);
         }
-        if let Some(ref pch_dir) = testlib_pch_dir {
-            cmd.arg("-I").arg(pch_dir);
+        match testlib_pch {
+            Some(BundledTestlibPch::GccIncludeDir(ref pch_dir)) => {
+                cmd.arg("-I").arg(pch_dir);
+            }
+            Some(BundledTestlibPch::ClangPchFile(ref pch_file)) => {
+                cmd.arg("-include-pch").arg(pch_file);
+            }
+            None => {}
         }
         cmd.arg("-I").arg(&inc_dir);
         for dir in extra_include_dirs {
@@ -1721,6 +1961,17 @@ fn compile_linked_cached_inner(
     solution_bytes: &[u8],
     solution_disk_path: &Path,
 ) -> std::result::Result<CompileResult, CompileFailure> {
+    let mut allowed_grader_headers: Vec<&str> = Vec::with_capacity(grader.headers.len() * 2);
+    for (hdr_rel, _) in &grader.headers {
+        allowed_grader_headers.push(hdr_rel.as_str());
+        if let Some(stripped) = hdr_rel.strip_prefix("grader/") {
+            allowed_grader_headers.push(stripped);
+        }
+    }
+    let path_independent =
+        !has_local_quoted_include_outside(solution_bytes, &allowed_grader_headers)
+            && !has_local_quoted_include_outside(&grader.grader_bytes, &allowed_grader_headers);
+
     let mut hasher = Sha256::new();
     hasher.update(namespace);
     hasher.update(compiler.path.as_bytes());
@@ -1733,11 +1984,13 @@ fn compile_linked_cached_inner(
         hasher.update(f.as_bytes());
         hasher.update(b"\0");
     }
-    hasher.update(
-        canonical_or_self(&grader.problem_dir)
-            .to_string_lossy()
-            .as_bytes(),
-    );
+    if !path_independent {
+        hasher.update(
+            canonical_or_self(&grader.problem_dir)
+                .to_string_lossy()
+                .as_bytes(),
+        );
+    }
     hasher.update(b"\0");
     hasher.update(grader.grader_rel.as_bytes());
     hasher.update(b"\0");
@@ -1751,11 +2004,13 @@ fn compile_linked_cached_inner(
         hasher.update(hdr_bytes);
         hasher.update(b"\0");
     }
-    hasher.update(
-        canonical_or_self(solution_disk_path)
-            .to_string_lossy()
-            .as_bytes(),
-    );
+    if !path_independent {
+        hasher.update(
+            canonical_or_self(solution_disk_path)
+                .to_string_lossy()
+                .as_bytes(),
+        );
+    }
     hasher.update(b"\0");
     hasher.update((solution_bytes.len() as u64).to_le_bytes());
     hasher.update(solution_bytes);
@@ -1906,8 +2161,14 @@ fn compile_linked_cached_inner(
         };
         if let (Some(mut tokens), Some(g_tokens)) = (sol_tokens, grader_tokens) {
             tokens.extend(g_tokens);
-            let exclude_primary =
+            let mut exclude_primary =
                 vec![grader.grader_path.clone(), solution_disk_path.to_path_buf()];
+            // Grader headers are already content-hashed into the Level 1 key above; exclude
+            // them from path-bound depfile validation so identical linked problems across
+            // different directories share cache entries cleanly.
+            for (hdr_rel, _) in &grader.headers {
+                exclude_primary.push(grader.problem_dir.join(hdr_rel));
+            }
             build_deps_manifest(
                 &tokens,
                 run_cwd.as_deref(),
@@ -2314,5 +2575,383 @@ int main(int argc, char* argv[]) {
                 "expected invalid flag string to be rejected: {bad}"
             );
         }
+    }
+
+    #[test]
+    fn sanitizer_compile_flags_defaults_to_o1_and_honors_opt_level_override() {
+        let lang = SourceLanguage::Cpp { std: CppStd::Cpp20 };
+        let default_flags = lang.sanitizer_compile_flags_for_env(None);
+        assert_eq!(default_flags[0], "-O1");
+        assert!(
+            default_flags
+                .iter()
+                .any(|f| f == "-fsanitize=address,undefined")
+        );
+
+        let o0_flags = lang.sanitizer_compile_flags_for_env(Some("0"));
+        assert_eq!(o0_flags[0], "-O0");
+        assert_eq!(&o0_flags[1..], &default_flags[1..]);
+
+        assert_eq!(sanitizer_opt_flag_from_env_value(None), "-O1");
+        assert_eq!(sanitizer_opt_flag_from_env_value(Some("")), "-O1");
+        assert_eq!(sanitizer_opt_flag_from_env_value(Some("invalid")), "-O1");
+        assert_eq!(sanitizer_opt_flag_from_env_value(Some("0")), "-O0");
+        assert_eq!(sanitizer_opt_flag_from_env_value(Some("2")), "-O2");
+    }
+
+    #[test]
+    fn header_and_testlib_first_directive_scanners_behave_conservatively() {
+        assert!(!has_local_quoted_include_outside(
+            b"#include <iostream>\n#include \"testlib.h\"\nint main() {}\n",
+            &["testlib.h"],
+        ));
+        assert!(!has_local_quoted_include_outside(
+            b"// #include \"fake.h\"\n/* #include \"also_fake.h\" */\n#include <vector>\n",
+            &["testlib.h"],
+        ));
+        assert!(has_local_quoted_include_outside(
+            b"#include \"helper.h\"\nint main() {}\n",
+            &["testlib.h"],
+        ));
+        assert!(has_local_quoted_include_outside(
+            b"#  include  \"subdir/defs.hpp\"\n",
+            &["testlib.h"],
+        ));
+        assert!(has_local_quoted_include_outside(
+            b"#include MACRO_HEADER\n",
+            &["testlib.h"],
+        ));
+
+        assert!(first_preprocessor_directive_is_testlib(
+            b"// leading comment\n/* block */\n#include \"testlib.h\"\nint main() {}\n"
+        ));
+        assert!(first_preprocessor_directive_is_testlib(
+            b"#  include <testlib.h>\nint main() {}\n"
+        ));
+        assert!(!first_preprocessor_directive_is_testlib(
+            b"#define FOO 1\n#include \"testlib.h\"\n"
+        ));
+        assert!(!first_preprocessor_directive_is_testlib(
+            b"#include <iostream>\n#include \"testlib.h\"\n"
+        ));
+        assert!(!first_preprocessor_directive_is_testlib(
+            b"int x = 1;\n#include \"testlib.h\"\n"
+        ));
+    }
+
+    #[test]
+    fn compile_cached_hits_across_tempdirs_for_standalone_and_isolates_local_headers() {
+        let Some(compiler) = detect_toolchain(None).active else {
+            return;
+        };
+        let cache_tmp = tempfile::tempdir().unwrap();
+        let cache = JudgeCache::open(cache_tmp.path().join("cache")).unwrap();
+
+        // 1. Identical standalone C++ sources in two distinct TempDirs must hit Level 1 cache.
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let src_bytes =
+            b"#include <iostream>\nint main() { std::cout << 42 << '\\n'; return 0; }\n";
+        let src_a = dir_a.path().join("sol.cpp");
+        let src_b = dir_b.path().join("sol.cpp");
+        fs::write(&src_a, src_bytes).unwrap();
+        fs::write(&src_b, src_bytes).unwrap();
+        let testlib_a = crate::assets::resolve_testlib(dir_a.path(), dir_a.path());
+        let testlib_b = crate::assets::resolve_testlib(dir_b.path(), dir_b.path());
+
+        let r_a = compile_cached(
+            &cache,
+            &compiler,
+            SourceLanguage::Cpp { std: CppStd::Cpp20 },
+            "sol",
+            "sol.cpp",
+            src_bytes,
+            Some(&src_a),
+            &testlib_a,
+        )
+        .expect("compile in dir_a");
+        assert!(!r_a.cache_hit);
+
+        let r_b = compile_cached(
+            &cache,
+            &compiler,
+            SourceLanguage::Cpp { std: CppStd::Cpp20 },
+            "sol",
+            "sol.cpp",
+            src_bytes,
+            Some(&src_b),
+            &testlib_b,
+        )
+        .expect("compile in dir_b");
+        assert!(
+            r_b.cache_hit,
+            "identical standalone source in different TempDir should hit Level 1 cache"
+        );
+        assert_eq!(r_a.binary_path, r_b.binary_path);
+
+        // 2. Identical sources that `#include "helper.h"` with different helper.h must NOT collide.
+        let h_src = b"#include \"helper.h\"\nint main() { return VAL; }\n";
+        let h_a = dir_a.path().join("uses_helper.cpp");
+        let h_b = dir_b.path().join("uses_helper.cpp");
+        fs::write(&h_a, h_src).unwrap();
+        fs::write(&h_b, h_src).unwrap();
+        fs::write(dir_a.path().join("helper.h"), b"#define VAL 0\n").unwrap();
+        fs::write(dir_b.path().join("helper.h"), b"#define VAL 7\n").unwrap();
+
+        let rh_a = compile_cached(
+            &cache,
+            &compiler,
+            SourceLanguage::Cpp { std: CppStd::Cpp20 },
+            "uses_helper",
+            "uses_helper.cpp",
+            h_src,
+            Some(&h_a),
+            &testlib_a,
+        )
+        .expect("compile with helper.h in dir_a");
+        let rh_b = compile_cached(
+            &cache,
+            &compiler,
+            SourceLanguage::Cpp { std: CppStd::Cpp20 },
+            "uses_helper",
+            "uses_helper.cpp",
+            h_src,
+            Some(&h_b),
+            &testlib_b,
+        )
+        .expect("compile with helper.h in dir_b");
+
+        assert!(
+            !rh_b.cache_hit,
+            "sources with local quoted #include \"helper.h\" must stay path-scoped"
+        );
+        assert_ne!(rh_a.binary_path, rh_b.binary_path);
+        let out_a = Command::new(&rh_a.binary_path).status().unwrap();
+        let out_b = Command::new(&rh_b.binary_path).status().unwrap();
+        assert_eq!(out_a.code(), Some(0));
+        assert_eq!(out_b.code(), Some(7));
+    }
+
+    #[test]
+    fn compile_linked_cached_hits_across_tempdirs_when_only_grader_headers_included() {
+        let Some(compiler) = detect_toolchain(None).active else {
+            return;
+        };
+        let cache_tmp = tempfile::tempdir().unwrap();
+        let cache = JudgeCache::open(cache_tmp.path().join("cache")).unwrap();
+
+        let make_problem = |dir: &Path| {
+            let grader_dir = dir.join("grader");
+            let sol_dir = dir.join("solutions");
+            fs::create_dir_all(&grader_dir).unwrap();
+            fs::create_dir_all(&sol_dir).unwrap();
+            fs::write(grader_dir.join("solve.h"), b"int add_two(int a, int b);\n").unwrap();
+            fs::write(
+                grader_dir.join("grader.cpp"),
+                b"#include \"solve.h\"\nint main() { return add_two(2, 3) == 5 ? 0 : 1; }\n",
+            )
+            .unwrap();
+            let sol_path = sol_dir.join("std.cpp");
+            let sol_bytes = b"#include \"solve.h\"\nint add_two(int a, int b) { return a + b; }\n";
+            fs::write(&sol_path, sol_bytes).unwrap();
+            let spec = GraderLinkSpec::from_problem_dir(dir).unwrap().unwrap();
+            (spec, sol_path, sol_bytes.to_vec())
+        };
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let (spec_a, sol_a, bytes_a) = make_problem(dir_a.path());
+        let r_a = compile_linked_cached(
+            &cache,
+            &compiler,
+            &spec_a,
+            SourceLanguage::Cpp { std: CppStd::Cpp20 },
+            "std",
+            "solutions/std.cpp",
+            &bytes_a,
+            &sol_a,
+        )
+        .expect("linked compile in dir_a");
+        assert!(!r_a.cache_hit);
+
+        // Drop dir_a before compiling dir_b to prove no stale path dep invalidates the cache hit.
+        drop(dir_a);
+
+        let dir_b = tempfile::tempdir().unwrap();
+        let (spec_b, sol_b, bytes_b) = make_problem(dir_b.path());
+        let r_b = compile_linked_cached(
+            &cache,
+            &compiler,
+            &spec_b,
+            SourceLanguage::Cpp { std: CppStd::Cpp20 },
+            "std",
+            "solutions/std.cpp",
+            &bytes_b,
+            &sol_b,
+        )
+        .expect("linked compile in dir_b");
+        assert!(
+            r_b.cache_hit,
+            "identical linked grader+solution across different TempDirs should hit cache"
+        );
+        assert_eq!(r_a.binary_path, r_b.binary_path);
+    }
+
+    #[test]
+    fn clang_bundled_testlib_pch_builds_and_falls_back_on_late_include() {
+        let tc = detect_toolchain(None);
+        let Some(clang) = tc
+            .compilers
+            .into_iter()
+            .find(|c| c.kind == CompilerKind::Clangpp)
+        else {
+            return;
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let cache = JudgeCache::open(dir.path().join("cache")).unwrap();
+        let testlib = crate::assets::resolve_testlib(dir.path(), dir.path());
+        let flags = vec!["-O0".to_owned(), "-std=c++20".to_owned()];
+
+        let src_first = br#"// comment before testlib
+#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerTestlibCmd(argc, argv);
+    quitf(_ok, "clang pch ok");
+}
+"#;
+        let r1 = compile_cached_inner(
+            &cache,
+            &clang,
+            &flags,
+            b"xcpc-judge-compile-v1\0",
+            false,
+            "chk_clang",
+            "chk_clang.cpp",
+            src_first,
+            None,
+            &testlib,
+            &[],
+            &[],
+        )
+        .expect("Clang compile with bundled testlib.h PCH should succeed");
+        assert!(r1.binary_path.is_file());
+
+        let pch_root = cache.root().join("pch-testlib");
+        let pch_count = walkdir::WalkDir::new(&pch_root)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_name() == "testlib.h.pch")
+            .count();
+        assert_eq!(
+            pch_count, 1,
+            "expected testlib.h.pch artifact under pch-testlib/"
+        );
+
+        // Late include (macro or other header before testlib.h) must fall back cleanly to `-I`.
+        let src_late = br#"#define XCPC_BEFORE_TESTLIB 1
+#include <iostream>
+#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerTestlibCmd(argc, argv);
+    quitf(_ok, "clang late ok");
+}
+"#;
+        let r_late = compile_cached_inner(
+            &cache,
+            &clang,
+            &flags,
+            b"xcpc-judge-compile-v1\0",
+            false,
+            "chk_clang_late",
+            "chk_clang_late.cpp",
+            src_late,
+            None,
+            &testlib,
+            &[],
+            &[],
+        )
+        .expect("Clang compile with late testlib.h include should fall back cleanly");
+        assert!(r_late.binary_path.is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_sanitizer_support_memoizes_in_process_and_persists_positive_markers_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let count_file = dir.path().join("invocations.log");
+
+        // Wrapper that records every invocation and produces a trivial exit-0 executable.
+        let ok_wrapper = dir.path().join("fake-ok-cxx");
+        let ok_script = format!(
+            "#!/bin/sh\necho x >> \"{}\"\nout=\"\"\nprev=\"\"\nfor arg in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then out=\"$arg\"; fi\n  prev=\"$arg\"\ndone\nprintf '#!/bin/sh\\nexit 0\\n' > \"$out\"\nchmod +x \"$out\"\n",
+            count_file.display()
+        );
+        fs::write(&ok_wrapper, ok_script).unwrap();
+        let mut perms = fs::metadata(&ok_wrapper).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&ok_wrapper, perms).unwrap();
+
+        let ok_compiler = DetectedCompiler {
+            name: "fake-ok-cxx".to_owned(),
+            path: ok_wrapper.to_string_lossy().into_owned(),
+            version: "fake-ok 1.0".to_owned(),
+            target: "x86_64-unknown-linux-gnu".to_owned(),
+            kind: CompilerKind::Other,
+        };
+
+        let cache1 = JudgeCache::open(dir.path().join("cache")).unwrap();
+        assert!(probe_sanitizer_support_cached(&cache1, &ok_compiler).is_ok());
+        assert!(probe_sanitizer_support_cached(&cache1, &ok_compiler).is_ok());
+        assert!(probe_sanitizer_support(&ok_compiler).is_ok());
+
+        let invocations = fs::read_to_string(&count_file).unwrap().lines().count();
+        assert_eq!(
+            invocations, 1,
+            "expected in-process memoization to run compiler at most once"
+        );
+
+        // Positive marker must be persisted under `<cache>/sanitize/`.
+        let key = SanitizerProbeKey::from_compiler(&ok_compiler);
+        let marker = sanitizer_probe_marker_path(&cache1, &key);
+        assert!(
+            marker.is_file(),
+            "expected positive sanitizer probe marker at {}",
+            marker.display()
+        );
+
+        // Simulate a fresh process by removing the in-process entry and opening a new JudgeCache
+        // pointing to the same directory: on-disk marker must satisfy the probe without invoking
+        // the compiler again.
+        sanitizer_probe_cache().lock().unwrap().remove(&key);
+        let cache2 = JudgeCache::open(dir.path().join("cache")).unwrap();
+        assert!(probe_sanitizer_support_cached(&cache2, &ok_compiler).is_ok());
+        let invocations_after = fs::read_to_string(&count_file).unwrap().lines().count();
+        assert_eq!(
+            invocations_after, 1,
+            "expected on-disk marker to be reused across JudgeCache instances without re-running compiler"
+        );
+
+        // Negative probes must NOT write an on-disk marker.
+        let fail_wrapper = dir.path().join("fake-fail-cxx");
+        fs::write(&fail_wrapper, "#!/bin/sh\necho 'no libasan' >&2\nexit 1\n").unwrap();
+        let mut fperms = fs::metadata(&fail_wrapper).unwrap().permissions();
+        fperms.set_mode(0o755);
+        fs::set_permissions(&fail_wrapper, fperms).unwrap();
+
+        let fail_compiler = DetectedCompiler {
+            name: "fake-fail-cxx".to_owned(),
+            path: fail_wrapper.to_string_lossy().into_owned(),
+            version: "fake-fail 1.0".to_owned(),
+            target: "x86_64-unknown-linux-gnu".to_owned(),
+            kind: CompilerKind::Other,
+        };
+        assert!(probe_sanitizer_support_cached(&cache2, &fail_compiler).is_err());
+        let fail_key = SanitizerProbeKey::from_compiler(&fail_compiler);
+        assert!(
+            !sanitizer_probe_marker_path(&cache2, &fail_key).exists(),
+            "negative sanitizer probe must never be persisted on disk"
+        );
     }
 }
