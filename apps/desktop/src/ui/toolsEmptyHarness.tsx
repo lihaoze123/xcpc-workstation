@@ -4,7 +4,7 @@
 import "./theme";
 import { mount, Text, View } from "nsh";
 import { languagePref } from "./i18n";
-import { getMoreScope } from "./store";
+import { getMoreScope } from "./store/navigation";
 import { ToolsView } from "./ToolsView";
 
 languagePref.set("zh-CN");

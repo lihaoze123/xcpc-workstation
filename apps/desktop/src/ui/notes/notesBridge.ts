@@ -18,7 +18,9 @@ import type {
   TrainingPracticeResultJs,
   WorkspaceAssetResultJs,
 } from "xcpc-workstation/native";
-import { notesEnabled, preview, revision } from "../store";
+import { notesEnabled } from "./notesStore";
+import { preview } from "../store/bridge";
+import { revision } from "../store/workspace";
 import type { PracticeView } from "../training/types";
 import type { NoteAssetImportResult, NoteLinkCandidates, NoteLinks, NoteView, NotesListResult } from "./types";
 

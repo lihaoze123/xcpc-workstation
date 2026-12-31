@@ -17,7 +17,11 @@ import { AppMenu } from "../Menu";
 import { difficultyMenuEntries, parseDifficultyMenuId } from "../difficultyMenu";
 import { Modal } from "../Modal";
 import { colorTransition, panelExitMs, panelTransform, panelTransition } from "../tokens";
-import { activeRevision, errorOf, goSettings, info, openGetMore, preview, refresh, unfreezeFor, type UiError } from "../store";
+import { errorOf, type UiError } from "../errors";
+import { preview } from "../store/bridge";
+import { goSettings, openGetMore } from "../store/navigation";
+import { unfreezeFor } from "../store/studio";
+import { activeRevision, info, refresh } from "../store/workspace";
 import {
   editorialTemplates,
   encodeSingleOptionPatch,

@@ -7,7 +7,9 @@ import { Popover } from "nsh/base";
 import { t } from "../i18n";
 import { Btn, FOCUS_RING, tip, TruncText } from "../kit";
 import { Modal } from "../Modal";
-import { compilerMissing, ensureToolchainLoaded, goSettings, type UiError } from "../store";
+import type { UiError } from "../errors";
+import { goSettings } from "../store/navigation";
+import { compilerMissing, ensureToolchainLoaded } from "../store/plugins";
 import { popoverShadow } from "../theme";
 import {
   cancelContestCheck,

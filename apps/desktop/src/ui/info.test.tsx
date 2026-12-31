@@ -81,7 +81,7 @@ import {
 } from "./info/infoLogic";
 import { displayRank, medalCutoffIndices, standingsCellPalette } from "./info/StandingsTable";
 import { spaceName } from "./logic";
-import { infoSubTab } from "./store";
+import { infoSubTab } from "./info/infoStore";
 
 function makeSource(partial: Partial<InfoSourceJs> & Pick<InfoSourceJs, "id" | "kind" | "name">): InfoSourceJs {
   return {

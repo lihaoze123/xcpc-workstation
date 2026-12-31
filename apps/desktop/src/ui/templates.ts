@@ -2,7 +2,7 @@
 // and three-tier namespaced template options (`workspace.toml` -> `contest.toml` -> `problem.toml` / `[[problem]]`).
 
 import type { LocalizedText } from "./i18n";
-import { preview } from "./store";
+import { preview } from "./store/bridge";
 
 export type TemplateOptionValue = boolean | number | string | string[];
 export type TemplateOptionMap = Record<string, TemplateOptionValue>;

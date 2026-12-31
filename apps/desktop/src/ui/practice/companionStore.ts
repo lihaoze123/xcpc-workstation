@@ -9,7 +9,8 @@ import type {
   PracticeSettingsViewJs,
 } from "xcpc-workstation/native";
 import { t } from "../i18n";
-import { onWorkspaceProfileReload, preview } from "../store";
+import { preview } from "../store/bridge";
+import { onWorkspaceProfileReload } from "../store/workspace";
 import { showErrorToast, showToast } from "../Toast";
 import { openInEditor } from "./benchStore";
 import { openProblem } from "./miniWindow";

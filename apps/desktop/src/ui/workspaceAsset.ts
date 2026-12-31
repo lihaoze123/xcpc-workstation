@@ -5,7 +5,8 @@
 
 import { untracked } from "nsh";
 import type { WorkspaceAssetResultJs } from "xcpc-workstation/native";
-import { info, preview } from "./store";
+import { preview } from "./store/bridge";
+import { info } from "./store/workspace";
 
 export interface ResolvedImageAsset {
   readonly uri: string;

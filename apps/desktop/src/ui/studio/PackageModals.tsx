@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { Btn, FieldLabel, FOCUS_RING, TruncText } from "../kit";
 import { AppMenu } from "../Menu";
 import { Modal } from "../Modal";
-import { preview } from "../store";
+import { preview } from "../store/bridge";
 import { MONO } from "../theme";
 import {
   EXPECT_PRESETS,

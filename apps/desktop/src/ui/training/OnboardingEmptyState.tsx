@@ -8,7 +8,7 @@ import { Text, View } from "nsh";
 import { t } from "../i18n";
 import { FOCUS_RING } from "../kit";
 import { OjAccountsCard } from "../OjAccountsCard";
-import { info } from "../store";
+import { info } from "../store/workspace";
 import { colorTransition, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 
 export interface OnboardingOjSource {

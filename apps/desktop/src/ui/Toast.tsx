@@ -8,7 +8,7 @@ import { t, type MessageKey } from "./i18n";
 import { Icon } from "./Icon";
 import { FOCUS_RING, TruncText } from "./kit";
 import { errorCopy, errorDetails } from "./logic";
-import type { UiError } from "./store";
+import type { UiError } from "./errors";
 import { popoverShadow } from "./theme";
 import {
   colorTransition,

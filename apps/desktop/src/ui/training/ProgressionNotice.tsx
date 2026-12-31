@@ -6,7 +6,7 @@
 import { Text, View } from "nsh";
 import { t } from "../i18n";
 import { Btn, IconBtn, tip } from "../kit";
-import { preview } from "../store";
+import { preview } from "../store/bridge";
 import { showErrorToast } from "../Toast";
 import { MONO } from "../theme";
 import { SPACE, TYPE } from "../tokens";

@@ -3,7 +3,8 @@
 import { mount, Scroll, signal, Text, View } from "nsh";
 import { languagePref } from "./i18n";
 import { AppearancePane } from "./SettingsView";
-import { info, navHidden } from "./store";
+import { navHidden } from "./store/navigation";
+import { info } from "./store/workspace";
 import {
   activeThemePreset,
   DEFAULT_EDITOR_FONT_SIZE,

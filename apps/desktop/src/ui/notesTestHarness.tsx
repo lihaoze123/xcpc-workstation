@@ -7,7 +7,8 @@ import { setNotesBridgeOverride } from "./notes/notesBridge";
 import { openNoteById } from "./notes/notesNav";
 import { NotesView } from "./notes/NotesView";
 import type { NoteLinkKind, NoteLinks, NoteView } from "./notes/types";
-import { flushAllBeforeQuit, info, notesContext, revision } from "./store";
+import { notesContext } from "./notes/notesStore";
+import { flushAllBeforeQuit, info, revision } from "./store/workspace";
 import { SPACE } from "./tokens";
 
 languagePref.set("zh-CN");

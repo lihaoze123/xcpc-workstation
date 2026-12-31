@@ -18,24 +18,19 @@ import { hasContestItemOverrides, labels, moveItem, partitionContests } from "./
 import { PreviewCanvas, type CanvasController } from "./studio/PreviewCanvas";
 import { popoverShadow } from "./theme";
 import { showToast } from "./Toast";
+import { errorOf, type UiError } from "./errors";
+import { preview } from "./store/bridge";
+import { setSidebarOpen, sidebarOpen } from "./store/prefs";
 import {
-  activeRevision,
   archivedExpanded,
   dialog,
-  errorOf,
   importPolygon,
   importingPolygon,
-  info,
   openStudio,
-  preview,
-  refresh,
   selectedContest,
-  setSidebarOpen,
-  sidebarOpen,
   unfreezeFor,
-  workspaceVersion,
-  type UiError,
-} from "./store";
+} from "./store/studio";
+import { activeRevision, info, refresh, workspaceVersion } from "./store/workspace";
 import { createReorder } from "./studio/reorder";
 import { StatusMark } from "./studio/StatusSlot";
 import { markForPackageStatus } from "./studio/statusLogic";

@@ -4,7 +4,7 @@
 
 import { locale, t } from "../i18n";
 import { errorCopy, errorDetails } from "../logic";
-import type { UiError } from "../store";
+import type { UiError } from "../errors";
 import type { CompileFailureData, GateResultData, SingleStatusKind } from "./buildLogic";
 import { compileFailureJumpTarget, humanizeCheckText, isMissingCompilerError } from "./buildLogic";
 import type { StatusItem, StatusMarkKind, StatusModel } from "./StatusSlot";

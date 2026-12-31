@@ -14,7 +14,7 @@ import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
 import { Btn, IconBtn, tip } from "../kit";
 import { Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { refresh, registerQuitFlusher, workspaceVersion } from "../store";
+import { refresh, registerQuitFlusher, workspaceVersion } from "../store/workspace";
 import { editorSourceMode } from "../theme";
 import { showErrorToast, showToast } from "../Toast";
 import { CONTROL, GUTTER, SPACE, TYPE } from "../tokens";

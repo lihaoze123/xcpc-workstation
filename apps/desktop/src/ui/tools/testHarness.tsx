@@ -3,7 +3,7 @@
 import { mount, signal, View } from "nsh";
 import "../theme";
 import { languagePref } from "../i18n";
-import { startPluginWatch } from "../store";
+import { startPluginWatch } from "../store/plugins";
 import { ToolsView } from "../ToolsView";
 import { HeadlessToolRunner } from "./HeadlessToolRunner";
 import type { PluginToolGroup } from "./types";

@@ -16,7 +16,8 @@ import { pathBase, validId } from "./logic";
 import { AppMenu, type MenuEntry } from "./Menu";
 import { Modal } from "./Modal";
 import { colorTransition } from "./tokens";
-import { errorOf, preview, type UiError } from "./store";
+import { errorOf, type UiError } from "./errors";
+import { preview } from "./store/bridge";
 import {
   isFieldVisible,
   optionValuesEqual,

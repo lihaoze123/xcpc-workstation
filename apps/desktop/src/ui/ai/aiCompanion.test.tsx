@@ -8,14 +8,9 @@ import {
 import { collectActiveView, resolveActiveView } from "./activeView";
 import { clearNoteOpenRequest } from "../notes/notesNav";
 import { benchContext, benchDetail } from "../practice/benchStore";
-import {
-  activeVpSessionId,
-  infoSubTab,
-  space,
-  studio,
-  wikiFocusTarget,
-  wikiRecent,
-} from "../store";
+import { activeVpSessionId, infoSubTab, wikiFocusTarget, wikiRecent } from "../info/infoStore";
+import { space } from "../store/navigation";
+import { studio } from "../store/studio";
 import {
   applyAtCompletion,
   applyStreamEventToTimeline,

@@ -55,7 +55,7 @@ import {
   wikiSearch,
   wikiUnlinkSkill,
 } from "../info/wikiBridge";
-import { pluginsRevision } from "../store";
+import { pluginsRevision } from "../store/plugins";
 import {
   computeChainHighlight,
   computeFitTransform,

@@ -5,17 +5,10 @@ import { batch, cleanup, computed, effect, Scroll, signal, Text, View } from "ns
 import { t } from "./i18n";
 import { Btn, FOCUS_RING, TruncText } from "./kit";
 import { EmptyState, GUTTER, SidebarAction, SidebarToggle, Toolbar, WithSidebar } from "./layout";
-import {
-  activeToolId,
-  activeToolMode,
-  activeToolPayload,
-  activeToolPluginId,
-  openGetMore,
-  pluginsRevision,
-  preview,
-  setSidebarOpen,
-  sidebarOpen,
-} from "./store";
+import { preview } from "./store/bridge";
+import { openGetMore } from "./store/navigation";
+import { activeToolId, activeToolMode, activeToolPayload, activeToolPluginId, pluginsRevision } from "./store/plugins";
+import { setSidebarOpen, sidebarOpen } from "./store/prefs";
 import { HeadlessToolRunner } from "./tools/HeadlessToolRunner";
 import { PluginWebView } from "./tools/PluginWebView";
 import type { PluginToolGroup } from "./tools/types";

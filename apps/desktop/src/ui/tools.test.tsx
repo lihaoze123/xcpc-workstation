@@ -12,20 +12,16 @@ import {
   webLoginSandboxMessageKey,
 } from "./ojWebSession";
 import { spaceName, windowTitle } from "./logic";
+import { preview } from "./store/bridge";
+import { extensionsFilter, goSpace, openExtensions, settingsSection, space } from "./store/navigation";
 import {
   activeToolPayload,
   activeToolPluginId,
-  extensionsFilter,
-  goSpace,
-  info,
   notifyPluginsChanged,
-  openExtensions,
   openToolPlugin,
   pluginRevisionFor,
-  preview,
-  settingsSection,
-  space,
-} from "./store";
+} from "./store/plugins";
+import { info } from "./store/workspace";
 import { computeTableColumnSpecs, isMonoTableCell } from "./tools/OutputRenderer";
 import { classifyPluginUiError, formatPluginError } from "./tools/pluginErrors";
 import { HOST_WEBVIEW_BASE_CSS } from "./tools/pluginHostCss";

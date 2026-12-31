@@ -17,20 +17,11 @@ import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { TitleBar } from "../TitleBar";
 import { AiTopBarButton } from "../ai/AiTopBarButton";
 import { showErrorToast, showToast } from "../Toast";
-import {
-  activeSnippetStudio,
-  bumpSnippetsRevision,
-  closeSnippetStudio,
-  goInfoWiki,
-  goSettings,
-  info,
-  preview,
-  registerQuitFlusher,
-  revision,
-  snippetsRevision,
-  spaceEnabled,
-  workspaceVersion,
-} from "../store";
+import { goInfoWiki } from "../info/infoStore";
+import { activeSnippetStudio, bumpSnippetsRevision, closeSnippetStudio, snippetsRevision } from "./snippetsStore";
+import { preview } from "../store/bridge";
+import { goSettings, spaceEnabled } from "../store/navigation";
+import { info, registerQuitFlusher, revision, workspaceVersion } from "../store/workspace";
 import { editorFontSize, editorLineHeight, editorSourceMode, MONO, monoFont } from "../theme";
 import {
   resolveSnippetPreviewTemplate,

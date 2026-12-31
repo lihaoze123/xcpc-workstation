@@ -5,7 +5,8 @@ import type { EditorSetupResultJs } from "xcpc-workstation/native";
 import { languagePref } from "./i18n";
 import { PracticePane } from "./practice/PracticeSettings";
 import { SettingsView } from "./SettingsView";
-import { info, navHidden, settingsSection } from "./store";
+import { navHidden, settingsSection } from "./store/navigation";
+import { info } from "./store/workspace";
 import { ToastHost } from "./Toast";
 import { FONT_SIZE, SPACE } from "./tokens";
 

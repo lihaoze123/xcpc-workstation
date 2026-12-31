@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { DelayedSpinner, FOCUS_RING } from "../kit";
 import { revealState, type Book } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
-import type { OjPackageFormat } from "../store";
+import type { OjPackageFormat } from "../store/studio";
 import type { RegisteredExporter } from "../tools/types";
 
 import { colorTransition, CONTROL, FONT_SIZE, opacityTransition, RADIUS, SPACE } from "../tokens";

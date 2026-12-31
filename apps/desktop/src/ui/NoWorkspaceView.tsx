@@ -32,6 +32,7 @@ import { DialogHeader, Modal } from "./Modal";
 // Documented exception (§8.5): brand intro stagger uses an exponential ease-out curve.
 const EASE_EXPO_CURVE = Easing.bezier(0.16, 1, 0.3, 1);
 import { formatAppVersion, readAboutInfo } from "./SettingsView";
+import { preview } from "./store/bridge";
 import {
   cancelInitPendingFolder,
   confirmInitPendingFolder,
@@ -41,11 +42,10 @@ import {
   openFolder,
   openRecent,
   pendingInitFolder,
-  preview,
   quickStartPersonalWorkspace,
   removeRecentWorkspace,
   workspaceVersion,
-} from "./store";
+} from "./store/workspace";
 import { showToast } from "./Toast";
 import { armCompetitorOnboarding } from "./training/competitorOnboardingState";
 

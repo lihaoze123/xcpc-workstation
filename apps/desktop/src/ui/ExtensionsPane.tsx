@@ -39,17 +39,17 @@ import {
   type CatalogEntryItem,
 } from "./extensionCatalog";
 export { buildExtensionRows } from "./extensionCatalog";
+import { goInfoWiki } from "./info/infoStore";
+import { preview } from "./store/bridge";
+import { extensionsFilter } from "./store/navigation";
 import {
   cachedPluginsOverview,
-  extensionsFilter,
-  goInfoWiki,
   notifyPluginsChanged,
   openToolPlugin,
   pluginsRevision,
-  preview,
   refreshPluginsOverview,
-  syncPrefsCache,
-} from "./store";
+} from "./store/plugins";
+import { syncPrefsCache } from "./store/prefs";
 import { MONO } from "./theme";
 import { showErrorToast, showToast } from "./Toast";
 import type { PluginToolGroup } from "./tools/types";

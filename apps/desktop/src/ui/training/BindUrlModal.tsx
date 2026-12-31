@@ -13,7 +13,9 @@ import type {
 import { t } from "../i18n";
 import { Btn, FieldLabel } from "../kit";
 import { DialogHeader, Modal } from "../Modal";
-import { bumpInfoRevision, preview, refresh } from "../store";
+import { bumpInfoRevision } from "../info/infoStore";
+import { preview } from "../store/bridge";
+import { refresh } from "../store/workspace";
 import { showToast } from "../Toast";
 import { CONTROL, FONT_SIZE, RADIUS, SPACE } from "../tokens";
 

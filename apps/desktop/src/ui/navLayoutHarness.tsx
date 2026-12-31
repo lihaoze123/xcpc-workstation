@@ -3,7 +3,7 @@
 import { mount, View } from "nsh";
 import { languagePref } from "./i18n";
 import { NavLayoutPane } from "./NavLayoutPane";
-import { info } from "./store";
+import { info } from "./store/workspace";
 import { SPACE } from "./tokens";
 
 languagePref.set("zh-CN");

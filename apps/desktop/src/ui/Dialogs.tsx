@@ -14,21 +14,18 @@ import { errorCopy, filterAddableContests, partitionBatchDelete, resolveNewProbl
 import { AppMenu, type MenuEntry } from "./Menu";
 import { PickProblemsBody } from "./PickProblemsModal";
 import { MONO } from "./theme";
+import { errorOf, type UiError } from "./errors";
+import { preview } from "./store/bridge";
+import { goAuthoring } from "./store/navigation";
 import {
   dialog,
-  errorOf,
-  goAuthoring,
-  info,
   jumpToContest,
   openStudio,
-  preview,
-  refresh,
-  revision,
   selectedContest,
   selectedProblem,
   startBatchExportTask,
-  type UiError,
-} from "./store";
+} from "./store/studio";
+import { info, refresh, revision } from "./store/workspace";
 import { showErrorToast, showToast } from "./Toast";
 
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE } from "./tokens";

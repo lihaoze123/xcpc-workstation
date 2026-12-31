@@ -31,23 +31,18 @@ import { AppMenu, type MenuEntry } from "../Menu";
 import type { SnippetSummaryItem } from "../snippets/types";
 import {
   bumpInfoRevision,
-  bumpSnippetsRevision,
-  info,
   infoRevision,
-  jumpToSnippet,
-  openExtensions,
-  openGetMore,
-  pluginsRevision,
-  preview,
   pushWikiRecent,
-  setSidebarOpen,
-  sidebarOpen as sidebarPref,
-  snippetsRevision,
   wikiFocusTarget,
   wikiManagerOpen,
   wikiRecent,
-  spaceEnabled,
-} from "../store";
+} from "./infoStore";
+import { bumpSnippetsRevision, jumpToSnippet, snippetsRevision } from "../snippets/snippetsStore";
+import { preview } from "../store/bridge";
+import { openExtensions, openGetMore, spaceEnabled } from "../store/navigation";
+import { pluginsRevision } from "../store/plugins";
+import { setSidebarOpen, sidebarOpen as sidebarPref } from "../store/prefs";
+import { info } from "../store/workspace";
 import { dismissToast, showErrorToast, showToast } from "../Toast";
 import {
   colorTransition,

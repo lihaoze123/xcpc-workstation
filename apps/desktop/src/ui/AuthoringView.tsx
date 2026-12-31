@@ -7,7 +7,7 @@ import { ContestsView } from "./ContestsView";
 import { t } from "./i18n";
 import { SpaceTabs } from "./layout";
 import { LibraryView } from "./LibraryView";
-import { authoringTab, setAuthoringTab, type AuthoringTab } from "./store";
+import { authoringTab, setAuthoringTab, type AuthoringTab } from "./store/navigation";
 
 // Stacked and hidden, not `display: none` (which tears down native views and their scroll offsets).
 // Lazily mounts on first visit so entering 出题 does not mount both LibraryView and ContestsView at once.

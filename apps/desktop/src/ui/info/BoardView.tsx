@@ -27,18 +27,10 @@ import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, 
 import { DetailHeader, EmptyState, FilterEmpty, Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { ConfirmDeleteModal } from "../Modal";
-import {
-  activeVpSessionId,
-  boardFocusContestId,
-  boardOpenContestId,
-  focusPracticeContest,
-  hasWorkspace,
-  info as workspaceInfo,
-  infoRevision,
-  openVp as openVpSession,
-  preview,
-  vpInTraining,
-} from "../store";
+import { activeVpSessionId, boardFocusContestId, boardOpenContestId, infoRevision } from "./infoStore";
+import { preview } from "../store/bridge";
+import { hasWorkspace, info as workspaceInfo } from "../store/workspace";
+import { focusPracticeContest, openVp as openVpSession, vpInTraining } from "../training/trainingRouteStore";
 import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
 import {
