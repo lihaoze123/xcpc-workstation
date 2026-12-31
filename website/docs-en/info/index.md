@@ -12,7 +12,7 @@ The **Info** space brings five daily contest-prep workflows into one distraction
 
 Opening **Info** lands on **Schedule**, aggregating upcoming contests from every enabled OJ plugin even for platforms where you have not configured a handle yet. Contests are grouped by local time into **Today**, **This Week**, and **Later** (plus **Finished** when **Show finished** is toggled on), using monospace start times on the left, unified platform short names, and right-aligned durations and countdowns ("in N hours" under 24 hours).
 
-Hover any row to open the contest page in your browser or subscribe to a pre-contest desktop notification (fires while the app is running; lead time is configured under **Settings → Practice**). From the terminal, run `xcpc training contests`.
+Hover any row to open the contest page in your browser or subscribe to a pre-contest desktop notification (fires while the app is running; lead time is configured under **Settings → Accounts → Contest Schedule**). From the terminal, run `xcpc training contests`.
 
 ---
 

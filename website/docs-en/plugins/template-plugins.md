@@ -344,7 +344,7 @@ xcpc -w /path/to/workspace build contest regional-2026 --editorial --template pl
 
 ### 4.2 Ejecting a Plugin Template (`xcpc template eject`)
 
-Copy a plugin template into the workspace's `templates/<name>.typ` for local customization:
+Copy a plugin template into the workspace's `templates/` directory for local customization. Single-file plugins write `templates/<target>.typ`, while multi-file plugins copy the full bundle into `templates/<target>/` and generate a wrapper entry file `templates/<target>.typ` that imports `<target>/<entry>`:
 
 ```bash
 xcpc -w /path/to/workspace template eject plugin:my-template/sample custom-sample

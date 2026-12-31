@@ -19,7 +19,7 @@ title: 官方 AI Skill 指南
 
 ### 2. 外部 AI 助手
 
-在「新建工作区」或已打开的可写工作区的「设置 → 工作区」中，选择 **外部 AI 助手 Skills → 复制安装命令**。桌面端只复制命令。工作区创建完成后，在包含 `workspace.toml` 的目录打开终端，确认已安装 Node.js、npm（含 `npx`）和 Git，然后运行以下命令。
+在「新建工作区」或已打开的可写工作区的「设置 → AI → 工作区 Agent 技能」中，选择 **复制安装命令**。桌面端只复制命令。工作区创建完成后，在包含 `workspace.toml` 的目录打开终端，确认已安装 Node.js、npm（含 `npx`）和 Git，然后运行以下命令。
 
 ```bash
 npx skills add lihaoze123/xcpc-workstation --skill "*"

@@ -57,7 +57,7 @@ Declare one or more `[[verify]]` entries in `snippets/<slug>/snippet.toml`. The 
 To work reliably in restricted networks or offline pre-contest environments, Library Checker problem resolution follows a strict priority order:
 
 1. **Local cache hit**: If `info.toml`, `checker.cpp`, and `sol/correct.cpp` already exist in `~/.cache/xcpc/library-checker/<problem>/`, they are reused offline with no network request.
-2. **Local Git clone**: If a local `library-checker-problems` clone is configured (under **Settings → Toolchain & Environment → Library Checker Source → Local Clone Directory**, or via the `XCPC_LC_REPO` environment variable), files are copied directly from the local repository into the cache.
+2. **Local Git clone**: If a local `library-checker-problems` clone is configured (under **Settings → Extensions → Library Checker Source → Local Clone Directory**, or via the `XCPC_LC_REPO` environment variable), files are copied directly from the local repository into the cache.
 3. **Remote HTTP fetch (with optional mirror)**: Fetches from GitHub Raw; configure **Mirror Prefix** in Settings or set `XCPC_LC_MIRROR` (e.g., `https://ghproxy.net/https://raw.githubusercontent.com`).
 
 !!! note "Safe Offline Degradation (Never Corrupts Verified Status)"
@@ -108,6 +108,9 @@ xcpc snippet verify ntt --force
 
 # Control parallel jobs (forwarded to the underlying build engine)
 xcpc snippet verify --all -j 4
+
+# Override the C++ compiler path for this verification run
+xcpc snippet verify modint --compiler /usr/bin/g++-14
 ```
 
 | Flag | Description |
@@ -116,6 +119,9 @@ xcpc snippet verify --all -j 4
 | `--cascade` | Also verify all downstream snippets depending on `<slug>` in topological order |
 | `--all` | Verify all snippets in the workspace in topological order |
 | `--force` | Bypass cached results in `.xcpc/snippet-verify/<slug>.json` and re-run |
+| `--compiler <PATH>` | Explicit C++ compiler path for this verification run |
 | `-j, --jobs <N>` | Parallel job count for underlying problem builds |
+
+Compiler selection follows four-step precedence: `--compiler <PATH>` > `cxxOverride` in `<dataDir>/prefs.json` > `XCPC_CXX` > `PATH` auto-detection (`g++`, then `clang++`). Because `xcpc snippet verify` writes results to `.xcpc/snippet-verify/<slug>.json`, it is rejected when the workspace is opened with `--read-only`.
 
 In the desktop **Snippets → Snippets** tab, click **Verify** in the snippet detail pane, or click **Verify & Downstream** in the editor's **Verify** tab to inspect per-source verdicts, passed case counts, and error details; the list shows a red indicator only when verification fails (passed and unverified items stay quiet). To verify the entire library, run **Verify All Snippets** from the Command Palette.

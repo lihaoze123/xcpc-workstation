@@ -110,7 +110,7 @@ Download the latest release from [GitHub Releases](https://github.com/lihaoze123
 | **Linux Generic** | `xcpc-workstation-*-linux-x86_64.AppImage` / `.tar.gz` | Make AppImage executable and run; `.tar.gz` supports in-app auto-update |
 | **Headless CLI / MCP** | `xcpc-cli-*-{linux,windows,macos}-*.{tar.gz,zip}` | Standalone `xcpc` binary for servers, CI, and AI Agent environments |
 
-> **Linux Runtime Dependencies**: The desktop app uses native GTK4 + WebKitGTK 6.0. `.deb` and `.pkg.tar.zst` declare these automatically; for AppImage or `.tar.gz`, make sure `gtk4` and `webkitgtk-6.0` are installed.
+> **Linux Runtime Dependencies**: The desktop app uses native GTK4 + WebKitGTK 6.0. `.deb` and `.pkg.tar.zst` declare these automatically; for AppImage or `.tar.gz`, make sure `gtk4` and `webkitgtk-6.0` are installed. On Ubuntu 24.04+, prefer the `.deb` package so the bundled AppArmor profile enables the WebView sandbox.
 
 ---
 

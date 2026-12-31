@@ -39,12 +39,12 @@ After completing [C++ & Editor Environment](./cpp-environment.md), run through y
 ## Track 2: Problem Authoring, Contests & Publishing
 
 1. On the welcome page or under **Settings → Workspace**, open the dropdown next to **Open Folder…** and select **New Workspace… → Problem Authoring**. Choose an empty folder or enter a new workspace name under the selected folder. Choose a default layout, enable **Include example problems and contests** (off by default), and click **Create Workspace**. Examples use the interface language.
-2. Publishing Studio opens an example contest. Edit a statement, preview the layout, and export statement and editorial booklets as PDFs. Browse other example problems under **Authoring → Library**.
+2. Publishing Studio opens an example contest. Edit a statement, preview the layout, and export statement and editorial booklets as PDFs. Browse other example problems under **Authoring → Problems**.
 3. Switch to the Studio **Data** view to run test matrices, stress tests, interactive & OI subtask strict verification, or export lossless **XCPC packages (`.xcpc.zip`)**, **Hydro**, or **DOMjudge** packages.
 
 !!! tip "Command Palette, Appearance & Extensions"
     - Press ++ctrl+k++ (++cmd+k++ on macOS) to jump to problems, contests, notes, snippets, wiki articles (`oi:` / `cp:` / `skill:`), or type `>` for actions; press ++ctrl+slash++ for all shortcuts.
-    - Open **Settings → Appearance** to hot-switch English / Simplified Chinese and **9 built-in light/dark color presets**, **Settings → Navigation** for sidebar visibility and order, **Settings → Editor** for editor typography, and **Settings → Extensions** to manage all plugins and official mirror settings.
+    - Open **Settings → Appearance** to hot-switch English / Simplified Chinese, **9 built-in light/dark color presets**, and editor typography, **Settings → Navigation** for sidebar visibility and order, and **Settings → Extensions** to manage all plugins and official mirror settings.
 
 ---
 

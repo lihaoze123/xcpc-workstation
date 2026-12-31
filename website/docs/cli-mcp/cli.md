@@ -6,7 +6,7 @@ title: 命令行手册（CLI）
 
 `xcpc` 是 XCPC Workstation 的无头命令行入口，与桌面端和 `xcpc mcp` 共用同一套 Rust Core。日常本地 C++ 环境配置、做题跑样与对拍、多平台训练同步、笔记与信息中心检索、算法模板展开与验证，以及命题排版、题目构建与导出、插件管理均可在终端或 CI 流水线中完整执行。
 
-在 **设置 → 工作区 → 命令行与 MCP** 中安装 `xcpc`，或下载[独立 CLI 包](../getting-started/installation.md)。在终端中直接输入 `xcpc` 前，请将可执行文件所在目录加入 `PATH`。
+在 **「设置 → 工具链与环境 → 命令行与 MCP」** 中安装 `xcpc`，或下载[独立 CLI 包](../getting-started/installation.md)。在终端中直接输入 `xcpc` 前，请将可执行文件所在目录加入 `PATH`。
 
 ---
 
@@ -58,8 +58,8 @@ title: 命令行手册（CLI）
 | `xcpc env doctor` | 运行本地 C++ 开发环境结构化体检（编译器与标准支持、`<bits/stdc++.h>`、预编译头缓存、ASan/UBSan、栈大小、`gdb`、`clangd`、编辑器配置与 Competitive Companion 本地端口）；全局独立可用，自动继承工作区 `snippets/` 与全局编译器配置。支持 `--dir <PATH>`（默认工作区根目录或当前目录）、`--compiler <PATH>`、`--std <c++17\|c++20\|c++23>`（默认继承 `<dataDir>/prefs.json`，未配置时为 `c++20`）、`--no-local`（按未定义 `-DLOCAL` 检查预编译头就绪状态）、`--flags <FLAGS>`（空格分隔的附加编译参数，覆盖全局默认）、`--port <PORT>`（默认 `10043`）；存在缺失项时退出码返回 `1` |
 | `xcpc env pch <build\|status\|clean>` | 管理 `bits/stdc++.h.gch` 预编译头缓存（全局独立可用，按编译器与编译标志指纹隔离存储）：`build` 支持 `--compiler <PATH>`、`--std <c++17\|c++20\|c++23>`（默认继承 `<dataDir>/prefs.json`，未配置时为 `c++20`）、`--no-local`、`--flags <FLAGS>`、`--sanitize`（ASan + UBSan 变体）、`--force`（强制重建）；`status` 查看就绪状态与缓存占用，支持 `--compiler <PATH>`、`--std <c++17\|c++20\|c++23>`、`--no-local`、`--flags <FLAGS>` 与 `--sanitize`；`clean` 清理全部缓存（`--all`，默认）或指定指纹条目（`--fingerprint <FP>`）。`build` 与 `clean` 遵守 `--read-only` |
 | `xcpc env setup` | 生成或无损合并外部编辑器配置（VS Code / Cursor 的 `.vscode/c_cpp_properties.json`、`tasks.json`、`launch.json`、`settings.json`、`extensions.json`，以及 `clangd` 的 `.clangd` 与 `compile_flags.txt`），保留已有无关字段与配置段；全局独立可用，工作区内自动注入 `snippets/` 头文件路径。支持 `--editor <vscode\|clangd\|all>`（默认 `all`）、`--dir <PATH>`、`--compiler <PATH>`、`--std <c++17\|c++20\|c++23>`（默认继承 `<dataDir>/prefs.json`，未配置时为 `c++20`）、`--no-local`（省略 `-DLOCAL`）与 `--flags <FLAGS>`（将附加编译参数镜像写入 `.clangd` 与 `compile_flags.txt`），遵守 `--read-only` |
-| `xcpc run [file.cpp]` | 编译并运行 C++ 源码的本地样例测试。在做题目录内可直接零参数运行（自动读取 `main.cpp`、`samples/` 与 `meta.toml`）；自动命中 `bits/stdc++.h.gch` 预编译头缓存（`--no-pch` 跳过），编译参数按 CLI 参数 > `meta.toml` > `<dataDir>/prefs.json` > 出厂默认（`c++20`、开启 `-DLOCAL`、附加参数为空）解析，并将 `stderr` 调试输出与标准输出分离展示；输出各测试点 Verdict、耗时与内存，WA 时展示行级 Diff。支持 `--samples <DIR>`、`--problem <SLUG>`（读取工作区 `problems/<slug>/samples/`）、`--checker <NAME>`（`wcmp`/`ncmp`/`fcmp`/`lcmp`/`rcmp4`/`rcmp6`/`rcmp9`/`yesno`/`nyesno`）、`--tl <MS>`（默认 `2000`）、`--ml <MB>`（默认 `256`）、`--std <c++17\|c++20\|c++23>`、`--no-local`、`--flags <FLAGS>`、`--compiler <PATH>`、`--sanitize`（ASan + UBSan）、`-I/--include-dir <DIR>`（可重复）、`--bundle`（展开本地 `#include "..."` 为单文件自包含源码；以 `#include "snippets.h"` 开头时只展开用到的模板并编译确认，不通过则展开全部）、`--copy`（配合 `--bundle` 复制至剪贴板）与 `--json`；编译错误或存在非 AC 测试点时退出码返回 `1` |
-| `xcpc stress [sol.cpp] [brute.cpp] [gen.cpp]` | 对本地 C++ 解法执行有界随机对拍。在做题目录内可直接零参数运行（默认使用 `main.cpp`、`stress/brute.cpp` 与 `stress/gen.cpp`），编译参数按 CLI 参数 > `meta.toml` > `<dataDir>/prefs.json` > 出厂默认解析。支持 `--args <ARGS>`（传给生成器的前置参数）、`--checker <NAME>`（默认读取 `meta.toml` 或 `wcmp`）、`--max-iter <N>`（默认 `100`）、`--timeout <S>`（默认 `30`）、`--tl <MS>`、`--ml <MB>`、`--std <c++17\|c++20\|c++23>`、`--no-local`、`--flags <FLAGS>`、`--compiler <PATH>`、`--sanitize`、`--no-pch`、`-I/--include-dir <DIR>`、`--save-hack <PATH>`（将反例写入指定路径或目录如 `samples/`）、`--save-to-samples`（将反例按序号追加至 `<problem_dir>/samples/`）与 `--json`；写入反例遵守 `--read-only`，编译错误或抓到反例时退出码返回 `1` |
+| `xcpc run [file.cpp]` | 编译并运行 C++ 源码的本地样例测试。在做题目录内可直接零参数运行（自动读取 `main.cpp`、`samples/` 与 `meta.toml`）；自动命中 `bits/stdc++.h.gch` 预编译头缓存（`--no-pch` 跳过），编译参数按 CLI 参数 > `meta.toml` > `<dataDir>/prefs.json` > 出厂默认（`c++20`、开启 `-DLOCAL`、附加参数为空）解析，并将 `stderr` 调试输出与标准输出分离展示；编译通过但有警告时会向 `stderr` 打印编译警告（命中二进制缓存时同样保留），无样例时执行纯编译检查并报告编译成功；输出各测试点 Verdict、耗时与内存，WA 时展示行级 Diff。支持 `--samples <DIR>`、`--problem <SLUG>`（读取工作区 `problems/<slug>/samples/`）、`--checker <NAME\|PATH>`（9 种内置 `wcmp`/`ncmp`/`fcmp`/`lcmp`/`rcmp4`/`rcmp6`/`rcmp9`/`yesno`/`nyesno` 或存在的自定义 `testlib.h` 源文件路径）、`--tl <MS>`（默认 `2000`）、`--ml <MB>`（默认 `256`）、`--std <c++17\|c++20\|c++23>`、`--no-local`、`--flags <FLAGS>`、`--compiler <PATH>`、`--sanitize`（ASan + UBSan）、`-I/--include-dir <DIR>`（可重复）、`--bundle`（展开本地 `#include "..."` 为单文件自包含源码；以 `#include "snippets.h"` 开头时只展开用到的模板并编译确认，不通过则展开全部）、`--copy`（配合 `--bundle` 复制至剪贴板）与 `--json`；编译错误或存在非 AC 测试点时退出码返回 `1` |
+| `xcpc stress [sol.cpp] [brute.cpp] [gen.cpp]` | 对本地 C++ 解法执行有界随机对拍。在做题目录内可直接零参数运行（默认使用 `main.cpp`、`stress/brute.cpp` 与 `stress/gen.cpp`），编译参数按 CLI 参数 > `meta.toml` > `<dataDir>/prefs.json` > 出厂默认解析。支持 `--args <ARGS>`（传给生成器的前置参数）、`--checker <NAME\|PATH>`（支持内置名称或自定义 `testlib.h` 源文件路径，默认读取 `meta.toml` 或 `wcmp`）、`--max-iter <N>`（默认 `100`）、`--timeout <S>`（默认 `30`）、`--tl <MS>`、`--ml <MB>`、`--std <c++17\|c++20\|c++23>`、`--no-local`、`--flags <FLAGS>`、`--compiler <PATH>`、`--sanitize`、`--no-pch`、`-I/--include-dir <DIR>`、`--save-hack <PATH>`（将反例写入指定路径或目录如 `samples/`）、`--save-to-samples`（将反例按序号追加至 `<problem_dir>/samples/`）与 `--json`；写入反例遵守 `--read-only`，编译错误或抓到反例时退出码返回 `1` |
 | `xcpc practice open <url-or-key>` | 按「一题一目录」结构创建或打开做题目录（生成 `meta.toml`、`samples/` 与 `main.cpp`，绝不覆盖已有 `main.cpp`），支持外部 OJ URL 或短键（如 `codeforces:1999A`、`vp:icpc/A`）。支持 `--dir <ROOT>`、`--title <TITLE>` 与 `--json`，遵守 `--read-only` |
 | `xcpc practice new <slug>` | 创建自定义单题做题目录（生成 `meta.toml`、`samples/` 与 `main.cpp`）。支持 `--title <TITLE>`、`--platform <NAME>`（默认 `custom`）、`--dir <ROOT>` 与 `--json`，遵守 `--read-only` |
 | `xcpc practice list` | 按顶级目录分组列出做题目录。支持 `--dir <ROOT>`、`--group <PREFIX>`（按分组或路径前缀筛选）与 `--json` |
@@ -132,8 +132,8 @@ title: 命令行手册（CLI）
 | `xcpc template list` | 列出工作区模板（`templates/*.typ`）与内置预设种子 |
 | `xcpc template schema <name>` | 查看指定工作区模板解析出的声明式 `#let schema` |
 | `xcpc template add <preset> [name]` | 将内置预设（`olymp-classic`、`cnoi-classic`、`minimal`）安装至 `templates/<name>.typ` |
-| `xcpc template fork <source> <new_name>` | 复制现有工作区模板为新模板 |
-| `xcpc template eject <target> [name]` | 将已挂载插件提供的模板弹出复制到 `templates/<name>.typ` 供本地修改 |
+| `xcpc template fork <source> <new_name>` | 复制现有工作区模板（含可选伴随目录 `templates/<source>/`）为新模板，并自动改写入口文件中的相对导入前缀 |
+| `xcpc template eject <target> [name]` | 将已挂载插件提供的模板弹出到工作区供本地修改：单文件插件写入 `templates/<name>.typ`，多文件插件写入 `templates/<name>/` 与入口包装文件 `templates/<name>.typ` |
 | `xcpc contest compose <id> [PROBLEM_ID...]` | 创建或更新比赛题目列表（按顺序分配 `A..Z`，最多 26 题）及元数据：`--name`、`--location`、`--date`、`--author`、`--language`、`--template`、`--cover`、`--blank-pages`、`--show-metadata` |
 | `xcpc contest override <contest> <label>` | 设置或清除单题元数据覆写：`--title` / `--clear-title`、`--time` / `--clear-time`、`--memory` / `--clear-memory`、`--input` / `--clear-input`、`--output` / `--clear-output`、`--show-metadata` / `--clear-show-metadata` |
 | `xcpc contest freeze <id>` | 预检、导出试题册/题解册 PDF 并冻结比赛至只读快照 `contests/<id>/snapshot/`。支持 `--stage <ready\|release>`（默认 `ready`）与 `--strict`（等价于 `--stage release`，不可与 `--stage` 同时传入） |
@@ -162,7 +162,7 @@ title: 命令行手册（CLI）
 | :--- | :--- |
 | `xcpc plugin <list\|install\|uninstall\|enable\|disable\|trust\|export>` | 插件全生命周期管理，参见[插件生态与开发](../plugins/index.md) |
 | `xcpc plugin <init\|link\|unlink\|check\|pack\|test>` | 插件开发、热重载联调、静态/沙箱检查与打包（`init --kind` 支持 `tool`、`oj`、`template`、`training-pack`、`info-source`、`knowledge-pack`，可选 `--vite` 生成 TypeScript/Vite 脚手架），参见[插件开发指南](../plugins/development.md) |
-| `xcpc plugin sync-workspace [--trust]` | 同步当前工作区 `.xcpc/plugins.toml` 声明的插件，可选 `--trust` 自动信任所需权限 |
+| `xcpc plugin sync-workspace [--trust]` | 按工作区 `.xcpc/profile.toml` 补装缺失的插件仓库与扩展；涉及声明可执行权限的扩展时，传入 `--trust` 自动信任 |
 | `xcpc plugin repo <list\|catalog\|add\|remove>` | 管理去中心化插件仓库（`index.json`）订阅与目录检索 |
 | `xcpc tool list` / `xcpc tool run <plugin>:<tool>` | 列出或无头运行已启用插件提供的离线工具，支持 `--input key=value` 与 `--input-json <JSON>` |
 | `xcpc mcp` | 在 `stdin`/`stdout` 上启动 MCP 服务器（通常配合 `-w <DIR>` 与可选 `--read-only` 使用），参见[MCP 服务接入](./mcp.md) |

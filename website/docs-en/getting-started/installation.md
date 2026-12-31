@@ -10,7 +10,7 @@ Download your platform package from [GitHub Releases](https://github.com/lihaoze
 | **macOS (Apple Silicon / aarch64)** | `xcpc-workstation-*-macos-aarch64.tar.gz` | Portable `.app` archive used for in-app auto-updates or manual extraction. |
 | **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64-setup.exe` | Per-user installer with in-app updates. No administrator privileges required. |
 | **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64.zip` | Portable desktop app. Extract to a writable directory. |
-| **Debian / Ubuntu (amd64)** | `xcpc-workstation_*_amd64.deb` | Installs the desktop app with GTK4 and WebKitGTK 6.0 dependencies. |
+| **Debian / Ubuntu (amd64)** | `xcpc-workstation_*_amd64.deb` | Installs the desktop app with GTK4 and WebKitGTK 6.0 dependencies plus `/etc/apparmor.d/xcpc-workstation`. |
 | **Arch Linux (x86_64)** | `xcpc-workstation-*-x86_64.pkg.tar.zst` | Installs the desktop app and runtime dependencies via `pacman`. |
 | **Linux Generic (x86_64)** | `xcpc-workstation-*-linux-x86_64.AppImage` / `.tar.gz` | Make the AppImage executable and run directly; `.tar.gz` runs after extraction and supports in-app auto-updates. |
 | **CLI / MCP Only** | `xcpc-cli-*-{macos-aarch64,linux-x86_64,windows-x86_64}.{tar.gz,zip}` | Contains only the headless `xcpc` binary with no GUI library dependencies; ideal for servers, CI, and MCP clients. |
@@ -64,6 +64,7 @@ Download your platform package from [GitHub Releases](https://github.com/lihaoze
     - Application files are located in `/opt/xcpc-workstation/`
     - Launch the desktop app with `/usr/bin/xcpc-workstation`
     - A desktop entry is registered in the application menu
+    - `/etc/apparmor.d/xcpc-workstation` is installed and loaded so the WebView sandbox works on Ubuntu 24.04+
 
 === "Arch Linux"
 
@@ -99,9 +100,11 @@ Download your platform package from [GitHub Releases](https://github.com/lihaoze
         - **Arch Linux**: `sudo pacman -S gtk4 webkitgtk-6.0`
         - **Fedora**: `sudo dnf install gtk4 webkitgtk6.0`
 
+    On Ubuntu 24.04+, AppArmor restricts unprivileged user namespaces by default, which blocks the WebKitGTK WebView sandbox for AppImage and `.tar.gz` builds and affects WebView plugin tools and OJ web sign-in. Install the official `.deb` package so `/etc/apparmor.d/xcpc-workstation` is configured automatically, or use manual Cookie sign-in for OJ accounts.
+
 === "CLI / MCP"
 
-    Open **Settings → Workspace → Command Line and MCP** and select **Install xcpc**. The app downloads the matching release, verifies its SHA-256 checksum and installs it in `cli/` under the user data directory. After a desktop upgrade, select **Update xcpc** in the same section. If there is no app-managed copy, the app checks `PATH` for a manual installation. You manage updates for that copy.
+    Open **Settings → Toolchain & Environment → Command Line and MCP** and select **Install xcpc**. The app downloads the matching release, verifies its SHA-256 checksum and installs it in `cli/` under the user data directory. After a desktop upgrade, select **Update xcpc** in the same section. If there is no app-managed copy, the app checks `PATH` for a manual installation. You manage updates for that copy.
 
     Select **Copy path** to get the absolute executable path. The app leaves `PATH` unchanged. To run `xcpc` by name, add its directory to your Windows user `Path` or put `export PATH="/path/to/cli:$PATH"` in your Linux or macOS shell profile, using the actual directory. Restart the terminal and run `xcpc --version`.
 

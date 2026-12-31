@@ -13,7 +13,7 @@ title: 常见问题与排障
 在**「设置 → 账号」**中同步洛谷、牛客或 QOJ 时提示未登录、Cookie 失效或无法拉取提交记录，按以下顺序排查：
 
 1. **先安装对应 OJ 扩展**：Codeforces 与 AtCoder 为内置支持，洛谷（`luogu`）、牛客（`nowcoder`）与 QOJ（`qoj`）需先在**「设置 → 扩展」**中安装并信任（或一键装配选手推荐包）。
-2. **使用内置网页登录**：在**「设置 → 账号」**点击对应平台的**「网页登录」**，在弹出的登录窗口完成验证后关闭窗口，应用会自动安全提取会话凭据并存入系统钥匙串，无需手动复制 Cookie。
+2. **使用内置网页登录**：在**「设置 → 账号」**点击对应平台的**「网页登录」**，在弹出的登录窗口完成验证后关闭窗口，应用会自动安全提取会话凭据并存入系统钥匙串，无需手动复制 Cookie。在 Ubuntu 24.04 及以上版本运行 AppImage 或 `.tar.gz` 时，若系统 AppArmor 限制了内置浏览器沙箱，应用会提示并自动展开手动 Cookie 输入框；如需恢复网页登录，改用官方 `.deb` 安装包即可。
 3. **会话过期重新登录**：若平台侧主动清除了会话或更换了设备，只需再次点击**「网页登录」**刷新会话即可；此前已同步到 `<dataDir>/oj_sync.db` 的历史记录不会丢失。
 
 ---
@@ -42,7 +42,7 @@ title: 常见问题与排障
 
 如果 VS Code 中写 `#include "snippets.h"` 标红报错或无补全，或在终端执行 `xcpc env`、`xcpc run`、`xcpc bundle` 时提示 `command not found` / `不是内部或外部命令`，按以下两步修复：
 
-1. **一键生成编辑器配置**：在工作区根目录执行以下命令（或在桌面端**「设置 → 工具链与环境」**点击生成）：
+1. **一键生成编辑器配置**：在工作区根目录执行以下命令，或在桌面端**「设置 → 做题」**的**「外部编辑器与配置」**中点击**「重新生成配置」**：
    ```bash
    xcpc env setup
    ```
@@ -65,9 +65,9 @@ title: 常见问题与排障
 
 ---
 
-## 6. Linux 启动报错：缺少 GTK4 或 WebKitGTK 依赖
+## 6. Linux 启动报错或内置浏览器沙箱不可用
 
-在 Linux 上运行桌面端时提示找不到 `libgtk-4.so.1` 或 `libwebkitgtk-6.0.so.4`，或工具插件的 `<WebView>` 界面无法打开，是因为桌面端依赖系统原生 GTK4 与 WebKitGTK 6.0（用于纯 Web 插件沙箱）。请按发行版安装对应运行库：
+在 Linux 上运行桌面端时提示找不到 `libgtk-4.so.1` 或 `libwebkitgtk-6.0.so.4`，是因为桌面端依赖系统原生 GTK4 与 WebKitGTK 6.0。请按发行版安装对应运行库：
 
 - **Debian / Ubuntu**：
   ```bash
@@ -83,6 +83,8 @@ title: 常见问题与排障
   ```
 
 若使用官方 `.deb` 或 Arch `.pkg.tar.zst` 安装包，包管理器会自动拉取上述依赖。
+
+如果桌面端正常启动，但打开 WebView 插件工具或 OJ 网页登录时提示内置浏览器沙箱不可用，通常是 Ubuntu 24.04 及以上版本的 AppArmor 限制了非特权用户命名空间，导致 AppImage 或 `.tar.gz` 无法启动 WebKitGTK 沙箱。建议改用官方 `.deb` 安装包，它会自动安装并加载 `/etc/apparmor.d/xcpc-workstation`；OJ 账号同步也可直接使用手动 Cookie 登录。
 
 ---
 
@@ -123,7 +125,7 @@ Linux 下可通过包管理器安装 `g++`（Ubuntu / Debian 执行 `sudo apt in
 
 ## 9. Library Checker 模板验证网络超时或离线环境使用
 
-运行包含 `kind = "library_checker"` 验证源的算法模板时，若拉取 `yosupo06/library-checker-problems` 题面数据超时或失败，可先了解已拉取过的题目数据会自动缓存在本地，后续无需重复联网。针对首次拉取或完全离线环境，可在桌面端**「设置 → 工具链与环境」**中配置 Library Checker 选项：
+运行包含 `kind = "library_checker"` 验证源的算法模板时，若拉取 `yosupo06/library-checker-problems` 题面数据超时或失败，可先了解已拉取过的题目数据会自动缓存在本地，后续无需重复联网。针对首次拉取或完全离线环境，可在桌面端**「设置 → 扩展」**中配置 Library Checker 选项：
 
 1. **配置 GitHub Raw 镜像前缀（`mirror_url`）**：填入可用的 GitHub Raw 镜像前缀（例如 `https://ghproxy.net/https://raw.githubusercontent.com`），替代直连 `raw.githubusercontent.com`。
 2. **指向本地仓库克隆（`local_repo_path`）**：预先将 `yosupo06/library-checker-problems` 克隆至本地磁盘，并配置本地仓库绝对路径，即可完全离线完成验证。

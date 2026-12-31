@@ -11,7 +11,7 @@ XCPC Workstation 采用**开放目录**作为唯一的事实源（Single Source 
 ```text
 my-xcpc/
 ├── workspace.toml            # 工作区配置（默认模板、模板参数、持久化分组等）
-├── .gitignore                # 初始化时自动写入 .xcpc/ 与 build/
+├── .gitignore                # 初始化时自动写入 .xcpc/cache/ 与 build/
 ├── AGENTS.md                 # 工作区级 AI Agent 协作指南（初始化时写入，之后归用户维护）
 ├── practice/                 # 本地做题目录（可在「设置 → 做题」指定外部目录）
 │   └── codeforces/1999/A/
@@ -29,8 +29,9 @@ my-xcpc/
 │   └── sheets/               # 自定义工作区题单
 ├── snippets/                 # 算法模板库（参见「算法库与手册」）
 ├── trds/                     # 团队参考手册（TRD）目录
-├── templates/                # 工作区 Typst 模板（<name>.typ，全部可直接编辑并进 Git）
+├── templates/                # 工作区 Typst 模板（<name>.typ 及可选伴随目录 <name>/，均可直接编辑并进 Git）
 │   ├── olymp-classic.typ
+│   ├── my-bundle/            # 可选：同名多文件模板伴随目录（模块与静态资源）
 │   └── preamble.typ          # 可选：跨模板共享的自定义宏与样式注入
 ├── assets/                   # 工作区级共享静态资源（如通用校徽、封面徽标）
 ├── problems/                 # 题库目录：每道题独立子目录，目录名 slug 即题目 ID
@@ -49,15 +50,16 @@ my-xcpc/
 │   └── welcome-round/
 │       ├── contest.toml      # 比赛元信息、题目活引用列表、元数据覆写、模板参数
 │       ├── template.typ      # 可选：仅对该场比赛生效的专属模板
+│       ├── template/         # 可选：比赛专属多文件模板伴随目录
 │       ├── assets/           # 可选：比赛专属配图或封面徽标
 │       └── snapshot/         # 仅定稿（冻结）后存在：源文件副本 + 模板 + 两本 PDF（进 Git）
 ├── build/                    # 导出的 PDF、PNG、OJ ZIP 与生成的测试数据（不进 Git）
-└── .xcpc/                    # 纯本地派生目录（固定写入 .gitignore，绝不进 Git）
+└── .xcpc/                    # 工作区便携配置与本地缓存（profile.toml / theme.toml 进 Git，cache/ 写入 .gitignore）
 ```
 
 ## `workspace.toml` 配置
 
-`workspace.toml` 可以为空文件，也可以按需声明工作区级默认设置（左侧导航栏的空间显示与排序属于个人偏好，在 **「设置 → 外观」** 中调整，不写入 `workspace.toml`）：
+`workspace.toml` 可以为空文件，也可以按需声明工作区级默认设置（左侧导航栏的空间显示与排序属于个人偏好，在 **「设置 → 导航」** 中调整，不写入 `workspace.toml`）：
 
 ```toml
 # 工作区默认出版模板（对应 templates/<name>.typ）
@@ -84,7 +86,7 @@ blank-pages = false
 | 题目、比赛、模板、算法模板、TRD、做题目录、笔记与训练配置 | 工作区目录内 | **是** | 单一事实源，支持外部编辑器直接修改，桌面端通过文件监听自动热刷新。 |
 | 比赛定稿快照（`contests/<id>/snapshot/`） | 工作区目录内 | **是** | 固化定稿时的全部源文件、生效模板与 PDF，保障历史归档可永久复现。 |
 | 构建产物（`build/`） | 工作区目录内 | **否** | 导出的临时 PDF、PNG、数据包 ZIP 及生成的测试数据。 |
-| 本地工作区派生目录（`.xcpc/`） | 工作区目录内 | **否** | `xcpc init` 时固定写入 `.gitignore`，绝不提交到仓库。 |
+| 工作区便携配置（`.xcpc/profile.toml`、`.xcpc/theme.toml`） | 工作区目录内 | **是** | 声明工作区依赖的扩展源与主题覆写，随仓库同步；本地缓存 `.xcpc/cache/` 写入 `.gitignore`。 |
 | 全局外观、做题与 AI 配置、OJ 同步库、插件与编译缓存 | 用户全局数据/缓存目录（`<dataDir>` / `~/.cache/xcpc/`） | **否** | 包含 `<dataDir>/theme.toml`、`<dataDir>/practice.toml`、`<dataDir>/ai/ai.toml`、`<dataDir>/oj_sync.db`、`<dataDir>/plugins/`、系统钥匙串凭据以及跨工作区共享的三级构建缓存。 |
 
 !!! note "训练记录不污染题库文件"

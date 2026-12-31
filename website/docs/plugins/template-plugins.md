@@ -344,7 +344,7 @@ xcpc -w /path/to/workspace build contest regional-2026 --editorial --template pl
 
 ### 4.2 弹出到工作区本地修改（`xcpc template eject`）
 
-若用户希望在某个工作区内基于插件模板做二次魔改，可将其复制到工作区 `templates/<name>.typ`：
+若用户希望在某个工作区内基于插件模板做二次修改，可将其弹出到工作区 `templates/`：单文件插件写入 `templates/<target>.typ`，包含子模块或静态资源的多文件插件会将完整插件包复制到 `templates/<target>/` 并生成入口包装文件 `templates/<target>.typ`（通过 `#import "<target>/<entry>": *` 转发）。
 
 ```bash
 xcpc -w /path/to/workspace template eject plugin:my-template/sample custom-sample
