@@ -5,11 +5,20 @@
 //! - Non-interactive `/dev/null` stdin guards on destructive confirmations (`unconfirmed`, exit `2`)
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 use tempfile::TempDir;
+
+fn shared_test_cache_dir() -> PathBuf {
+    let dir = std::env::var_os("XCPC_CACHE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("xcpc-judge-test-cache"));
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
 
 fn xcpc_bin() -> &'static str {
     env!("CARGO_BIN_EXE_xcpc")
@@ -74,9 +83,8 @@ fn has_cpp_compiler() -> bool {
 fn env_doctor_missing_compiler_exits_1_with_ok_false_and_empty_stderr() {
     let tmp = TempDir::new().unwrap();
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&cache_dir).unwrap();
 
     let out = run_xcpc_null_stdin(
         tmp.path(),
@@ -102,10 +110,9 @@ fn practice_run_and_stress_failures_emit_ok_false_and_exit_1() {
     let work = tmp.path().join("work");
     let samples = work.join("samples");
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     fs::create_dir_all(&samples).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&cache_dir).unwrap();
 
     fs::write(samples.join("01.in"), "2 3\n").unwrap();
     fs::write(samples.join("01.ans"), "5\n").unwrap();
@@ -176,9 +183,8 @@ fn package_build_strict_with_subset_exits_2_for_single_and_batch() {
     let tmp = TempDir::new().unwrap();
     let ws_dir = tmp.path().join("ws");
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&cache_dir).unwrap();
 
     let ws = xcpc_storage::init_workspace(&ws_dir).unwrap();
     ws.create_problem("p1", "Problem 1").unwrap();
@@ -223,9 +229,8 @@ fn package_stress_and_verify_external_failures_exit_1_with_ok_false() {
     let tmp = TempDir::new().unwrap();
     let ws_dir = tmp.path().join("ws");
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&cache_dir).unwrap();
 
     let ws = xcpc_storage::init_workspace(&ws_dir).unwrap();
     ws.create_problem("sum", "Sum").unwrap();
@@ -408,9 +413,8 @@ fn package_stress_and_verify_external_failures_exit_1_with_ok_false() {
 fn info_sync_source_failure_exits_1_with_ok_false_and_empty_stderr() {
     let tmp = TempDir::new().unwrap();
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&cache_dir).unwrap();
 
     // Bind an ephemeral TCP port and immediately close it so the HTTP request fails immediately.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -464,9 +468,8 @@ fn non_interactive_destructive_commands_fail_fast_with_empty_stderr_and_exit_2()
     let tmp = TempDir::new().unwrap();
     let ws_dir = tmp.path().join("ws");
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&cache_dir).unwrap();
 
     let ws = xcpc_storage::init_workspace(&ws_dir).unwrap();
     ws.create_problem("p1", "Problem 1").unwrap();

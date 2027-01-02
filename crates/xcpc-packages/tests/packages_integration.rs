@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -21,6 +21,15 @@ use xcpc_packages::{
 use xcpc_storage::{Workspace, init_workspace};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+fn shared_test_cache_dir() -> PathBuf {
+    let dir = std::env::var_os("XCPC_CACHE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("xcpc-judge-test-cache"));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
 
 fn create_zip(path: &Path, entries: &[(&str, &[u8])]) {
     let file = File::create(path).expect("create test zip");
@@ -575,7 +584,7 @@ int main(int argc, char* argv[]) {
 fn export_strict_gate_and_domjudge_hydro_formats() {
     let tmp = TempDir::new().unwrap();
     let ws = init_workspace(tmp.path().join("ws")).unwrap();
-    let cache_dir = tmp.path().join("judge-cache");
+    let cache_dir = shared_test_cache_dir();
 
     seed_verifiable_problem(&ws, "sum-std", false);
     seed_verifiable_problem(&ws, "sum-custom", true);
@@ -790,7 +799,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             &BuildOptions {
                 mode: BuildMode::Verify,
                 contest: Some("test-contest".to_owned()),
-                cache_dir: Some(tmp.path().join("cache")),
+                cache_dir: Some(shared_test_cache_dir()),
                 ..Default::default()
             },
             None,
@@ -1200,7 +1209,7 @@ fn batch_export_oj_mixed_gates_cancellation_and_readonly() {
     // Strictly verify only `pkg-verified`.
     let build_opts = BuildOptions {
         mode: BuildMode::Verify,
-        cache_dir: Some(tmp.path().join("cache")),
+        cache_dir: Some(shared_test_cache_dir()),
         ..Default::default()
     };
     let build_res = build_package(&ws, "pkg-verified", &build_opts, None, None).unwrap();
@@ -2227,7 +2236,7 @@ fn frozen_contest_end_to_end_isolation_after_live_deletion_and_build_wipe() {
         &BuildOptions {
             mode: BuildMode::Verify,
             contest: Some(contest_id.to_owned()),
-            cache_dir: Some(tmp.path().join("cache")),
+            cache_dir: Some(shared_test_cache_dir()),
             ..Default::default()
         },
         None,
@@ -2292,7 +2301,7 @@ fn frozen_contest_end_to_end_isolation_after_live_deletion_and_build_wipe() {
         &BuildOptions {
             mode: BuildMode::Verify,
             contest: Some(contest_id.to_owned()),
-            cache_dir: Some(tmp.path().join("cache")),
+            cache_dir: Some(shared_test_cache_dir()),
             ..Default::default()
         },
         None,
@@ -2456,7 +2465,7 @@ fn legacy_frozen_snapshot_without_judge_files_emits_diagnostic_without_live_fall
         &BuildOptions {
             mode: BuildMode::Verify,
             contest: Some(contest_id.to_owned()),
-            cache_dir: Some(tmp.path().join("cache")),
+            cache_dir: Some(shared_test_cache_dir()),
             ..Default::default()
         },
         None,
@@ -2522,7 +2531,7 @@ int main() {
         slug,
         &BuildOptions {
             mode: BuildMode::Verify,
-            cache_dir: Some(tmp.path().join("cache")),
+            cache_dir: Some(shared_test_cache_dir()),
             ..Default::default()
         },
         None,
@@ -2581,7 +2590,7 @@ int main() {
         &BuildOptions {
             mode: BuildMode::Verify,
             contest: Some("tight-contest".to_owned()),
-            cache_dir: Some(tmp.path().join("cache")),
+            cache_dir: Some(shared_test_cache_dir()),
             ..Default::default()
         },
         None,
@@ -2655,7 +2664,7 @@ int main() {
         &BuildOptions {
             mode: BuildMode::Verify,
             contest: Some("normal-contest".to_owned()),
-            cache_dir: Some(tmp.path().join("cache")),
+            cache_dir: Some(shared_test_cache_dir()),
             ..Default::default()
         },
         None,
@@ -2738,7 +2747,7 @@ memory = "512MB"
     )
     .unwrap();
 
-    let cache = tmp.path().join("cache");
+    let cache = shared_test_cache_dir();
     for slug in ["plain-prob", "override-prob"] {
         let rep = build_package(
             &ws,

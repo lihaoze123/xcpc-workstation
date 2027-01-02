@@ -1556,6 +1556,15 @@ mod tests {
 
     use super::*;
 
+    fn shared_test_cache_dir() -> PathBuf {
+        let dir = std::env::var_os("XCPC_CACHE_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("xcpc-judge-test-cache"));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
     fn read_zip_entries(path: &Path) -> BTreeMap<String, Vec<u8>> {
         let file = File::open(path).expect("open output zip");
         let mut archive = ZipArchive::new(file).expect("read output zip");
@@ -1913,7 +1922,7 @@ int main(int argc, char* argv[]) {
         // Build & strictly verify all three problems.
         let build_opts = BuildOptions {
             mode: BuildMode::Verify,
-            cache_dir: Some(tmp.path().join("cache")),
+            cache_dir: Some(shared_test_cache_dir()),
             ..Default::default()
         };
         for slug in [inter_slug, chk_slug, grader_slug] {
@@ -2248,7 +2257,7 @@ int main(int argc, char* argv[]) {
             slug,
             &BuildOptions {
                 mode: BuildMode::Verify,
-                cache_dir: Some(tmp.path().join("cache")),
+                cache_dir: Some(shared_test_cache_dir()),
                 ..Default::default()
             },
             None,
@@ -2595,7 +2604,7 @@ int main(int argc, char* argv[]) {
 
         let build_opts = BuildOptions {
             mode: BuildMode::Verify,
-            cache_dir: Some(tmp.path().join("cache")),
+            cache_dir: Some(shared_test_cache_dir()),
             ..Default::default()
         };
         for slug in [inter_slug, chk_slug] {
@@ -2781,7 +2790,7 @@ int main(int argc, char* argv[]) {
                 &BuildOptions {
                     mode: BuildMode::Verify,
                     contest: Some(contest_id.to_owned()),
-                    cache_dir: Some(tmp.path().join("cache")),
+                    cache_dir: Some(shared_test_cache_dir()),
                     ..Default::default()
                 },
                 None,
@@ -2906,7 +2915,7 @@ int main(int argc, char* argv[]) {
             slug,
             &BuildOptions {
                 mode: BuildMode::Verify,
-                cache_dir: Some(tmp.path().join("cache")),
+                cache_dir: Some(shared_test_cache_dir()),
                 ..Default::default()
             },
             None,
@@ -2980,7 +2989,7 @@ int main(int argc, char* argv[]) {
             &BuildOptions {
                 mode: BuildMode::Verify,
                 contest: Some(cid.to_owned()),
-                cache_dir: Some(tmp.path().join("cache")),
+                cache_dir: Some(shared_test_cache_dir()),
                 ..Default::default()
             },
             None,
