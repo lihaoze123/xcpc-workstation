@@ -417,8 +417,13 @@ pub fn compute_standings(data: &BoardContestData, opts: &StandingsOptions<'_>) -
 
     if has_medals {
         for (i, score) in real_scores.iter().enumerate() {
-            let Some(rank) = official_ranks[i] else {
-                continue;
+            let rank = if official_teams > 0 {
+                let Some(rank) = official_ranks[i] else {
+                    continue;
+                };
+                rank
+            } else {
+                real_ranks[i]
             };
             let medal = if score.solved == 0 {
                 BoardMedal::Honorable

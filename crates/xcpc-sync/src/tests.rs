@@ -82,7 +82,7 @@ fn progression_workspace_key_and_clock_helpers() {
     let dir = TempDir::new().unwrap();
     xcpc_storage::init_workspace(dir.path()).unwrap();
     let ws = xcpc_storage::Workspace::open(dir.path(), false).unwrap();
-    let expected = std::fs::canonicalize(ws.root())
+    let expected = xcpc_storage::canonicalize_clean(ws.root())
         .unwrap()
         .to_string_lossy()
         .into_owned();

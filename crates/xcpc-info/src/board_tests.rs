@@ -2474,6 +2474,41 @@ fn virtual_official_rank_and_medals_exclude_unofficial_teams() {
     assert_eq!(fallback_vr.rank, Some(3));
     assert_eq!(fallback_vr.official_rank, Some(3));
     assert_eq!(fallback_vr.medal, Some(BoardMedal::Bronze));
+
+    // Real teams receive fallback medals while preserving official_rank: None and is_unofficial: true.
+    assert_eq!(fallback.rows.len(), 2);
+    assert_eq!(fallback.rows[0].team_id, "u1");
+    assert_eq!(fallback.rows[0].official_rank, None);
+    assert!(fallback.rows[0].is_unofficial);
+    assert_eq!(fallback.rows[0].medal, Some(BoardMedal::Gold));
+    assert_eq!(fallback.rows[1].team_id, "u2");
+    assert_eq!(fallback.rows[1].official_rank, None);
+    assert!(fallback.rows[1].is_unofficial);
+    assert_eq!(fallback.rows[1].medal, Some(BoardMedal::Silver));
+
+    let gold_line = fallback
+        .medal_lines
+        .gold
+        .as_ref()
+        .expect("fallback gold line");
+    assert_eq!(gold_line.cutoff_rank, 1);
+    assert_eq!(gold_line.solved, 4);
+    let silver_line = fallback
+        .medal_lines
+        .silver
+        .as_ref()
+        .expect("fallback silver line");
+    assert_eq!(silver_line.cutoff_rank, 2);
+    assert_eq!(silver_line.solved, 3);
+    assert!(fallback.medal_lines.bronze.is_none());
+
+    let fallback_next = fallback
+        .virtual_next_medal
+        .as_ref()
+        .expect("fallback next medal delta to Silver");
+    assert_eq!(fallback_next.target_medal, BoardMedal::Silver);
+    assert_eq!(fallback_next.solved_gap, 1);
+    assert_eq!(fallback_next.penalty_gap_minutes, -10);
 }
 
 #[test]
@@ -2822,15 +2857,30 @@ fn clics_hidden_and_observer_groups_mark_teams_unofficial() {
     )
     .expect("parse clics contest");
 
-    // Verify group_ids were resolved to group names and unofficial tags were applied.
+    // Verify meta.groups maps canonical group IDs to display labels, team.groups stores canonical
+    // group IDs, and unofficial tags were applied.
+    assert_eq!(
+        data.meta.groups.get("g_off").map(String::as_str),
+        Some("Participants")
+    );
+    assert_eq!(
+        data.meta.groups.get("g_obs").map(String::as_str),
+        Some("Observers")
+    );
+    assert_eq!(
+        data.meta.groups.get("g_hid").map(String::as_str),
+        Some("System")
+    );
+
     let by_id: HashMap<&str, &BoardTeam> =
         data.teams.iter().map(|t| (t.team_id.as_str(), t)).collect();
-    assert!(by_id["t_obs"].groups.iter().any(|g| g == "Observers"));
+    assert!(by_id["t_obs"].groups.iter().any(|g| g == "g_obs"));
     assert!(by_id["t_obs"].groups.iter().any(|g| g == "unofficial"));
-    assert!(by_id["t_hid_grp"].groups.iter().any(|g| g == "System"));
+    assert!(by_id["t_hid_grp"].groups.iter().any(|g| g == "g_hid"));
     assert!(by_id["t_hid_grp"].groups.iter().any(|g| g == "unofficial"));
+    assert!(by_id["t_hid_team"].groups.iter().any(|g| g == "g_off"));
     assert!(by_id["t_hid_team"].groups.iter().any(|g| g == "unofficial"));
-    assert!(by_id["t_off"].groups.iter().any(|g| g == "Participants"));
+    assert!(by_id["t_off"].groups.iter().any(|g| g == "g_off"));
     assert!(!by_id["t_off"].groups.iter().any(|g| g == "unofficial"));
 
     let standings = compute_standings(&data, &StandingsOptions::default());
@@ -2843,6 +2893,35 @@ fn clics_hidden_and_observer_groups_mark_teams_unofficial() {
     assert_eq!(row_by_id["t_hid_grp"].official_rank, None);
     assert_eq!(row_by_id["t_hid_team"].official_rank, None);
     assert_eq!(row_by_id["t_off"].official_rank, Some(1));
+
+    // Filtering by canonical CLICS group IDs from meta.groups returns matching teams.
+    let g_off_standings = compute_standings(
+        &data,
+        &StandingsOptions {
+            group_filter: Some("g_off"),
+            ..Default::default()
+        },
+    );
+    let g_off_ids: Vec<&str> = g_off_standings
+        .rows
+        .iter()
+        .map(|r| r.team_id.as_str())
+        .collect();
+    assert_eq!(g_off_ids, vec!["t_hid_team", "t_off"]);
+
+    let g_obs_standings = compute_standings(
+        &data,
+        &StandingsOptions {
+            group_filter: Some("g_obs"),
+            ..Default::default()
+        },
+    );
+    let g_obs_ids: Vec<&str> = g_obs_standings
+        .rows
+        .iter()
+        .map(|r| r.team_id.as_str())
+        .collect();
+    assert_eq!(g_obs_ids, vec!["t_obs"]);
 }
 
 #[test]

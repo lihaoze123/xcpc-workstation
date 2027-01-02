@@ -924,8 +924,23 @@ fn grader_crud_and_path_traversal_rejection() {
 
     let renamed = rename_grader_header(&ws, "crud-g", "grader/extra.hpp", "util.h").unwrap();
     assert_eq!(renamed, "grader/util.h");
-    assert!(delete_package_source(&ws, "crud-g", "grader/util.h").unwrap());
-    assert!(!delete_package_source(&ws, "crud-g", "grader/util.h").unwrap());
+
+    // Case-only rename must succeed via two-step temporary sibling rename.
+    let case_renamed = rename_grader_header(&ws, "crud-g", "grader/util.h", "Util.h").unwrap();
+    assert_eq!(case_renamed, "grader/Util.h");
+    assert!(
+        read_package_source(&ws, "crud-g", "grader/Util.h")
+            .unwrap()
+            .contains("helper")
+    );
+
+    // Colliding with a distinct existing header must still fail.
+    write_package_source(&ws, "crud-g", "grader/other.h", "#pragma once\n").unwrap();
+    assert!(rename_grader_header(&ws, "crud-g", "grader/Util.h", "other.h").is_err());
+    assert!(delete_package_source(&ws, "crud-g", "grader/other.h").unwrap());
+
+    assert!(delete_package_source(&ws, "crud-g", "grader/Util.h").unwrap());
+    assert!(!delete_package_source(&ws, "crud-g", "grader/Util.h").unwrap());
 
     // Strict path validation rejects traversal and disallowed extensions.
     for bad in [

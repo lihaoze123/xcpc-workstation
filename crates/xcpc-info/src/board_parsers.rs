@@ -1974,22 +1974,17 @@ fn assemble_clics_contest(
             let mut is_unofficial = t.hidden == Some(true);
             for gid in t.group_ids {
                 if let Some((label, hidden)) = group_info.get(&gid) {
-                    if *hidden || is_clics_unofficial_group_name(label) {
-                        is_unofficial = true;
-                    }
-                    if !resolved_groups
-                        .iter()
-                        .any(|g| g.eq_ignore_ascii_case(label))
+                    if *hidden
+                        || is_clics_unofficial_group_name(label)
+                        || is_clics_unofficial_group_name(&gid)
                     {
-                        resolved_groups.push(label.clone());
-                    }
-                } else {
-                    if is_clics_unofficial_group_name(&gid) {
                         is_unofficial = true;
                     }
-                    if !resolved_groups.iter().any(|g| g.eq_ignore_ascii_case(&gid)) {
-                        resolved_groups.push(gid);
-                    }
+                } else if is_clics_unofficial_group_name(&gid) {
+                    is_unofficial = true;
+                }
+                if !resolved_groups.iter().any(|g| g.eq_ignore_ascii_case(&gid)) {
+                    resolved_groups.push(gid);
                 }
             }
             if is_unofficial {

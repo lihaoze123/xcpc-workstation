@@ -7,11 +7,10 @@
 //! - Strict write prohibition on `frozen = true` or `archived = true` contests (`contests/<id>/`)
 //!   and TRDs (`trds/<id>/`)
 
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use thiserror::Error;
-use xcpc_storage::{canonicalize_clean, resolve_confined_path};
+use xcpc_storage::{canonicalize_clean, check_workspace_entity_writable, resolve_confined_path};
 
 /// Sandbox configuration for the primitive tools.
 #[derive(Debug, Clone, Default)]
@@ -240,10 +239,9 @@ fn resolve_relative_in_root(
 fn check_write_guards(resolved: &ResolvedPath) -> Result<(), SandboxError> {
     // 1. Strictly forbid writing anywhere inside `.git/` (resolved.abs_path & resolved.rel_path
     // are already canonicalized up to the deepest existing ancestor).
-    if Path::new(&resolved.rel_path)
-        .components()
-        .any(|c| matches!(c, Component::Normal(part) if part == ".git"))
-    {
+    if Path::new(&resolved.rel_path).components().any(|c| {
+        matches!(c, Component::Normal(part) if part.to_string_lossy().eq_ignore_ascii_case(".git"))
+    }) {
         return Err(SandboxError::GitWriteForbidden(resolved.rel_path.clone()));
     }
 
@@ -251,75 +249,27 @@ fn check_write_guards(resolved: &ResolvedPath) -> Result<(), SandboxError> {
         return Ok(());
     }
 
-    // 2. Forbid writing inside frozen or archived contests (`contests/<id>/...`).
-    check_frozen_or_archived_entity(
-        &resolved.root,
-        &resolved.abs_path,
-        "contests",
-        "contest.toml",
-        SandboxError::ContestFrozen,
-        SandboxError::ContestArchived,
+    // 2. Forbid writing inside frozen or archived contests (`contests/<id>/...`)
+    // and TRDs (`trds/<id>/...`).
+    check_workspace_entity_writable(&resolved.root, &resolved.abs_path).map_err(
+        |err| match err {
+            xcpc_storage::Error::Frozen(id) => SandboxError::ContestFrozen(id),
+            xcpc_storage::Error::Archived(id) => SandboxError::ContestArchived(id),
+            xcpc_storage::Error::TrdFrozen(id) => SandboxError::TrdFrozen(id),
+            xcpc_storage::Error::TrdArchived(id) => SandboxError::TrdArchived(id),
+            xcpc_storage::Error::PathEscape(path) => SandboxError::PathEscape(path),
+            xcpc_storage::Error::Io { path, source } => SandboxError::Io { path, source },
+            _ => SandboxError::PathEscape(resolved.rel_path.clone()),
+        },
     )?;
 
-    // 3. Forbid writing inside frozen or archived TRDs (`trds/<id>/...`).
-    check_frozen_or_archived_entity(
-        &resolved.root,
-        &resolved.abs_path,
-        "trds",
-        "trd.toml",
-        SandboxError::TrdFrozen,
-        SandboxError::TrdArchived,
-    )?;
-
-    Ok(())
-}
-
-fn check_frozen_or_archived_entity(
-    workspace_root: &Path,
-    abs_path: &Path,
-    collection_dir: &str,
-    manifest_name: &str,
-    frozen_err: impl FnOnce(String) -> SandboxError,
-    archived_err: impl FnOnce(String) -> SandboxError,
-) -> Result<(), SandboxError> {
-    let base = workspace_root.join(collection_dir);
-    let Ok(inside) = abs_path.strip_prefix(&base) else {
-        return Ok(());
-    };
-    let Some(Component::Normal(id_os)) = inside.components().next() else {
-        return Ok(());
-    };
-    let id = id_os.to_string_lossy().into_owned();
-    let manifest_path = base.join(&id).join(manifest_name);
-    if !manifest_path.is_file() {
-        return Ok(());
-    }
-    let Ok(raw) = fs::read_to_string(&manifest_path) else {
-        return Ok(());
-    };
-    let Ok(table) = raw.parse::<toml::Table>() else {
-        return Ok(());
-    };
-    let archived = table
-        .get("archived")
-        .and_then(toml::Value::as_bool)
-        .unwrap_or(false);
-    if archived {
-        return Err(archived_err(id));
-    }
-    let frozen = table
-        .get("frozen")
-        .and_then(toml::Value::as_bool)
-        .unwrap_or(false);
-    if frozen {
-        return Err(frozen_err(id));
-    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use tempfile::tempdir;
 
     #[cfg(unix)]
@@ -403,5 +353,70 @@ mod tests {
         // Valid in-workspace symlink to a writable directory remains allowed.
         let ok = sandbox.resolve_write("ok-link/new-file.txt").unwrap();
         assert_eq!(ok.rel_path, "problems/writable/new-file.txt");
+    }
+
+    #[test]
+    fn resolve_write_blocks_mixed_case_git_and_frozen_or_archived_entities() {
+        let ws = tempdir().unwrap();
+        let root = ws.path();
+
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::create_dir_all(root.join("contests/c-frozen")).unwrap();
+        fs::write(
+            root.join("contests/c-frozen/contest.toml"),
+            "name = \"Frozen\"\nfrozen = true\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("contests/c-archived")).unwrap();
+        fs::write(
+            root.join("contests/c-archived/contest.toml"),
+            "name = \"Archived\"\narchived = true\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("trds/t-frozen")).unwrap();
+        fs::write(
+            root.join("trds/t-frozen/trd.toml"),
+            "title = \"Frozen TRD\"\nfrozen = true\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("trds/t-archived")).unwrap();
+        fs::write(
+            root.join("trds/t-archived/trd.toml"),
+            "title = \"Archived TRD\"\narchived = true\n",
+        )
+        .unwrap();
+
+        let sandbox = SandboxConfig {
+            workspace_root: Some(root.to_path_buf()),
+            practice_root: None,
+            vision_enabled: false,
+        };
+
+        for git_path in [".GIT/config", ".Git/hooks/pre-commit", "sub/.GIT/HEAD"] {
+            assert!(
+                matches!(
+                    sandbox.resolve_write(git_path),
+                    Err(SandboxError::GitWriteForbidden(_))
+                ),
+                "expected GitWriteForbidden for {git_path}"
+            );
+        }
+
+        assert!(matches!(
+            sandbox.resolve_write("Contests/C-FROZEN/sub/new.txt"),
+            Err(SandboxError::ContestFrozen(ref id)) if id == "c-frozen"
+        ));
+        assert!(matches!(
+            sandbox.resolve_write("CONTESTS/C-ARCHIVED/new.txt"),
+            Err(SandboxError::ContestArchived(ref id)) if id == "c-archived"
+        ));
+        assert!(matches!(
+            sandbox.resolve_write("TRDS/T-FROZEN/new.typ"),
+            Err(SandboxError::TrdFrozen(ref id)) if id == "t-frozen"
+        ));
+        assert!(matches!(
+            sandbox.resolve_write("Trds/T-ARCHIVED/new.typ"),
+            Err(SandboxError::TrdArchived(ref id)) if id == "t-archived"
+        ));
     }
 }
