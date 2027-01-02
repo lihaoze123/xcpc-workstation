@@ -42,7 +42,7 @@ my-template/
 
 ## 2. Complete Runnable Example
 
-The two files below, paired with `assets/badge.svg`, pass `xcpc plugin check` and `xcpc build` out of the box.
+The two files below, paired with `assets/badge.svg`, pass `xcpc plugin check` and `xcpc build` directly.
 
 ### `manifest.toml`
 
@@ -164,6 +164,8 @@ description = "Starter statement template with declarative schema and bundled as
 ---
 
 ## 3. Field Reference
+
+This section documents `manifest.toml` fields, the `#let schema` option contract, and the `doc` dictionary passed to `#let render(doc)`.
 
 ### 3.1 `manifest.toml` Fields & Package Limits
 
@@ -363,6 +365,8 @@ Frozen contests and TRDs therefore remain 100% reproducible offline even if the 
 ---
 
 ## 5. Local Development, Verification & Common Errors
+
+Before packaging a template plugin for distribution, validate, link, and build it against a real workspace, and use the error table below to diagnose compilation or limit failures.
 
 ### 5.1 Check, Link, Build & Pack
 

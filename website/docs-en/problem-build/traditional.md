@@ -181,12 +181,9 @@ xcpc package build a-plus-b --sanitize
 xcpc package build a-plus-b --sanitize --tests 1,2,max --solutions std,alt_ac
 ```
 
-Isolation and limit-relaxation behavior in sanitizer mode:
+Sanitizer builds compile with `-O1 -std=c++<ver> -fsanitize=address,undefined -fno-omit-frame-pointer -g -fno-sanitize-recover=undefined`. Executables are cached separately in `~/.cache/xcpc/sanitize/bin/` and reports are written to `build/problems/<slug>/sanitizer-report.json`, so normal `report.json`, `verified_report.json`, and `samples/` are **never** overwritten.
 
-- **Compiler flags**: `-O1 -std=c++<ver> -fsanitize=address,undefined -fno-omit-frame-pointer -g -fno-sanitize-recover=undefined`.
-- **Cache and report isolation**: Executables are cached in `~/.cache/xcpc/sanitize/bin/` and reports are written to `build/problems/<slug>/sanitizer-report.json`. Normal `report.json`, `verified_report.json`, and `samples/` are **never** overwritten.
-- **Relaxed limits**: Time limit is relaxed to $\max(5 \times \text{TL}, 5000\text{ms})$, and virtual memory (`RLIMIT_AS`) and RSS MLE enforcement are disabled to avoid false positives from ASan shadow memory and instrumentation overhead.
-- **Structured diagnostics**: Automatically extracts `AddressSanitizer` / `UndefinedBehaviorSanitizer` summaries and key stack frames from stderr.
+At runtime, the time limit is relaxed to $\max(5 \times \text{TL}, 5000\text{ms})$ and virtual memory (`RLIMIT_AS`) and RSS MLE enforcement are disabled to avoid false positives from ASan shadow memory and instrumentation overhead. The engine also extracts `AddressSanitizer` / `UndefinedBehaviorSanitizer` summaries and key stack frames automatically from stderr.
 
 ## External Tester Trial Runs and Adoption
 

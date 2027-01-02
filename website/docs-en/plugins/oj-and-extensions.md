@@ -16,6 +16,8 @@ Scaffold a minimal directory with `xcpc plugin init ./my-oj --kind oj` (or add `
 
 ### Complete Runnable Example
 
+The `manifest.toml` and `index.js` below form a minimal `oj_source` plugin that can be checked, tested, and linked directly.
+
 #### `manifest.toml`
 
 An `oj_source` plugin must explicitly whitelist allowed HTTPS hosts under `[permissions].domains` (`*` is forbidden). If the platform API requires an API token, also declare the `credentials` capability and `[[credentials]]` fields so secrets are stored in the OS credential store:
@@ -213,16 +215,17 @@ module.exports = {
 
 ### Native Difficulty, Rating Scales & Platform Metadata (`[difficulty]` / `[rating]` / `[oj]`)
 
-Starting with `@xcpc-workstation/plugin-sdk` `v0.4.0`, the host no longer converts difficulty across platforms (`normalizeRating`); native difficulty is shown as a reference only, and users rate problem difficulty themselves (five levels, 1–5):
+Starting with `@xcpc-workstation/plugin-sdk` `v0.4.0`, the host no longer converts difficulty across platforms (`normalizeRating`); native difficulty is shown as a reference only, and users rate problem difficulty themselves (five levels, 1–5).
 
-- **`[difficulty]` (problem difficulty scale)**: Supports `kind = "rating"` (continuous numeric thresholds with strictly ascending `min`, fields `{ min, label, label_en?, color }`) and `kind = "tiers"` (discrete integer tiers matched by `value == raw_rating`, fields `{ value, label, label_en?, color }`). The host uses it only to show native difficulty labels and colors on submissions, sheet items, and similar places.
-- **`[rating]` (account/contest rating scale, optional)**: Uses `tiers = [{ min, label, label_en?, color }]`. When omitted and `[difficulty].kind == "rating"`, the host automatically reuses `[difficulty]`.
-- **`[oj]` (platform UX metadata, optional)**:
-  - `handle_placeholder` / `handle_placeholder_en`: Placeholder text for the account handle input field;
-  - `short_name`: Optional short platform label (e.g. `"QOJ"`) used in training dashboards, filter pills, and chart tabs (falls back to manifest `name`).
-  - `slug_prefix`: Short slug prefix (`1..=16` lowercase ASCII letters, digits, or `-`) used when generating suggested problem IDs from URLs (falls back to plugin ID when omitted).
-  - `[oj.web_login]` (optional): Declares desktop WebView sign-in (`login_url`, optional `origin`, `check_js`, `extract_handle_js`). Once signed in, `host.session.isLoggedIn()` returns `true` and same-origin `host.http.fetch` requests without an explicit `Cookie` header are transparently proxied through the desktop WebView (preserving `HttpOnly` and session cookies); manual Cookie remains available as a CLI/advanced fallback.
-- **Never counted**: Grouping, filters, dashboard statistics, the skill tree, and achievement thresholds use only the difficulty users rate themselves (`training/difficulty.toml` and `problem.toml` `difficulty`); native difficulty is never converted or sorted on. A `priority` field left on old manifest tiers is ignored.
+`[difficulty]` defines the problem difficulty scale, supporting `kind = "rating"` (continuous numeric thresholds with strictly ascending `min`, fields `{ min, label, label_en?, color }`) and `kind = "tiers"` (discrete integer tiers matched by `value == raw_rating`, fields `{ value, label, label_en?, color }`). The host uses it only to show native difficulty labels and colors on submissions, sheet items, and similar places.
+
+`[rating]` is an optional account and contest rating scale with `tiers = [{ min, label, label_en?, color }]`. When omitted and `[difficulty].kind == "rating"`, the host automatically reuses `[difficulty]`.
+
+`[oj]` provides optional platform UX metadata: `handle_placeholder` / `handle_placeholder_en` for the handle input placeholder, `short_name` (e.g. `"QOJ"`) for training dashboards, filter pills, and chart tabs (falling back to manifest `name`), and `slug_prefix` (`1..=16` lowercase ASCII letters, digits, or `-`, falling back to plugin ID) for generating suggested problem IDs from URLs.
+
+For platforms that require browser cookies or anti-bot checks, `[oj.web_login]` optionally declares desktop WebView sign-in (`login_url`, optional `origin`, `check_js`, `extract_handle_js`). Once signed in, `host.session.isLoggedIn()` returns `true` and same-origin `host.http.fetch` requests without an explicit `Cookie` header are transparently proxied through the desktop WebView (preserving `HttpOnly` and session cookies); manual Cookie remains available as a CLI or advanced fallback.
+
+Native difficulty is never counted in statistics: grouping, filters, dashboard metrics, the skill tree, and achievement thresholds use only the difficulty users rate themselves (`training/difficulty.toml` and `problem.toml` `difficulty`), without converting or sorting on native difficulty. A `priority` field left on old manifest tiers is ignored.
 
 ### `oj_source` Hook Contract Reference
 
@@ -353,11 +356,11 @@ extension = "zip"
 
 Export `exportPackage(ctx, exporterId?)` (`ctx: ExportContext` includes `kind: "problem" | "contest"`, `id`, `title`, `metadata`, `statement_md?`, `editorial_md?`, `samples?`, `pdf_base64?`, `problems?`), returning an `ExportOutput` (`{ files: [{ path, text?, content_base64? }], summary? }`):
 
-When exporting a contest (`kind: "contest"`), `ExportContext` is assembled with these rules:
+When exporting a contest (`kind: "contest"`), top-level `title` is set to `contest.meta.name`, `metadata` holds the serialized `contest.meta`, and `problems` contains the ordered child `ExportContext` entries. Top-level `statement_md`, `editorial_md`, and `samples` are omitted.
 
-- **Top-level fields**: `title` is set to `contest.meta.name`, `metadata` holds the serialized `contest.meta`, and `problems` contains the ordered child `ExportContext` entries. Top-level `statement_md`, `editorial_md`, and `samples` are omitted.
-- **Frozen snapshot isolation and overrides**: Frozen contests load child problems from `contests/<id>/snapshot/`, isolated from later library edits. Each child entry's `metadata` and `title` already have contest-level overrides applied (`title`, `limits`, and per-template `template_options`), and `statement_md` selects the statement matching `contest.meta.language`, falling back to untagged `statement.md` and then the first available statement.
-- **`pdf_base64` population**: Child problem entries leave `pdf_base64` unset. For desktop exports, top-level `pdf_base64` reads the cached PDF at `contests/<id>/snapshot/<id>.pdf` for frozen contests (without falling back to `build/<id>.pdf`) or `build/<id>.pdf` otherwise. For CLI exports (`xcpc export <plugin>:<exporter>`), `pdf_base64` is live-compiled only when `--with-pdf` is passed and omitted otherwise.
+Frozen contests load child problems from `contests/<id>/snapshot/`, isolated from later library edits. Each child entry's `metadata` and `title` already have contest-level overrides applied (`title`, `limits`, and per-template `template_options`), and `statement_md` selects the statement matching `contest.meta.language`, falling back to untagged `statement.md` and then the first available statement.
+
+Child problem entries leave `pdf_base64` unset. For desktop exports, top-level `pdf_base64` reads the cached PDF at `contests/<id>/snapshot/<id>.pdf` for frozen contests (without falling back to `build/<id>.pdf`) or `build/<id>.pdf` otherwise. For CLI exports (`xcpc export <plugin>:<exporter>`), `pdf_base64` is live-compiled only when `--with-pdf` is passed and omitted otherwise.
 
 ```js
 function exportPackage(ctx) {
@@ -377,6 +380,8 @@ module.exports = { exportPackage };
 ---
 
 ## 3. Workspace Access & Host Utility APIs
+
+Beyond extension hooks, plugins can request scoped workspace read/write permissions and call built-in host utilities for rendering, archiving, hashing, and HTML parsing.
 
 ### Workspace Read/Write (`workspace_read` / `workspace_write`)
 
@@ -673,10 +678,11 @@ license_url = "https://creativecommons.org/licenses/by-sa/4.0/"
 
 ### Validation Guardrails & Licensing
 
-- **64 MiB Size Cap & Media Split**: Each pack directory or `.kpack.tar.zst` archive is capped at **64 MiB** (`pack.toml` is capped at 2 MiB). Running `xcpc info wiki pack-build <source-dir> --out <dir>` automatically splits large bitmaps into a companion `*-media.kpack.tar.zst` pack when over limit and generates SHA-256 checksums.
-- **Read-Only Metadata & Path Isolation**: Forbidden script, template override, network permission, or remote fetch keys in `pack.toml` are rejected; all paths enforce traversal and symlink isolation.
-- **CC BY-SA 4.0 TASL Attribution**: CC BY-SA 4.0 packs must include all four `[attribution]` fields (`title`, `author`, `source`, `license_url`) and a `LICENSE` file.
-- **Attribution & License Checks**: CC BY-SA 4.0 and NonCommercial (`CC-BY-NC-SA-4.0`, etc.) packs must provide complete TASL attribution in `pack.toml` and include a `LICENSE` file.
+Each pack directory or `.kpack.tar.zst` archive is capped at **64 MiB** (`pack.toml` is capped at 2 MiB). Running `xcpc info wiki pack-build <source-dir> --out <dir>` automatically splits large bitmaps into a companion `*-media.kpack.tar.zst` pack when over limit and generates SHA-256 checksums.
+
+`pack.toml` accepts read-only metadata only; script, template override, network permission, and remote fetch keys are rejected, and all paths enforce traversal and symlink isolation.
+
+CC BY-SA 4.0 and NonCommercial (`CC-BY-NC-SA-4.0`, etc.) packs must include all four TASL `[attribution]` fields (`title`, `author`, `source`, `license_url`) in `pack.toml` along with a `LICENSE` file.
 
 ---
 

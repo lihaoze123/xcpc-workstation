@@ -49,16 +49,15 @@ title: 三源自动验证
     adapter = "verify_conv.cpp"
     ```
 
-    - **轻量按需拉取与全局缓存**：首次验证时，仅拉取该题的 `info.toml`、`checker.cpp`、`sol/correct.cpp`、`gen/` 与 `common/`，缓存至 `~/.cache/xcpc/library-checker/<problem>/`（受 `XCPC_CACHE_DIR` 覆盖），随后在本地使用原生编译器生成测试数据并复用缓存，后续验证完全离线零网络开销。
-    - **标准限制**：时间限制取自题目 `info.toml` 的 `timelimit`，内存限制采用 Library Checker 标准的 `1024 MiB`。
+    首次验证时仅按需拉取该题的 `info.toml`、`checker.cpp`、`sol/correct.cpp`、`gen/` 与 `common/`，缓存至 `~/.cache/xcpc/library-checker/<problem>/`（受 `XCPC_CACHE_DIR` 覆盖），随后在本地使用原生编译器生成测试数据并复用缓存，后续验证完全离线零网络开销。时间限制取自题目 `info.toml` 的 `timelimit`，内存限制采用 Library Checker 标准的 `1024 MiB`。
 
 ## Library Checker 镜像、本地仓库与离线降级
 
 为适应国内网络环境与无网/弱网赛前备战场景，Library Checker 题源解析遵循严格的优先级顺序：
 
-1. **本地缓存命中**：若 `~/.cache/xcpc/library-checker/<problem>/` 下已存在 `info.toml`、`checker.cpp` 与 `sol/correct.cpp`，直接离线复用，不发起任何网络请求。
-2. **本地 Git 仓库**：若配置了本地 `library-checker-problems` 克隆路径（在 **「设置 → 扩展」** 的 Library Checker 题源中配置本地克隆目录，或设置环境变量 `XCPC_LC_REPO`），直接从本地仓库拷贝题源到缓存目录。
-3. **远程 HTTP 拉取（支持镜像）**：从 GitHub Raw 拉取；可通过设置中的「镜像前缀」或环境变量 `XCPC_LC_MIRROR` 指定镜像前缀（例如 `https://ghproxy.net/https://raw.githubusercontent.com`）。
+1. 优先复用本地缓存：若 `~/.cache/xcpc/library-checker/<problem>/` 下已存在 `info.toml`、`checker.cpp` 与 `sol/correct.cpp`，直接离线复用，不发起任何网络请求。
+2. 其次读取本地 Git 仓库：若配置了本地 `library-checker-problems` 克隆路径（在 **「设置 → 扩展」** 的 Library Checker 题源中配置本地克隆目录，或设置环境变量 `XCPC_LC_REPO`），直接从本地仓库拷贝题源到缓存目录。
+3. 最后回退到远程 HTTP 拉取：从 GitHub Raw 拉取，可通过设置中的「镜像前缀」或环境变量 `XCPC_LC_MIRROR` 指定镜像前缀（例如 `https://ghproxy.net/https://raw.githubusercontent.com`）。
 
 !!! note "离线安全降级（不误杀已验证状态）"
     若在离线或网络异常环境下触发包含 `library_checker` 的验证，且本地尚未缓存该题，该项验证会返回 `UNAVAILABLE` 而非判定为 `failed`。系统**绝不会**因为网络不可达而将原本已 `passed` 的模板降级为 `failed`：若内容哈希未变，保留原 `passed` 状态与磁盘缓存；若代码已修改，则保持 `stale`。
@@ -81,12 +80,10 @@ title: 三源自动验证
 
 读取状态时无需编译或执行任何代码，系统静态比对当前 `content_hash` 与 `.xcpc/snippet-verify/<slug>.json` 中记录的哈希，并校验报告中持久化的本地 `#include` 头文件清单 `compiled_deps`，即时得出四种状态；当引用的本地头文件或当前编译器发生变化时，未传入 `--force` 的已缓存 `passed` 或 `failed` 报告都会转为 `stale`：
 
-| 状态 | 含义 |
-| :--- | :--- |
-| `passed` | 所有 `[[verify]]` 项全部通过，当前 `content_hash` 与缓存一致，且 `compiled_deps` 记录的本地头文件未发生变更 |
-| `stale` | 曾有 `passed` 或 `failed` 验证记录，但自身代码、任意上游依赖、引用的本地头文件、验证脚本、关联题目数据或当前 C++ 编译器已发生变更 |
-| `failed` | 当前内容哈希对应的最近一次验证存在失败项（`WA` / `TLE` / `MLE` / `RE` / `CE` / `JE`） |
-| `unverified` | 从未运行过验证，或未声明任何 `[[verify]]` 条目 |
+- `passed`：所有 `[[verify]]` 项全部通过，当前 `content_hash` 与缓存一致，且 `compiled_deps` 记录的本地头文件未发生变更。
+- `stale`：曾有 `passed` 或 `failed` 验证记录，但自身代码、任意上游依赖、引用的本地头文件、验证脚本、关联题目数据或当前 C++ 编译器已发生变更。
+- `failed`：当前内容哈希对应的最近一次验证存在失败项（`WA` / `TLE` / `MLE` / `RE` / `CE` / `JE`）。
+- `unverified`：从未运行过验证，或未声明任何 `[[verify]]` 条目。
 
 !!! tip "上游修改的自动过期传播"
     假设 `ntt` 依赖 `modint`。一旦你修改了 `snippets/modint/code.hpp`，即使未触碰 `ntt` 的任何文件，`ntt` 的 `content_hash` 也会立即变化，其状态会自动变为 `stale`，提醒你重新回归验证。

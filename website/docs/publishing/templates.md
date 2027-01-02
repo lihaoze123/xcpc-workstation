@@ -6,20 +6,18 @@ XCPC Workstation 的所有出版模板都是工作区、比赛或手册目录中
 
 ## 三套内置题面模板对比
 
-| 模板 ID | 定位与风格 | 核心版式特征 | 典型模板参数（`#let schema`） |
-| :--- | :--- | :--- | :--- |
-| **`olymp-classic`** | XCPC / ICPC 经典风格（默认） | 严格对齐 `lihaoze123/polygon-chinese-template`（`olymp.sty` + `ctexart` 12pt）：A4 纵向、左对齐题头与两列限值表、横线页眉与 `Page X of Y` 页脚、双栏样例表（超长样例自动跨页重复表头）、带封面与试题列表页、A4 无装饰题解册。 | `cover`、`logo`、`show-metadata`、`blank-pages`、`body-size`、`margin-x`、`margin-y`、`cjk-body-font`、`cjk-heading-font`；单题 `show-metadata`、`sample-layout`（双栏/宽版）。 |
-| **`cnoi-classic`** | CCF CSP-J/S 与 NOI 官方风格 | 2.4cm 页边距、带源程序文件名表/编译选项表/注意事项的官方封面、`【章节】` 标题、中文加粗着重号、带行号蓝色描边样例框、三线表数据范围、`第 N 页 共 M 页` 页脚。 | `cover`、`logo`、`compile-opts`、`show-submit-table`、`show-compile-table`、`notices`、`sample-border-color`、`sample-line-numbers`、`dotted-emphasis`、`blank-pages`；单题 `prob-type`、`source-file`。 |
-| **`minimal`** | 极简空白起点模板 | 约 90 行精简源码，保留最小页面、字体与题目循环骨架，便于从零编写学校或组织专属版式。 | `body-size`、`margin`、`show-cover`。 |
+`olymp-classic` 是默认的 XCPC / ICPC 经典风格，严格对齐 `lihaoze123/polygon-chinese-template`（`olymp.sty` + `ctexart` 12pt）：A4 纵向、左对齐题头与两列限值表、横线页眉与 `Page X of Y` 页脚、双栏样例表（超长样例自动跨页重复表头）、带封面与试题列表页，以及 A4 无装饰题解册。典型参数包括 `cover`、`logo`、`show-metadata`、`blank-pages`、`body-size`、`margin-x`、`margin-y`、`cjk-body-font`、`cjk-heading-font`，以及单题级 `show-metadata` 与 `sample-layout`（双栏或宽版）。
+
+`cnoi-classic` 面向 CCF CSP-J/S 与 NOI 官方风格：2.4cm 页边距、带源程序文件名表/编译选项表/注意事项的官方封面、`【章节】` 标题、中文加粗着重号、带行号蓝色描边样例框、三线表数据范围与 `第 N 页 共 M 页` 页脚。典型参数包括 `cover`、`logo`、`compile-opts`、`show-submit-table`、`show-compile-table`、`notices`、`sample-border-color`、`sample-line-numbers`、`dotted-emphasis`、`blank-pages`，以及单题级 `prob-type` 与 `source-file`。
+
+`minimal` 是约 90 行的极简空白起点模板，保留最小页面、字体与题目循环骨架，便于从零编写学校或组织专属版式，提供 `body-size`、`margin` 与 `show-cover` 等基础参数。
 
 !!! note "模板解析优先级与独立题解模板"
-    - **题面编译**：
-      1. **比赛专属模板**：`contests/<id>/template.typ` 及可选伴随目录 `contests/<id>/template/`（若存在且未通过命令行 `--template` 临时覆盖，直接生效，命名空间为 `local`）。
-      2. **配置模板**：依次读取 `contest.toml` 的 `template` → `workspace.toml` 的 `template` → 默认 `"olymp-classic"`。
-    - **独立题解模板（`editorial-template`）**：编译题解（`--editorial`）时，引擎优先读取 `contest.toml` 的 `editorial-template`，缺省读取 `workspace.toml` 的 `editorial-template`；只要配置了独立题解模板，就会覆盖比赛专属 `template.typ` 与题面 `template`（例如题面用 `olymp-classic`，题解用插件提供的幻灯片模板）。若两处均未设置，则沿用该比赛生效的题面模板。
-    - **目标路径解析**：模板标识符若以 `plugin:<plugin-id>/<template-id>` 开头，则从已启用的 `template` 插件中加载（挂载为 `/plugins/<plugin-id>/<entry>`）；否则解析为工作区内的 `templates/<name>.typ` 及可选伴随目录 `templates/<name>/`。若目标文件缺失或插件未启用，编译直接报错，不会静默回退到隐藏内置版本。
+    题面编译首先检查比赛专属模板 `contests/<id>/template.typ` 及可选伴随目录 `contests/<id>/template/`（存在且未传入命令行 `--template` 时直接生效，命名空间为 `local`）；否则依次读取 `contest.toml` 的 `template`、`workspace.toml` 的 `template`，缺省为 `"olymp-classic"`。
 
-    如需将模板连同专属字体与静态资源打包分发，请参阅 [模板插件开发](../plugins/template-plugins.md)。
+    编译题解（`--editorial`）时，引擎优先读取 `contest.toml` 的 `editorial-template`，缺省读取 `workspace.toml` 的 `editorial-template`；只要配置了独立题解模板，就会覆盖比赛专属 `template.typ` 与题面 `template`（例如题面用 `olymp-classic`，题解用插件提供的幻灯片模板）。若两处均未设置，则沿用该比赛生效的题面模板。
+
+    模板标识符若以 `plugin:<plugin-id>/<template-id>` 开头，则从已启用的 `template` 插件中加载（挂载为 `/plugins/<plugin-id>/<entry>`）；否则解析为工作区内的 `templates/<name>.typ` 及可选伴随目录 `templates/<name>/`。若目标文件缺失或插件未启用，编译直接报错，不会静默回退到隐藏内置版本。如需将模板连同专属字体与静态资源打包分发，请参阅 [模板插件开发](../plugins/template-plugins.md)。
 
 ## 声明式 `#let schema` 与单入口契约
 
@@ -65,9 +63,9 @@ XCPC Workstation 的所有出版模板都是工作区、比赛或手册目录中
 
 模板参数按**模板名分命名空间**存储（比赛专属 `contests/<id>/template.typ` 使用 `local` 命名空间），切换模板时原参数不会丢失：
 
-1. **工作区默认**：`workspace.toml` 中的 `[template-options.<template>]`
-2. **比赛级覆写**：`contest.toml` 中的 `[template-options.<template>]`（`scope: "book"`）
-3. **单题级参数**：`problem.toml` 中的 `[template-options.<template>]`，以及 `contest.toml` 中 `[[problem]]` 下的 `[problem.options.<template>]`（`scope: "problem"`）
+1. 工作区默认：`workspace.toml` 中的 `[template-options.<template>]`
+2. 比赛级覆写：`contest.toml` 中的 `[template-options.<template>]`（`scope: "book"`）
+3. 单题级参数：`problem.toml` 中的 `[template-options.<template>]`，以及 `contest.toml` 中 `[[problem]]` 下的 `[problem.options.<template>]`（`scope: "problem"`）
 
 ## `#let render(doc)` 数据结构速查
 
@@ -154,6 +152,8 @@ XCPC Workstation 的所有出版模板都是工作区、比赛或手册目录中
 
 ## `templates/preamble.typ` 与离线内置 Typst 包
 
+除独立模板文件外，工作区还支持全区共享的公共宏文件，并内置常用 Typst 绘图与演示包的离线镜像。
+
 ### 自定义公共宏（`templates/preamble.typ`）
 
 在工作区中创建 `templates/preamble.typ`（保留文件名，不会作为独立比赛模板列出），其中的定义会在所有模板与正文编译前自动注入作用域。适合存放全工作区共享的数学宏、配色常量或常用包导入：
@@ -205,7 +205,7 @@ xcpc template eject <plugin-id>/<template-id> [target-name]
 
 出版模板控制的是 **PDF 版式**，桌面客户端的配色预设、圆角与编辑器字体则由 `<dataDir>/theme.toml` 作为全局基线配置，并支持在工作区 `.xcpc/theme.toml` 中叠加工作区级覆写（随 Git 同步）。
 
-在桌面端 **「设置 → 外观」** 中可一键切换 **9 套内置浅/深双模式配色预设**；切换时会自动原子更新 `<dataDir>/theme.toml` 的顶层 `preset` 字段，并完整保留已有的 `[editor]`、`[radius]`、`[colors.*]` 手动微调项与文件注释。点击下方的 **「自定义配色…」** 可打开并编辑该文件，保存后无需重启即自动生效：
+在桌面端 **「设置 → 外观」** 中可直接切换 **9 套内置浅/深双模式配色预设**；切换时会自动原子更新 `<dataDir>/theme.toml` 的顶层 `preset` 字段，并完整保留已有的 `[editor]`、`[radius]`、`[colors.*]` 手动微调项与文件注释。点击下方的 **「自定义配色…」** 可打开并编辑该文件，保存后无需重启即自动生效：
 
 ```toml
 # <dataDir>/theme.toml（所有字段均可选）

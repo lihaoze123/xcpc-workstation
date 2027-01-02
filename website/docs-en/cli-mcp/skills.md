@@ -10,12 +10,11 @@ In addition to the underlying [MCP Server](./mcp.md) and [CLI](./cli.md), XCPC W
 
 ## Activation & Installation
 
-### 1. Desktop Built-in AI Assistant (Out of the Box)
+Use the four official Skills directly inside the desktop Built-in AI Assistant, or install them into external AI assistants with the Skills CLI.
 
-All **4 official Skills** (`xcpc-training-review`, `xcpc-trd-curator`, `xcpc-problem-creator`, and `xcpc-plugin-creator`) are built directly into the desktop [Built-in AI Assistant](./builtin-ai.md) with zero setup:
+### 1. Desktop Built-in AI Assistant
 
-- Open the right-side AI companion panel and type `/` to invoke any official Skill on demand.
-- To customize or override a built-in Skill, place a matching directory under `<workspace>/skills/<name>/SKILL.md` or `<dataDir>/skills/<name>/SKILL.md`.
+All **4 official Skills** (`xcpc-training-review`, `xcpc-trd-curator`, `xcpc-problem-creator`, and `xcpc-plugin-creator`) are built into the desktop [Built-in AI Assistant](./builtin-ai.md) with no setup required. Open the right-side AI companion panel and type `/` to invoke any official Skill. To customize or override a built-in Skill, place a matching file at `<workspace>/skills/<name>/SKILL.md` or `<dataDir>/skills/<name>/SKILL.md`.
 
 ### 2. External AI assistants
 
@@ -39,56 +38,49 @@ Run `npx skills check` in the workspace to check for updates. Back up customized
 
 ## Overview of the Four Official Skills
 
+Each Skill codifies a dedicated workflow with tool call order and verification guardrails.
+
 ### 1. `xcpc-training-review` — Post-Contest Review & Training Planning
 
-- **Scope**: Focused strictly on **post-contest review, weakness diagnosis, and knowledge crystallization** — never live-contest or practice-time coding or debugging.
-- **Core Workflow**:
-  1. **Post-Contest VP Review**: Call `info_list_vp_sessions` / `info_get_vp_detail` and `get_practice_view` to inspect submission timestamps, WA counts, stuck intervals, field solve rates, and medal-line gaps, diagnose problem ordering and penalty loss, bind VP contests or OJ problem IDs with `bind_practice` when needed, and write structured review notes to `notes/` via `write_note`.
-  2. **Weakness Diagnosis & Weekly Plan**: Combine `get_training_dashboard`, `get_training_progression`, `list_training_submissions`, and `list_upcoming_contests` to identify recurring mistakes, weak topics, and upcoming contest schedules; pair with self-rated difficulty (`set_training_difficulty`) to build weekly training plans, append targeted problems to `training/sheets/*.toml` via `add_problem_sheet_item`, and update domain proficiency via `set_domain_skill_status` as needed.
-  3. **Post-Contest Knowledge Capture**: Review upsolved problem notes via `list_notes` / `read_note` and distill reusable techniques, implementations, or formula cards into `snippets/` using `search_snippets`, `write_snippet`, and `verify_snippet`.
-- **Scope Boundary**: This Skill itself focuses on post-contest review, training planning, and knowledge curation rather than live-contest coding; when local sample runs or stress testing are needed on demand, MCP exposes `run_practice` and `stress_practice` separately.
+This Skill focuses strictly on post-contest review, weakness diagnosis, and knowledge capture rather than live-contest or practice-time coding. When local sample runs or stress testing are needed on demand, MCP exposes `run_practice` and `stress_practice` separately.
+
+For post-contest VP review, the assistant calls `info_list_vp_sessions`, `info_get_vp_detail`, and `get_practice_view` to inspect submission timestamps, WA counts, stuck intervals, field solve rates, and medal-line gaps. It diagnoses problem ordering and penalty loss, binds VP contests or OJ problem IDs with `bind_practice` when needed, and writes structured review notes to `notes/` via `write_note`.
+
+For weakness diagnosis and weekly planning, it combines `get_training_dashboard`, `get_training_progression`, `list_training_submissions`, and `list_upcoming_contests` with self-rated difficulty (`set_training_difficulty`) to build weekly training plans, appends targeted problems to `training/sheets/*.toml` via `add_problem_sheet_item`, and updates domain proficiency via `set_domain_skill_status`. Afterwards, it reviews upsolved notes with `list_notes` and `read_note`, distilling reusable techniques, implementations, or formula cards into `snippets/` using `search_snippets`, `write_snippet`, and `verify_snippet`.
 
 ### 2. `xcpc-trd-curator` — Algorithm Snippets & Team Reference Document (TRD)
 
-- **Scope**: Curating and refactoring verifiable Algorithm Snippets (`snippets/`), maintaining cross-snippet dependencies and cascade verification, bundling single-file C++ for OJ submission, and composing printable Team Reference Documents (`trds/`).
-- **Core Workflow**:
-  1. **Add & Verify Snippets**: Check for duplicates via `search_snippets`, then use `write_snippet` to author valid C++ in `code.hpp` (starting with `#pragma once`, declaring dependencies directly via `#include "<slug>/code.hpp"` without maintaining a separate dependency list) and `notes.md` (also supporting code-free formula cards). Pair with `self` / `problem` / `library_checker` verification cases and confirm `passed` via `verify_snippet`.
-  2. **Refactor & Cascade Regression**: Before refactoring a foundational snippet, inspect `reverse_deps` and its cumulative short hash with `get_snippet`. After editing, always run `verify_snippet(slug, cascade: true)` to regress all downstream dependents; never delete failing `[[verify]]` entries to hide regressions.
-  3. **Single-File Bundling**: Expand modular snippets recursively into a single self-contained C++ file via `bundle_code` (or `xcpc bundle`), with optional compact comment-stripping mode.
-  4. **Compose & Finalize**: Arrange chapters and choose a template (`trd-compact` landscape multi-column / `trd-book` portrait handbook) with `compose_trd`, run `compile_and_diagnose(target: "trd")` to catch missing transitive or cyclic dependencies, spot-check the table of contents and cumulative hash margin with `render_page_png`, and lock the snapshot with `freeze_trd(strict: true)`.
+This Skill curates and refactors verifiable Algorithm Snippets under `snippets/`, maintains cross-snippet dependencies and cascade verification, bundles single-file C++ for OJ submission, and composes printable Team Reference Documents under `trds/`.
+
+When adding a snippet, the assistant checks for duplicates with `search_snippets` and writes valid C++ in `code.hpp` alongside `notes.md` (which also supports code-free formula cards) via `write_snippet`. Each `code.hpp` starts with `#pragma once` and declares dependencies directly via `#include "<slug>/code.hpp"` with no separate dependency list; it is then paired with `self`, `problem`, or `library_checker` verification cases and confirmed `passed` via `verify_snippet`.
+
+Before refactoring a foundational snippet, inspect `reverse_deps` and its cumulative short hash with `get_snippet`. After editing, run `verify_snippet(slug, cascade: true)` to regress all downstream dependents, and never delete failing `[[verify]]` entries to hide regressions. Expand modular snippets into a single self-contained C++ file with `bundle_code` (or `xcpc bundle`), with optional compact comment-stripping mode. For publishing, arrange chapters and choose `trd-compact` (landscape multi-column) or `trd-book` (portrait handbook) with `compose_trd`, run `compile_and_diagnose(target: "trd")` to catch missing transitive or cyclic dependencies, spot-check the table of contents and cumulative hash margin with `render_page_png`, and finalize with `freeze_trd(strict: true)`.
 
 ### 3. `xcpc-problem-creator` — Problem Authoring, Verification & Publishing
 
-- **Scope**: End-to-end creation or refactoring of competitive programming problems, covering **standard problems**, **stdio interactive problems (`interactor.cpp`)**, **functional interactive problems (`grader/`)**, **multi-run communication problems (`runs = N`)**, and **OI subtasks / partial scoring (`[[subtask]]`)**.
-- **Core Workflow (7-Step Loop)**:
-  1. **Specification, Statement & Samples**: Confirm problem type, intended algorithm, constraints, time/memory limits, and judging mode; call `write_problem` first to create `problem.toml`, `statement.md` (no `#` H1 title, sectioned with `##` headings, adding `## Interaction` for interactive problems and `## Subtasks` for OI problems), and `samples/01..NN.{in,ans}` (keep sample I/O in `samples/`, not inline Markdown code blocks).
-  2. **Package Scaffolding**: Once `problem.toml` exists, call `inspect_package` / `init_package` to scaffold `validator.cpp`, generators, `solutions/std.cpp`, and append initial `[[test]]` / `[solutions.std]` declarations.
-  3. **Validator, Checker, Interactor & Self-Tests**: Implement `validator.cpp` using `testlib.h` (with `--group` subtask validation where applicable), write `interactor.cpp` or a custom `checker.cpp` as needed, and populate valid/invalid self-test directories.
-  4. **Reference Solution, Brute Force & Stress Testing**: Write `std.cpp` and an independent `brute.cpp` (or partial solution), then run `stress_package` across diverse test shapes; counterexamples are saved automatically to `tests/stress-<n>.in`.
-  5. **Adversarial Generators & Wrong-Solution Matrix**: Guided by `mistake-taxonomy.md`, build structured generators and targeted wrong solutions (WA / TLE / ILE / partial-score solutions), verifying with `build_package(mode: "debug")` that every wrong solution fails as expected.
-  6. **Strict Verification & Editorial**: Run full `build_package(mode: "verify")` to satisfy all hard gates (including slowest `std` runtime `≤ 50%` of time limit and acyclic subtask dependencies), then write `editorial.md` matching `std.cpp`.
-  7. **Typesetting & Visual Inspection**: Run `compile_and_diagnose` to ensure zero statement/editorial errors or page overflows, then inspect formulas, sample tables, and pagination with `render_page_png`.
-- **Built-in Guardrails**: Strictly forbids silently relaxing `[limits]`, deleting failing tests or loosening `expect`/`score` to turn checks green, writing stub validators, silently overwriting hand-crafted sample outputs, or substituting `debug` mode for full `verify` acceptance.
+This Skill covers end-to-end creation or refactoring of standard problems, stdio interactive problems (`interactor.cpp`), functional interactive problems (`grader/`), multi-run communication problems (`runs = N`), and OI subtasks with partial scoring (`[[subtask]]`).
+
+The workflow runs in seven steps. First, confirm the problem type, intended algorithm, constraints, limits, and judging mode, then call `write_problem` to create `problem.toml`, `statement.md` (no `#` H1 title, sectioned with `##` headings, adding `## Interaction` for interactive problems and `## Subtasks` for OI problems), and `samples/01..NN.{in,ans}` (kept in `samples/`, not inline code blocks). Second, call `inspect_package` and `init_package` to scaffold `validator.cpp`, generators, `solutions/std.cpp`, and initial `[[test]]` / `[solutions.std]` declarations. Third, implement `validator.cpp` with `testlib.h` (including `--group` subtask validation where applicable), add `interactor.cpp` or a custom `checker.cpp` if needed, and populate valid/invalid self-test directories.
+
+Fourth, write `std.cpp` and an independent `brute.cpp` (or partial solution), then run `stress_package` across diverse test shapes so counterexamples save automatically to `tests/stress-<n>.in`. Fifth, follow `mistake-taxonomy.md` to build structured generators and targeted wrong solutions (WA, TLE, ILE, or partial-score solutions), verifying with `build_package(mode: "debug")` that each wrong solution fails as expected. Sixth, run full `build_package(mode: "verify")` to satisfy all hard gates (including slowest `std` runtime `≤ 50%` of the time limit and acyclic subtask dependencies) and write `editorial.md` matching `std.cpp`. Seventh, run `compile_and_diagnose` for zero statement or editorial errors and page overflows, then inspect formulas, sample tables, and pagination with `render_page_png`.
+
+Built-in guardrails forbid silently relaxing `[limits]`, deleting failing tests or loosening `expect`/`score` to turn checks green, writing stub validators, silently overwriting hand-crafted sample outputs, or substituting `debug` mode for full `verify` acceptance.
 
 ### 4. `xcpc-plugin-creator` — Hybrid Sandbox Plugin Development
 
-- **Scope**: Designing, implementing, testing, hot-reload debugging, and packaging XCPC plugins across **OJ Data Sources (`oj_source`)**, **Headless Form Tools (`tool`)**, and **Web `<WebView>` Interactive Tools (`tool` + `commands`)**.
-- **Core Workflow (6-Step Loop)**:
-  1. **Scaffold**: Choose `xcpc plugin init <dir> --kind <tool|oj> --vite` (recommended, using `@xcpc-workstation/plugin-sdk` and Vite single-file inline bundling) or zero-build plain files depending on complexity.
-  2. **Implement `manifest.toml` & QuickJS Logic**: Follow `manifest.schema.json` and the principle of least privilege (declare only required `domains`, `credentials`, and `workspace_read`), implementing exported handlers in `src/index.ts` / `index.js` using `host.*` APIs.
-  3. **Implement Web UI (Optional)**: Build a single-file self-contained `ui.html` consuming host `--xcpc-*` theme variables and subscribing to `window.xcpc.onThemeChange`, delegating all external network requests to `window.xcpc.runTool` and persisting state through `window.xcpc.storage`.
-  4. **Build & Sandbox Validation**: Run `npm run build`, then `xcpc plugin check dist` (static validation and QuickJS export dry run) and `xcpc plugin test dist <action> --args ...`.
-  5. **Desktop Hot-Reload Debugging**: Link with `xcpc plugin link dist` (run `xcpc plugin trust <id>` if sensitive permissions are declared) alongside `npx vite build --watch`, verifying light/dark theme switching, state restoration, and host bridge calls in the desktop app.
-  6. **Package & Cold-Install Acceptance**: Build a SHA-256-verified archive with `xcpc plugin pack dist`, unlink the development copy, and perform a clean install check with `xcpc plugin install <.zip>`.
-- **Built-in Security Guardrails**: Forbids direct network requests or external CDNs inside WebViews, forbids assuming `allow-same-origin` or accessing `localStorage` / `window.nsh`, forbids Node.js or DOM APIs inside QuickJS, and forbids delivering a plugin without passing `xcpc plugin check` and `xcpc plugin test`.
+This Skill covers designing, implementing, testing, hot-reload debugging, and packaging XCPC plugins across OJ Data Sources (`oj_source`), Headless Form Tools (`tool`), and Web `<WebView>` Interactive Tools (`tool` + `commands`).
+
+The workflow runs in six steps. First, scaffold with `xcpc plugin init <dir> --kind <tool|oj> --vite` (using `@xcpc-workstation/plugin-sdk` and Vite single-file inline bundling) or zero-build plain files depending on complexity. Second, follow `manifest.schema.json` and the principle of least privilege—declaring only required `domains`, `credentials`, and `workspace_read`—and implement exported handlers in `src/index.ts` or `index.js` using `host.*` APIs. Third, if building a Web UI, author a self-contained `ui.html` that consumes `--xcpc-*` theme variables, subscribes to `window.xcpc.onThemeChange`, delegates all external network requests to `window.xcpc.runTool`, and persists state through `window.xcpc.storage`.
+
+Fourth, run `npm run build`, `xcpc plugin check dist` (static validation and QuickJS export dry run), and `xcpc plugin test dist <action> --args ...`. Fifth, link with `xcpc plugin link dist` (running `xcpc plugin trust <id>` if sensitive permissions are declared) alongside `npx vite build --watch` to verify light/dark theme switching, state restoration, and host bridge calls in the desktop app. Sixth, build a SHA-256-verified archive with `xcpc plugin pack dist`, unlink the development copy, and run a clean install check with `xcpc plugin install <.zip>`.
+
+Built-in security guardrails forbid direct network requests or external CDNs inside WebViews, assuming `allow-same-origin` or accessing `localStorage` / `window.nsh`, using Node.js or DOM APIs inside QuickJS, and delivering a plugin without passing `xcpc plugin check` and `xcpc plugin test`.
 
 ---
 
 ## Recommended Combinations
 
-| Goal | Recommended Stack |
-| :--- | :--- |
-| Post-contest VP review & training planning | Built-in AI Assistant / `xcpc mcp` + `xcpc-training-review` Skill + [Overview & Multi-Platform Sync](../training/index.md) |
-| Algorithm Snippet curation & TRD publishing | Built-in AI Assistant / `xcpc mcp` + `xcpc-trd-curator` Skill + [Algorithm Snippets & TRD](../templates-trd/index.md) |
-| End-to-end problem authoring & verification | Built-in AI Assistant / `xcpc mcp` + `xcpc-problem-creator` Skill + [Problem Authoring & Export](../problem-build/index.md) |
-| Building OJ data sources or interactive tool plugins | `xcpc plugin` CLI + `xcpc-plugin-creator` Skill + [Plugin Development Guide](../plugins/development.md) |
+- Post-contest VP review & training planning: Built-in AI Assistant or `xcpc mcp` + `xcpc-training-review`, paired with [Overview & Multi-Platform Sync](../training/index.md).
+- Algorithm Snippet curation & TRD publishing: Built-in AI Assistant or `xcpc mcp` + `xcpc-trd-curator`, paired with [Algorithm Snippets & TRD](../templates-trd/index.md).
+- End-to-end problem authoring & verification: Built-in AI Assistant or `xcpc mcp` + `xcpc-problem-creator`, paired with [Problem Authoring & Export](../problem-build/index.md).
+- OJ data sources or interactive tool plugins: `xcpc plugin` CLI + `xcpc-plugin-creator`, paired with [Plugin Development Guide](../plugins/development.md).

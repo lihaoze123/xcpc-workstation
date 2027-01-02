@@ -12,7 +12,7 @@ title: MCP 服务接入
 
 ## 客户端接入配置
 
-在 **设置 → 工具链与环境 → 命令行与 MCP** 中安装 CLI，打开工作区后选择 **复制配置**。生成的 JSON 使用可执行文件的绝对路径，只读工作区会自动附加 `--read-only`。使用下方示例时，请将 `xcpc` 替换为实际路径（或将其所在目录加入 `PATH`），并替换工作区路径。详见[下载与安装](../getting-started/installation.md)。
+在 **「设置 → 工具链与环境 → 命令行与 MCP」** 中安装 CLI，打开工作区后选择 **复制配置**。生成的 JSON 使用可执行文件的绝对路径，只读工作区会自动附加 `--read-only`。使用下方示例时，请将 `xcpc` 替换为实际路径（或将其所在目录加入 `PATH`），并替换工作区路径。详见[下载与安装](../getting-started/installation.md)。
 
 === "Claude Desktop"
 
@@ -205,7 +205,7 @@ title: MCP 服务接入
 | `wiki_search` | 是 | 三层混合检索本地离线算法百科（必填 `query`，可选 `pack_id`、`skill_node_id`、`limit` 默认 8）；按文档聚合为每篇一条命中，仅返回轻量元数据与不超过 180 字摘录（`doc_uid`、`title`、`heading_path`、`section_id`、`est_tokens`，以及命中位置 `match_kind`（`title` / `heading` / `body`）与同篇其他命中小节数 `more_matches`），不返回全文以控制上下文窗口 |
 | `wiki_get_toc` | 是 | 按 `doc_uid` 读取单篇离线百科词条的标题、许可署名、关联 `skill_nodes` 及完整 H2/H3 章节大纲（含每节 `est_tokens` 与 `code_languages`） |
 | `wiki_get_section` | 是 | 按需读取单节离线百科正文（必填 `doc_uid`、`section_id`，可选 `include_intro` 默认 `true`、`code_lang` 如 `"cpp"` / `"none"` 按语言过滤代码块、`max_chars` 截断上限） |
-| `wiki_resolve_skill` | 是 | 从技能节点 `skill_node_id` 一站式解析关联的离线百科大纲、当前工作区熟练度与匹配的 `snippets/` 算法模板路径 |
+| `wiki_resolve_skill` | 是 | 从技能节点 `skill_node_id` 一次解析关联的离线百科大纲、当前工作区熟练度与匹配的 `snippets/` 算法模板路径 |
 | `list_notes` | 是 | 按创建时间倒序列出工作区笔记（`notes/*.md`），含正文、行内标签与关联（可选 `query` 正文子串、`tag`、`link`（`<类型>:<目标>`、整场 VP 的 `contest:<比赛>` 或不带类型的目标）、`limit` 默认 50） |
 | `read_note` | 是 | 按 ID（`notes/` 下的文件名）读取单条笔记 |
 | `write_note` | 否 | 新建（省略 `id`）或按 `id` 覆盖笔记正文，原子写入；标签写在正文中（`#tag`），给出 `links` 时整体替换关联，frontmatter 未知字段原样保留；`--read-only` 下不可用，不提供删除 |

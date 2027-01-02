@@ -12,6 +12,8 @@ title: 命令行手册（CLI）
 
 ## 全局选项与退出码
 
+所有子命令共用同一套全局选项、JSON 输出格式与退出码约定。
+
 ### 全局选项
 
 以下选项可放在任意子命令之前或之后：
@@ -31,7 +33,7 @@ title: 命令行手册（CLI）
 | `1` | 文档、校验或评测失败 | `xcpc run` 编译错误或非 AC、`xcpc stress` 抓到反例、`xcpc env doctor` 存在缺失项、`xcpc info sync` 同步失败、`snippet verify` / `package build` 验收未通过、`contest audit` 未通过策略门禁、Typst 编译报错、`xcpc-lint` 存在 Error、冻结阻断等 |
 | `2` | 参数、工作区、I/O 或权限错误 | 参数不合法、`package build --strict` 与 `--tests`/`--solutions` 混用、找不到工作区、目标文件不存在、工作区处于 `--read-only`、比赛或 TRD 已冻结、冲突或未确认危险操作 |
 
-在 `--json` 模式下，退出码为 `1` 的业务校验失败（如 `env doctor`、`info sync`、`run`、`stress`、`package stress`、`verify-external` 与 `contest audit`）同样会在 `stdout` 返回包含 `"ok": false` 与对应报告字段的 JSON 对象；发生退出码为 `2` 的致命错误时，`stdout` 返回统一格式的错误对象：
+在 `--json` 模式下，退出码为 `1` 的业务校验失败同样会在 `stdout` 返回包含 `"ok": false` 与对应报告字段的 JSON 对象，涵盖 `env doctor`、`info sync`、`run`、`stress`、`package stress`、`verify-external` 与 `contest audit`；发生退出码为 `2` 的致命错误时，`stdout` 返回统一格式的错误对象：
 
 ```json
 {
@@ -47,7 +49,9 @@ title: 命令行手册（CLI）
 
 ---
 
-## 子命令速查（按使用频次与功能域分组）
+## 子命令速查
+
+下表按使用频次与功能域汇总全部 CLI 子命令及其关键参数。
 
 ### 1. 本地 C++ 环境、做题运行与对拍
 
@@ -170,6 +174,8 @@ title: 命令行手册（CLI）
 ---
 
 ## 典型组合示例
+
+以下示例覆盖从本地环境配置、日常刷题对拍到赛前验题与导出流水线的常见组合命令。
 
 ### 1. 本地 C++ 环境体检、预编译头与编辑器配置
 

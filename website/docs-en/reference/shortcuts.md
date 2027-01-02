@@ -64,10 +64,7 @@ All shortcuts below work in both the expanded view and the compact 96pt pill mod
 
 ## Notes
 
-| Action | Shortcut | Scope & Notes |
-| :--- | :--- | :--- |
-| New Note | `n` | Notes view (when no input is focused in a writable workspace). |
-| Publish new note / finish inline editing | `Ctrl+Enter` | Notes composer and inline card editor. |
+In the Notes view of a writable workspace with no input focused, press `n` to start a new note; press `Ctrl+Enter` in the composer or inline card editor to publish or finish editing.
 
 ---
 
@@ -124,6 +121,4 @@ All shortcuts below work in both the expanded view and the compact 96pt pill mod
 
 ## Developer Diagnostics
 
-| Action | Shortcut | Notes |
-| :--- | :--- | :--- |
-| Open (or focus) standalone Diagnostics window | `Ctrl+Shift+D` | Opens or focuses the standalone `nsh-o11y` multi-window diagnostics panel (uses `Ctrl+Shift+D` on macOS as well); also accessible from the `Ctrl+K` Command Palette by searching for `Diagnostics`. |
+Press `Ctrl+Shift+D` (same on macOS) to open or focus the standalone `nsh-o11y` multi-window diagnostics panel, or search for `Diagnostics` in the `Ctrl+K` Command Palette.

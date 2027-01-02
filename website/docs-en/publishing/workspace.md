@@ -94,15 +94,15 @@ To keep workspaces clean across Git collaboration and multi-device syncing, XCPC
 
 ## Concurrent Write Protection & External Editors
 
-- **Atomic Writes**: Every file write inside the workspace performed by the Core uses a temporary file followed by an atomic `rename`, preventing partial writes or corruption on interruption.
-- **Conflict Detection**: Before saving, the desktop app and MCP server compare the file's content hash against its last-read state. If an external tool modified the file on disk, the Core reports a conflict instead of silently overwriting changes.
-- **Live File Watching**: While a workspace is open, the desktop app recursively watches workspace files (ignoring `build/`, `.xcpc/`, `.git/`, `.jj/`, and atomic temporary files), covering `problems/`, `contests/`, `snippets/`, `trds/`, `workspace.toml`, and `templates/*.typ`. Whether you edit statements in VS Code / Vim or let an AI Agent update files via `xcpc mcp`, previews and template options refresh automatically without flash.
+Every file write inside the workspace performed by the Core uses a temporary file followed by an atomic `rename`, preventing partial writes or corruption on interruption. Before saving, the desktop app and MCP server also compare the file's content hash against its last-read state; if an external tool modified the file on disk, the Core reports a conflict instead of silently overwriting changes.
+
+While a workspace is open, the desktop app recursively watches workspace files (ignoring `build/`, `.xcpc/`, `.git/`, `.jj/`, and atomic temporary files), covering `problems/`, `contests/`, `snippets/`, `trds/`, `workspace.toml`, and `templates/*.typ`. Whether you edit statements in VS Code / Vim or let an AI Agent update files via `xcpc mcp`, previews and template options refresh automatically without flash.
 
 ## Team Collaboration with Git
 
 XCPC Workstation does not use cloud accounts or an online collaboration server. For team problem setting, create a dedicated Git repository per contest or problem-setting committee:
 
-1. **Initialize the Contest Repo**: The head setter runs `xcpc init my-contest-2026`, and installs the required template via `xcpc template add`.
-2. **Assign Independent Directories**: Each problem author works in their own `problems/<slug>/` directory. Because a problem's folder slug is fixed upon creation, directory-level merge conflicts are naturally avoided.
-3. **Standardize Fonts & CI Gates**: Agree on a shared `XCPC_FONT_DIRS` setup and run `xcpc check contest <id>` and `xcpc package build <slug> --strict` in CI so every Pull Request passes typesetting and test-data verification before merging.
-4. **Finalize & Archive**: Once final proofreading is complete, run `xcpc contest freeze <id>` (or click **Finalize** in the desktop app) on the main branch, commit `contests/<id>/snapshot/` along with the final PDFs, and tag the release in Git.
+1. Initialize the contest repo: the head setter runs `xcpc init my-contest-2026`, and installs the required template via `xcpc template add`.
+2. Assign independent directories: each problem author works in their own `problems/<slug>/` directory. Because a problem's folder slug is fixed upon creation, directory-level merge conflicts are naturally avoided.
+3. Standardize fonts and CI gates: agree on a shared `XCPC_FONT_DIRS` setup and run `xcpc check contest <id>` and `xcpc package build <slug> --strict` in CI so every Pull Request passes typesetting and test-data verification before merging.
+4. Finalize and archive: once final proofreading is complete, run `xcpc contest freeze <id>` (or click **Finalize** in the desktop app) on the main branch, commit `contests/<id>/snapshot/` along with the final PDFs, and tag the release in Git.
