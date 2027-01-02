@@ -6,15 +6,23 @@
 // not there is an error, so nothing below it moves.
 
 import { cleanup, Clipboard, signal, Text, View, type JSX } from "nsh";
-import { t } from "./i18n";
+import { t, type MessageKey } from "./i18n";
 import { Icon } from "./Icon";
 import { FOCUS_RING } from "./kit";
-import { errorCopy, errorDetails } from "./logic";
+import { resolveErrorPresentation } from "./logic";
 import type { UiError } from "./errors";
 
 import { colorTransition, FONT_SIZE, RADIUS, SPACE } from "./tokens";
 export function ErrorDisplay(props: {
   error: UiError | undefined;
+  /** Localized fallback key used when `errorCopy` has no specific translation. */
+  fallbackKey?: MessageKey;
+  /** Optional pre-localized fallback text used when `errorCopy` has no specific translation. */
+  fallbackText?: string;
+  /** When true, also map plugin-specific error codes/transport errors before `errorCopy`. */
+  plugin?: boolean;
+  /** Optional testID attached to the error container. */
+  testID?: string;
   /** Where to look: a label to press (a file and line, a page, a contest). */
   locate?: { label: string; onPress: () => void }[];
   /** The way out of a rule's refusal (重新编辑, 打开比赛). */
@@ -28,19 +36,26 @@ export function ErrorDisplay(props: {
   const copied = signal(false);
   let copyTimer: number | undefined;
   cleanup(() => clearTimeout(copyTimer));
+  const resolved = () =>
+    props.error
+      ? resolveErrorPresentation(props.error, {
+          fallbackKey: props.fallbackKey,
+          fallbackText: props.fallbackText,
+          plugin: props.plugin,
+        })
+      : undefined;
   const copy = () => {
-    const e = props.error;
-    if (!e) return;
-    const refs = e.referencing?.length ? `referencing: ${e.referencing.join(", ")}` : undefined;
-    void Clipboard.writeText([errorDetails(e.code, e.error, e.context), refs].filter(Boolean).join("\n")).then(() => {
+    const details = resolved()?.details;
+    if (!details) return;
+    void Clipboard.writeText(details).then(() => {
       copied.set(true);
       clearTimeout(copyTimer);
       copyTimer = setTimeout(() => copied.set(false), 1200);
     });
   };
-  const words = () => (props.error ? errorCopy(props.error.code, props.error.error) : undefined);
   return (
     <View
+      testID={props.testID}
       style={{
         minHeight: props.slot ? 20 : 0,
         flexDirection: "row",
@@ -51,13 +66,11 @@ export function ErrorDisplay(props: {
         rowGap: SPACE[2],
       }}
     >
-      <If when={words()}>
+      <If when={resolved()}>
         {(w) => (
           <>
             <Text style={{ fontSize: FONT_SIZE.caption }} class={w().rule ? "text-secondary-foreground" : "text-destructive"}>
-              {props.error?.context && !w().rule
-                ? t("error.contextJoin", { context: props.error.context, message: w().message })
-                : w().message}
+              {w().text}
             </Text>
             <Each of={props.locate ?? []} key={(l, i) => `${i}:${l.label}`}>
               {(l) => (
@@ -74,7 +87,7 @@ export function ErrorDisplay(props: {
               </Text>
             )}
             {props.action}
-            {(props.error?.code || props.error?.error) && (
+            {w().details && (
               <View onPress={copy} class={FOCUS_RING} style={{ borderRadius: RADIUS.xs }}>
                 <Text style={{ fontSize: FONT_SIZE.caption }} class="text-muted-foreground hover:text-secondary-foreground">
                   {copied() ? t("common.copied") : t("common.copyDetails")}

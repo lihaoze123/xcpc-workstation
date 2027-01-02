@@ -292,7 +292,7 @@ export function SnippetsView(props: { active: boolean }) {
                         {t("library.filter.more")}
                       </Text>
                       <If when={hasFilterActive()}>
-                        <View style={{ width: 6, height: 6, borderRadius: RADIUS.full, flexShrink: 0 }} class="bg-primary" />
+                        <View style={{ width: 6, height: 6, borderRadius: RADIUS.full, flexShrink: 0 }} class="bg-secondary-foreground" />
                       </If>
                       <Chevron size="sm" tone={hasFilterActive() ? "foreground" : "muted-foreground"} />
                     </View>
@@ -311,7 +311,7 @@ export function SnippetsView(props: { active: boolean }) {
                                 onPress={() => statusFilter.set(f().id)}
                                 class={
                                   statusFilter() === f().id
-                                    ? `bg-accent border border-primary/40 ${FOCUS_RING}`
+                                    ? `bg-accent border border-transparent ${FOCUS_RING}`
                                     : `bg-accent/45 border border-transparent hover:bg-accent ${FOCUS_RING}`
                                 }
                                 style={{
@@ -345,7 +345,7 @@ export function SnippetsView(props: { active: boolean }) {
                               onPress={() => tagFilter.set("")}
                               class={
                                 !tagFilter()
-                                  ? `bg-accent border border-primary/40 ${FOCUS_RING}`
+                                  ? `bg-accent border border-transparent ${FOCUS_RING}`
                                   : `bg-accent/45 border border-transparent hover:bg-accent ${FOCUS_RING}`
                               }
                               style={{
@@ -368,7 +368,7 @@ export function SnippetsView(props: { active: boolean }) {
                                   onPress={() => tagFilter.set(tagFilter() === tg() ? "" : tg())}
                                   class={
                                     tagFilter() === tg()
-                                      ? `bg-accent border border-primary/40 ${FOCUS_RING}`
+                                      ? `bg-accent border border-transparent ${FOCUS_RING}`
                                       : `bg-accent/45 border border-transparent hover:bg-accent ${FOCUS_RING}`
                                   }
                                   style={{

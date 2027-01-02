@@ -18,7 +18,10 @@ import {
   type VpSessionJs,
 } from "xcpc-workstation/native";
 import { t } from "../i18n";
+import { ErrorDisplay } from "../ErrorDisplay";
+import type { UiError } from "../errors";
 import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, tip } from "../kit";
+import { toUiError } from "../logic";
 import { DetailHeader } from "../layout";
 import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
 import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
@@ -64,7 +67,7 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
   const runs = signal<VpRunJs[]>([]);
   const standings = signal<BoardStandingsJs | null>(null);
   const loadingStandings = signal(false);
-  const standingsError = signal<string | null>(null);
+  const standingsError = signal<UiError | null>(null);
   /** The contest left its source (the source was removed): nothing to retry. */
   const contestGone = signal(false);
 
@@ -202,8 +205,9 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
       const res = await preview.infoComputeVpStandingsAsync(props.sessionId, null, null, null);
       if (seq !== standingsRequestSeq) return;
       if (!res.ok) {
-        contestGone.set(res.code === "not_found");
-        standingsError.set(res.code === "not_found" ? t("info.vp.contestGone") : (res.error ?? t("info.board.standingsError")));
+        const gone = res.code === "not_found";
+        contestGone.set(gone);
+        standingsError.set(gone ? { error: res.error } : toUiError(res));
         return;
       }
       const next = res.standings ?? null;
@@ -637,9 +641,11 @@ export function VpView(props: { sessionId: string; active: boolean; onBack: () =
             else={
               <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: SPACE[8] }}>
                 <If when={Boolean(standingsError())}>
-                  <Text style={TYPE.body} class="text-destructive">
-                    {standingsError()}
-                  </Text>
+                  <ErrorDisplay
+                    error={standingsError() ?? undefined}
+                    fallbackKey={contestGone() ? "info.vp.contestGone" : "info.board.standingsError"}
+                    align="center"
+                  />
                   <If when={!contestGone()}>
                     <Btn size="sm" variant="outline" label={t("info.board.retry")} onPress={() => void recomputeStandings()} />
                   </If>

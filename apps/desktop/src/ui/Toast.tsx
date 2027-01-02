@@ -4,11 +4,10 @@
 // the toast lifts above it so it never overlaps preview controls.
 
 import { cleanup, Clipboard, effect, signal, Text, View } from "nsh";
-import { t, type MessageKey } from "./i18n";
+import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { FOCUS_RING, TruncText } from "./kit";
-import { errorCopy, errorDetails } from "./logic";
-import type { UiError } from "./errors";
+import { resolveErrorPresentation, type ErrorToastInput, type ResolveErrorOptions } from "./logic";
 import { popoverShadow } from "./theme";
 import {
   colorTransition,
@@ -22,7 +21,8 @@ import {
   SPACE,
   toastTransform,
 } from "./tokens";
-import { matchPluginError } from "./tools/pluginErrors";
+
+export type { ErrorToastInput };
 
 export type ToastTone = "success" | "issues" | "info";
 
@@ -44,35 +44,11 @@ export interface ToastPayload {
   durationMs: number;
 }
 
-export type ErrorToastInput =
-  | UiError
-  | {
-      code?: string | null;
-      errorCode?: string | null;
-      error?: string | null;
-      message?: string | null;
-      context?: string;
-      referencing?: string[];
-    }
-  | Error
-  | string
-  | null
-  | undefined
-  | unknown;
-
-export interface ErrorToastOptions {
-  /** Localized fallback key used when `errorCopy` has no specific translation. */
-  fallbackKey?: MessageKey;
-  /** Optional pre-localized fallback text used when `errorCopy` has no specific translation. */
-  fallbackText?: string;
-  /** Optional context prefix (also included in Copy Details). */
-  context?: string;
+export interface ErrorToastOptions extends ResolveErrorOptions {
   /** Optional primary recovery action shown alongside Copy Details. */
   action?: ToastAction;
   /** Optional auto-dismiss duration override in ms. */
   durationMs?: number;
-  /** When true, also map plugin-specific error codes/transport errors before `errorCopy`. */
-  plugin?: boolean;
 }
 
 const activeToast = signal<ToastPayload | undefined>(undefined);
@@ -89,47 +65,6 @@ function scheduleDismiss(payload: ToastPayload) {
       activeToast.set(undefined);
     }
   }, payload.durationMs);
-}
-
-function extractErrorFields(input: ErrorToastInput): {
-  code?: string;
-  raw?: string;
-  context?: string;
-  referencing?: string[];
-} {
-  if (input == null) return {};
-  if (typeof input === "string") {
-    const trimmed = input.trim();
-    return trimmed ? { raw: trimmed } : {};
-  }
-  if (input instanceof Error) {
-    const maybeCode = (input as { code?: unknown }).code;
-    const code = typeof maybeCode === "string" && maybeCode.trim() ? maybeCode.trim() : undefined;
-    const raw = input.message?.trim() || String(input);
-    return { code, raw };
-  }
-  if (typeof input === "object") {
-    const obj = input as Record<string, unknown>;
-    const code =
-      typeof obj.code === "string" && obj.code.trim()
-        ? obj.code.trim()
-        : typeof obj.errorCode === "string" && obj.errorCode.trim()
-          ? obj.errorCode.trim()
-          : undefined;
-    const raw =
-      typeof obj.error === "string" && obj.error.trim()
-        ? obj.error.trim()
-        : typeof obj.message === "string" && obj.message.trim()
-          ? obj.message.trim()
-          : undefined;
-    const context = typeof obj.context === "string" && obj.context.trim() ? obj.context.trim() : undefined;
-    const referencing = Array.isArray(obj.referencing)
-      ? obj.referencing.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
-      : undefined;
-    return { code, raw, context, referencing: referencing?.length ? referencing : undefined };
-  }
-  const s = String(input).trim();
-  return s ? { raw: s } : {};
 }
 
 /** Shows a single-slot toast in the bottom-right corner, replacing any active toast. */
@@ -156,33 +91,10 @@ export function showToast(opts: {
 
 /**
  * Shows a localized error toast (design-system §7.3): translates Core/plugin error codes and
- * raw messages through `errorCopy`, and attaches structured `errorDetails` for Copy Details.
+ * raw messages through `resolveErrorPresentation`, and attaches structured `errorDetails` for Copy Details.
  */
 export function showErrorToast(error: ErrorToastInput, opts?: ErrorToastOptions): void {
-  const { code, raw, context: extractedContext, referencing } = extractErrorFields(error);
-  const ctx = opts?.context?.trim() || extractedContext;
-
-  const pluginMsg = opts?.plugin ? matchPluginError(raw) : undefined;
-  const copy = pluginMsg ? { message: pluginMsg, rule: false } : errorCopy(code, raw);
-  const genericText = t("error.generic");
-
-  let baseMessage = copy.message;
-  if (!pluginMsg && baseMessage === genericText) {
-    if (opts?.fallbackText?.trim()) {
-      baseMessage = opts.fallbackText.trim();
-    } else if (opts?.fallbackKey) {
-      baseMessage = t(opts.fallbackKey);
-    } else if (opts?.plugin) {
-      baseMessage = t("tools.error.operationFailed");
-    }
-  }
-
-  const text = ctx && !copy.rule ? t("error.contextJoin", { context: ctx, message: baseMessage }) : baseMessage;
-  const refs = referencing?.length ? `referencing: ${referencing.join(", ")}` : undefined;
-  const details =
-    code || raw
-      ? [errorDetails(code, raw, ctx), refs].filter(Boolean).join("\n") || undefined
-      : undefined;
+  const { text, details } = resolveErrorPresentation(error, opts);
 
   showToast({
     tone: "issues",

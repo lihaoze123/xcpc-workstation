@@ -569,7 +569,7 @@ function ProblemStrip() {
               style={{ height: CONTROL.md, minWidth: CONTROL.md, paddingHorizontal: SPACE[8], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACE[4], flexShrink: 0, ...colorTransition() }}
             >
               <Text
-                style={{ ...TYPE.caption, fontWeight: current() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular, numberOfLines: 1 }}
+                style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.regular, numberOfLines: 1 }}
                 class={current() ? "text-foreground" : "text-secondary-foreground"}
               >
                 {sib().index}

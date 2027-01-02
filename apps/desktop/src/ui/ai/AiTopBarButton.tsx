@@ -55,7 +55,7 @@ export function AiTopBarButton() {
         <If when={aiRunning() && !aiPanelOpen()}>
           <View
             testID="ai-topbar-running-dot"
-            class="bg-primary"
+            class="bg-secondary-foreground"
             style={{
               position: "absolute",
               top: 4,

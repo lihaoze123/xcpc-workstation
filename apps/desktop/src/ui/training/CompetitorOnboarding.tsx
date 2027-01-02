@@ -345,7 +345,7 @@ export function CompetitorOnboarding(props: CompetitorOnboardingProps) {
                         <Text
                           style={{
                             ...TYPE.caption,
-                            fontWeight: isCurrent() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+                            fontWeight: FONT_WEIGHT.regular,
                             fontVariant: ["tabular-nums"],
                             numberOfLines: 1,
                           }}
@@ -360,7 +360,7 @@ export function CompetitorOnboarding(props: CompetitorOnboardingProps) {
                     <Text
                       style={{
                         ...TYPE.caption,
-                        fontWeight: isCurrent() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+                        fontWeight: FONT_WEIGHT.regular,
                         numberOfLines: 1,
                         textOverflow: "ellipsis",
                       }}
@@ -599,11 +599,11 @@ export function CompetitorOnboarding(props: CompetitorOnboardingProps) {
                       }
                     >
                       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
-                        <Icon name="check" size="sm" tone="chart-2" />
+                        <Icon name="check" size="sm" tone="secondary-foreground" />
                         <Text
                           testID="onboarding-companion-listening"
                           style={{ ...TYPE.caption, fontWeight: FONT_WEIGHT.semibold, numberOfLines: 1 }}
-                          class="text-chart-2"
+                          class="text-secondary-foreground"
                         >
                           {t("onboarding.step2.listening")}
                         </Text>

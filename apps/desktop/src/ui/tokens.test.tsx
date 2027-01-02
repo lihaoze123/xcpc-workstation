@@ -77,6 +77,11 @@ const RAW_CONTROL_HEIGHT_RE =
 
 const RAW_ICON_SIZE_RE = /<Icon\b[^>]*?\bsize=\{\s*\d+(?:\.\d+)?\s*\}/g;
 const RAW_ICON_STROKE_RE = /<Icon\b[^>]*?\bstrokeWidth=/g;
+const BRAND_TINTED_RE = /\b(?:bg-primary|border-primary)\/\d+\b/g;
+const SOLID_BG_RE = /(?:^|[\s"'`])bg-(?:primary|destructive)(?=[\s"'`]|$)/;
+const NON_SOLID_FOCUS_RING_RE = /\bFOCUS_RING\b|focus-visible:ring-ring\b/;
+const SELECTION_WEIGHT_JITTER_RE =
+  /\b(?:isActive|active|isSelected|selected|isCurrent|current|isSel|scopeMatches|hovered|focused)\b[^?\n]*\?\s*FONT_WEIGHT\.(?:semibold|regular)\s*:\s*FONT_WEIGHT\.(?:regular|semibold)/g;
 const EXEMPT_RE = /token-exempt:(.*)$/;
 
 function hasValidExemption(line: string, prevLine: string | undefined): "valid" | "empty" | "none" {
@@ -144,6 +149,32 @@ export function scanSourceForTokenViolations(file: string, source: string): Toke
         file,
         line: i + 1,
         rule: "raw-icon-stroke",
+        snippet: m[0],
+      });
+    }
+    if (!line.includes("handleClass=")) {
+      for (const m of line.matchAll(BRAND_TINTED_RE)) {
+        violations.push({
+          file,
+          line: i + 1,
+          rule: "brand-tinted-class",
+          snippet: m[0],
+        });
+      }
+    }
+    if (SOLID_BG_RE.test(line) && NON_SOLID_FOCUS_RING_RE.test(line) && !line.includes("SOLID_FOCUS_RING")) {
+      violations.push({
+        file,
+        line: i + 1,
+        rule: "solid-focus-ring",
+        snippet: line.trim(),
+      });
+    }
+    for (const m of line.matchAll(SELECTION_WEIGHT_JITTER_RE)) {
+      violations.push({
+        file,
+        line: i + 1,
+        rule: "selection-weight-jitter",
         snippet: m[0],
       });
     }
@@ -256,6 +287,30 @@ describe("Token guardrail scanner (§2.4)", () => {
     expect(rules).toContain("raw-icon-size");
     expect(rules).toContain("raw-icon-stroke");
     expect(rules).toContain("token-exempt-empty-reason");
+  });
+
+  test("flags brand-tinted surfaces, solid controls with FOCUS_RING, and selection fontWeight jitter while allowing valid patterns", () => {
+    const bad = [
+      `<View class="bg-primary/10 border border-primary/40" />`,
+      `<Pressable class={\`bg-primary text-primary-foreground \${FOCUS_RING}\`} />`,
+      `<Pressable class="bg-destructive text-destructive-foreground focus-visible:ring-ring" />`,
+      `<Text style={{ fontWeight: isActive() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular }}>Tab</Text>`,
+    ].join("\n");
+    const violations = scanSourceForTokenViolations("CraftBad.tsx", bad);
+    const rules = violations.map((v) => v.rule);
+    expect(rules.filter((r) => r === "brand-tinted-class").length).toBe(2);
+    expect(rules.filter((r) => r === "solid-focus-ring").length).toBe(2);
+    expect(rules.filter((r) => r === "selection-weight-jitter").length).toBe(1);
+
+    const ok = [
+      `<Pressable class={\`bg-primary text-primary-foreground \${SOLID_FOCUS_RING}\`} />`,
+      `<Pressable class={\`hover:bg-destructive/15 \${FOCUS_RING}\`} />`,
+      `<ResizablePanelGroup handleClass="w-px bg-border group-hover:bg-primary/50" />`,
+      `<Text style={{ fontWeight: isHeader ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular }}>Header</Text>`,
+      `<Text style={{ fontWeight: row().isRead ? FONT_WEIGHT.regular : FONT_WEIGHT.semibold }}>Feed</Text>`,
+      `<View class="bg-primary/20" /> // token-exempt: explicit resize indicator`,
+    ].join("\n");
+    expect(scanSourceForTokenViolations("CraftOk.tsx", ok)).toEqual([]);
   });
 });
 

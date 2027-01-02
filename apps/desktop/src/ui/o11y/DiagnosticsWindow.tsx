@@ -428,7 +428,7 @@ function TracesTab(props: {
             <View
               testID="o11y-flush-pending"
               onPress={flushPendingTraces}
-              class={`bg-primary/10 hover:bg-primary/20 border border-primary/30 ${FOCUS_RING}`}
+              class={`bg-card hover:bg-muted active:bg-accent border border-border ${FOCUS_RING}`}
               style={{
                 borderRadius: RADIUS.sm,
                 paddingHorizontal: SPACE[12],
@@ -437,7 +437,7 @@ function TracesTab(props: {
                 justifyContent: "center",
               }}
             >
-              <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"] }} class="text-ring">
+              <Text style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold, fontVariant: ["tabular-nums"] }} class="text-foreground">
                 {t("o11y.traces.newRecords", { count: pendingTraces().length })}
               </Text>
             </View>
@@ -771,7 +771,7 @@ function LogsTab() {
               <View
                 testID={`o11y-log-sub-${sub}`}
                 onPress={() => subsystem.set(sub)}
-                class={active() ? `bg-primary ${FOCUS_RING}` : `hover:bg-muted border border-border ${FOCUS_RING}`}
+                class={active() ? `bg-accent border border-transparent ${FOCUS_RING}` : `hover:bg-muted border border-border ${FOCUS_RING}`}
                 style={{
                   paddingHorizontal: SPACE[8],
                   paddingVertical: SPACE[4],
@@ -780,7 +780,7 @@ function LogsTab() {
               >
                 <Text
                   style={{ fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }}
-                  class={active() ? "text-primary-foreground" : "text-secondary-foreground"}
+                  class={active() ? "text-foreground" : "text-secondary-foreground"}
                 >
                   {sub === "all" ? t("o11y.logs.allSubsystems") : sub}
                 </Text>

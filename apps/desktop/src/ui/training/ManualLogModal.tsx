@@ -5,11 +5,13 @@ import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { ManualLogRequestJs, ManualLogResultJs, ProblemSummaryJs, ResolvedProblemUrlJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
+import { ErrorDisplay } from "../ErrorDisplay";
+import type { UiError } from "../errors";
 import { Icon } from "../Icon";
 import { Btn, Chevron, Chip, DelayedSpinner, DifficultyText, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { AppMenu } from "../Menu";
 import { difficultyMenuEntries, parseDifficultyMenuId } from "../difficultyMenu";
-import { asDifficulty, difficultyLabel, type DifficultyLevel } from "../logic";
+import { asDifficulty, difficultyLabel, toUiError, type DifficultyLevel } from "../logic";
 import { DialogHeader, Modal } from "../Modal";
 import { colorTransition } from "../tokens";
 import { preview } from "../store/bridge";
@@ -76,7 +78,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
   const resolvingUrl = signal(false);
   const resolvedUrl = signal<ResolvedProblemUrlJs | null>(null);
   const urlResolveFailed = signal(false);
-  const errorMsg = signal("");
+  const errorState = signal<{ error: UiError; fallbackText?: string } | undefined>(undefined);
   const saving = signal(false);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let resolveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -161,7 +163,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
       resolvingUrl.set(false);
       resolvedUrl.set(null);
       urlResolveFailed.set(false);
-      errorMsg.set("");
+      errorState.set(undefined);
       saving.set(false);
     }
   });
@@ -194,7 +196,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
     const firstUrl = p.sources.find((s) => s.url)?.url;
     if (firstUrl && !urlInput().trim()) urlInput.set(firstUrl);
     showSuggestions.set(false);
-    errorMsg.set("");
+    errorState.set(undefined);
   };
 
   const clearLinkedProblem = () => {
@@ -214,7 +216,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
     const rawUrl = urlInput().trim();
 
     if (!pid && !rawProblem && !rawUrl) {
-      errorMsg.set(t("training.manualLog.errorRequired"));
+      errorState.set({ error: {}, fallbackText: t("training.manualLog.errorRequired") });
       return;
     }
 
@@ -244,19 +246,19 @@ export function ManualLogModal(props: ManualLogModalProps) {
     if (effectiveNote) payload.note = effectiveNote;
 
     saving.set(true);
-    errorMsg.set("");
+    errorState.set(undefined);
     try {
       const submitFn = props.submitRecord ?? ((req: ManualLogRequestJs) => preview.trainingLogRecord(req));
       const res = submitFn(payload);
       if (!res.ok) {
-        errorMsg.set(res.error || t("training.manualLog.errorSaveFailed"));
+        errorState.set({ error: toUiError(res) });
         return;
       }
       refresh();
       props.onClose();
       props.onSaved();
     } catch (err) {
-      errorMsg.set(err instanceof Error ? err.message : t("training.manualLog.errorSaveFailed"));
+      errorState.set({ error: toUiError(err) });
     } finally {
       saving.set(false);
     }
@@ -334,7 +336,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
                 onChange={(e) => {
                   const val = e.value;
                   setProblemQuery(val);
-                  errorMsg.set("");
+                  errorState.set(undefined);
                   if (linkedProblemId()) {
                     linkedProblemId.set(undefined);
                   }
@@ -429,7 +431,7 @@ export function ManualLogModal(props: ManualLogModalProps) {
         <If when={resolvingUrl() || Boolean(resolvedUrl()) || urlResolveFailed()}>
           <View
             testID="manual-log-url-preview"
-            class="bg-muted/50 border border-border/70"
+            class="bg-muted/50"
             style={{
               padding: SPACE[12],
               borderRadius: RADIUS.sm,
@@ -624,10 +626,13 @@ export function ManualLogModal(props: ManualLogModalProps) {
         </View>
 
         {/* Fixed error slot */}
-        <If when={errorMsg().length > 0}>
-          <Text testID="manual-log-error" style={{ fontSize: FONT_SIZE.caption }} class="text-destructive">
-            {errorMsg()}
-          </Text>
+        <If when={Boolean(errorState())}>
+          <ErrorDisplay
+            testID="manual-log-error"
+            error={errorState()?.error}
+            fallbackKey="training.manualLog.errorSaveFailed"
+            fallbackText={errorState()?.fallbackText}
+          />
         </If>
 
         {/* Footer actions (lg 32px buttons, Bug #4 / design-system §5) */}

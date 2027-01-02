@@ -8,7 +8,7 @@ import { Input } from "nsh/base";
 import type { PreviewRequest } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
 import { t } from "../i18n";
-import { Btn, createTransientFlag, IconBtn, Lock, Segmented, tip, TruncText } from "../kit";
+import { Btn, createTransientFlag, IconBtn, Lock, Segmented, SOLID_FOCUS_RING, tip, TruncText } from "../kit";
 import { InsetPanel } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { Modal } from "../Modal";
@@ -431,7 +431,7 @@ export function TrdStudio(props: { active: boolean }) {
                   }}
                   trigger={
                     <View
-                      class="bg-primary hover:bg-sidebar-primary border-l border-primary-foreground/20 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                      class={`bg-primary hover:bg-sidebar-primary border-l border-primary-foreground/20 ${SOLID_FOCUS_RING}`}
                       style={{
                         width: 24,
                         height: CONTROL.md,
@@ -929,13 +929,14 @@ export function TrdStudio(props: { active: boolean }) {
           </View>
 
           <If when={blockingErrors().length > 0}>
-            <View style={{ padding: SPACE[12], borderRadius: RADIUS.md, borderWidth: 1, gap: SPACE[6] }} class="border-destructive/40 bg-destructive/5">
+            <View style={{ padding: SPACE[12], borderRadius: RADIUS.md, gap: SPACE[6] }} class="bg-destructive/5">
               <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-destructive">
                 {t("snippets.trd.finalizeBlocking")}
               </Text>
               <Each of={blockingErrors().slice(0, 8)} key={(e, i) => `${i}:${e.snippet}:${e.kind}`}>
                 {(e) => (
                   <Text style={{ fontSize: FONT_SIZE.body }} class="text-destructive">
+                    {/* token-exempt: structured Core TRD preflight diagnostic message */}
                     {e().message}
                   </Text>
                 )}
@@ -944,7 +945,7 @@ export function TrdStudio(props: { active: boolean }) {
           </If>
 
           <If when={verifyWarnings().length > 0}>
-            <View style={{ padding: SPACE[12], borderRadius: RADIUS.md, borderWidth: 1, gap: SPACE[6] }} class="border-border bg-muted/50">
+            <View style={{ padding: SPACE[12], borderRadius: RADIUS.md, gap: SPACE[6] }} class="bg-muted/50">
               <Text style={{ fontSize: FONT_SIZE.body, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
                 {t("snippets.trd.finalizeWarnings")}
               </Text>

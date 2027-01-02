@@ -899,7 +899,7 @@ export function AssetsGalleryModal(props: {
                                   }}
                                 >
                                   <Text
-                                    style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], fontWeight: active() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular }}
+                                    style={{ fontSize: FONT_SIZE.caption, fontVariant: ["tabular-nums"], fontWeight: FONT_WEIGHT.regular }}
                                     class={active() ? "text-foreground" : "text-secondary-foreground"}
                                   >
                                     {`${w()}%`}

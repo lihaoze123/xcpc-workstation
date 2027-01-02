@@ -5,7 +5,10 @@
 import { cleanup, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "../i18n";
+import { ErrorDisplay } from "../ErrorDisplay";
+import type { UiError } from "../errors";
 import { FOCUS_RING, Segmented } from "../kit";
+import { toUiError } from "../logic";
 import { preview } from "../store/bridge";
 import { cardShadow, MONO } from "../theme";
 import { OutputRenderer } from "./OutputRenderer";
@@ -185,7 +188,7 @@ export function HeadlessToolRunner(props: {
   const formValues = signal<Record<string, unknown>>({});
   const result = signal<ToolExecutionResult | undefined>(undefined);
   const resultSeq = signal(0);
-  const errorText = signal<string | undefined>(undefined);
+  const errorState = signal<UiError | undefined>(undefined);
   let runSeq = 0;
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -198,7 +201,7 @@ export function HeadlessToolRunner(props: {
 
   async function execute(tool: ToolSpec, values: Record<string, unknown>) {
     const seq = ++runSeq;
-    errorText.set(undefined);
+    errorState.set(undefined);
     try {
       const coerced = coerceToolInputs(tool, values);
       const res = await preview.pluginRunTool(
@@ -208,7 +211,7 @@ export function HeadlessToolRunner(props: {
       );
       if (seq !== runSeq) return;
       if (!res.ok) {
-        errorText.set(res.error ?? t("tools.runFailed"));
+        errorState.set(toUiError(res));
         result.set(undefined);
         resultSeq.update((s) => s + 1);
         return;
@@ -218,7 +221,7 @@ export function HeadlessToolRunner(props: {
       resultSeq.update((s) => s + 1);
     } catch (err) {
       if (seq !== runSeq) return;
-      errorText.set(err instanceof Error ? err.message : String(err));
+      errorState.set(toUiError(err));
     }
   }
 
@@ -320,15 +323,12 @@ export function HeadlessToolRunner(props: {
       </View>
 
       {/* Live output area */}
-      <If when={Boolean(errorText())}>
-        <View
-          class="bg-card border border-destructive/40"
-          style={{ padding: SPACE[12], borderRadius: RADIUS.md }}
-        >
-          <Text style={{ fontSize: FONT_SIZE.caption }} class="text-destructive">
-            {errorText()}
-          </Text>
-        </View>
+      <If when={Boolean(errorState())}>
+        <ErrorDisplay
+          error={errorState()}
+          plugin={true}
+          fallbackKey="tools.runFailed"
+        />
       </If>
       <If when={result()}>
         {(res) => (

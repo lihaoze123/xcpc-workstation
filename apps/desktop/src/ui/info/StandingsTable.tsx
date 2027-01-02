@@ -514,7 +514,11 @@ export function StandingsTable(props: {
           onChange={(v) => props.onTeamQueryChange(v)}
           style={{ width: SEARCH_W }}
         />
-        <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }} onPress={() => props.onOfficialOnlyChange(!props.officialOnly)}>
+        <View
+          class={FOCUS_RING}
+          style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6], borderRadius: RADIUS.xs }}
+          onPress={() => props.onOfficialOnlyChange(!props.officialOnly)}
+        >
           <Switch
             testID="board-official-only-toggle"
             checked={props.officialOnly}

@@ -40,7 +40,7 @@ import {
   type ScheduleReminderMinutes,
 } from "./info/scheduleReminder";
 import { Collapsible, GUTTER, Section, SectionRow } from "./layout";
-import { abbreviateHome, pathBase } from "./logic";
+import { abbreviateHome, pathBase, toUiError } from "./logic";
 import { AppMenu, MoreTrigger, type MenuEntry } from "./Menu";
 import { OpenFolderButton } from "./OpenFolderButton";
 import { DialogHeader, Modal } from "./Modal";
@@ -849,7 +849,7 @@ function LayoutPane(props: { active: boolean }) {
             }
           />
           <If when={!tplInfo()}>
-            <View class="border border-border bg-muted/40" style={{ borderRadius: RADIUS.md, padding: SPACE[12], gap: SPACE[6] }}>
+            <View class="bg-muted/50" style={{ borderRadius: RADIUS.md, padding: SPACE[12], gap: SPACE[6] }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
                 <Icon name="triangleAlert" size="sm" tone="destructive" />
                 <Text style={{ flex: 1, fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
@@ -964,7 +964,7 @@ function LayoutPane(props: { active: boolean }) {
             }
           />
           <If when={!!edTplExplicit() && !edTplInfo()}>
-            <View class="border border-border bg-muted/40" style={{ borderRadius: RADIUS.md, padding: SPACE[12], gap: SPACE[6] }}>
+            <View class="bg-muted/50" style={{ borderRadius: RADIUS.md, padding: SPACE[12], gap: SPACE[6] }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
                 <Icon name="triangleAlert" size="sm" tone="destructive" />
                 <Text style={{ flex: 1, fontSize: FONT_SIZE.caption, fontWeight: FONT_WEIGHT.semibold }} class="text-foreground">
@@ -1157,7 +1157,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
   const getWorkspaceRoot = props.envService?.workspaceRoot ?? (() => practiceSettings()?.root ?? info().root);
 
   const doctorReport = signal<EnvDoctorReportJs | null>(null);
-  const doctorError = signal<string | null>(null);
+  const doctorError = signal<UiError | null>(null);
   const doctorBusy = signal(false);
   const doctorRefreshed = createTransientFlag(1400);
   /** Healthy checks stay folded behind 「查看全部」. */
@@ -1219,11 +1219,11 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
         doctorError.set(null);
         if (interactive) doctorRefreshed.trigger();
       } else {
-        doctorError.set(res.error ?? "unknown error");
+        doctorError.set(toUiError(res));
       }
     } catch (err) {
       if (!alive) return;
-      doctorError.set(err instanceof Error ? err.message : String(err));
+      doctorError.set(toUiError(err));
     } finally {
       if (alive) doctorBusy.set(false);
     }
@@ -1382,7 +1382,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
                   <View style={{ minWidth: 0, gap: SPACE[2] }}>
                     <Text
                       testID={isActive() ? "toolchain-active-name" : undefined}
-                      style={{ fontSize: FONT_SIZE.strong, fontWeight: isActive() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular }}
+                      style={{ fontSize: FONT_SIZE.strong, fontWeight: FONT_WEIGHT.semibold }}
                       class="text-foreground"
                     >
                       {compiler().name}
@@ -1440,6 +1440,7 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
               </If>
             </View>
             <If when={Boolean(status().error) || invalidOverride()}>
+              {/* token-exempt: toolchain override status diagnostic */}
               <Text testID="toolchain-override-invalid" style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-destructive">
                 {status().error ?? t("settings.toolchain.overrideInvalid", { path: status().overridePath ?? "" })}
               </Text>
@@ -1553,13 +1554,11 @@ export function ToolchainPane(props: ToolchainPaneProps = {}) {
         >
           <If when={Boolean(doctorError())}>
             <SectionRow first>
-              <Text
+              <ErrorDisplay
                 testID="env-doctor-error"
-                style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
-                class="text-destructive"
-              >
-                {t("settings.env.doctorFailed", { error: doctorError() ?? "" })}
-              </Text>
+                error={doctorError() ?? undefined}
+                fallbackKey="settings.env.doctorFailed"
+              />
             </SectionRow>
           </If>
 
@@ -2913,7 +2912,7 @@ export function SettingsView(props: { active?: boolean } = {}) {
                                     minWidth: 0,
                                     fontSize: FONT_SIZE.body,
                                     lineHeight: LINE_HEIGHT.body,
-                                    fontWeight: selected() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+                                    fontWeight: FONT_WEIGHT.regular,
                                     numberOfLines: 1,
                                     textOverflow: "ellipsis",
                                   }}

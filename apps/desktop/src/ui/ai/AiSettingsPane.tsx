@@ -7,8 +7,11 @@
 import { computed, effect, linkedSignal, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { t, type MessageKey } from "../i18n";
+import { ErrorDisplay } from "../ErrorDisplay";
+import type { UiError } from "../errors";
 import { Icon } from "../Icon";
 import { Btn, Chevron, FOCUS_RING, IconBtn, tip } from "../kit";
+import { toUiError } from "../logic";
 import { Section, SectionRow } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
@@ -137,13 +140,14 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   const setEnabled = props.onEnabledChange ?? setGlobalAiEnabled;
 
   const snapshot = signal<AiSettingsSnapshot | undefined>(undefined);
-  const loadError = signal<string | undefined>(undefined);
+  const loadError = signal<UiError | undefined>(undefined);
+  const loadingSettings = signal(false);
   const loadedOnce = signal(false);
 
   // Draft values for debounced / onBlur persistence.
   const proxyDraft = signal("");
   const keyDrafts = signal<Record<string, string>>({});
-  const keyErrors = signal<Record<string, string>>({});
+  const keyErrors = signal<Record<string, UiError | undefined>>({});
   const manualModelDrafts = signal<Record<string, string>>({});
   const probeStates = signal<Record<string, ProbeUiState>>({});
   const fetchingProviderId = signal<string | undefined>(undefined);
@@ -156,12 +160,17 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
     | undefined
   >(undefined);
 
+  let loadRequested = false;
+
   async function loadSettings() {
+    if (loadingSettings()) return;
+    loadingSettings.set(true);
     loadError.set(undefined);
     try {
       const res = await bridge.getSettings();
       if (!res.ok || !res.snapshot) {
-        loadError.set(res.error || res.code || "操作失败");
+        loadRequested = false;
+        loadError.set(toUiError(res));
         return;
       }
       const normalized: AiSettingsSnapshot = {
@@ -175,13 +184,15 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
       bumpAiConfigRevision();
       loadedOnce.set(true);
     } catch (e) {
-      loadError.set(e instanceof Error ? e.message : String(e));
+      loadRequested = false;
+      loadError.set(toUiError(e));
+    } finally {
+      loadingSettings.set(false);
     }
   }
 
   // Zero-trace guarantee: never read ai.toml or probe keyring when AI is disabled.
   // Schedule outside the effect tracking scope so async loaders never subscribe to internal signals.
-  let loadRequested = false;
   effect(() => {
     if (isEnabled() && !loadRequested) {
       loadRequested = true;
@@ -298,11 +309,11 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
   async function saveApiKey(providerId: string, rawKey: string) {
     const trimmed = rawKey.trim();
     if (!trimmed) return;
-    keyErrors.set({ ...keyErrors(), [providerId]: "" });
+    keyErrors.set({ ...keyErrors(), [providerId]: undefined });
     try {
       const res = await bridge.setApiKey(providerId, trimmed);
       if (!res.ok || !res.data) {
-        keyErrors.set({ ...keyErrors(), [providerId]: res.error || res.code || "操作失败" });
+        keyErrors.set({ ...keyErrors(), [providerId]: toUiError(res) });
         return;
       }
       keyDrafts.set({ ...keyDrafts(), [providerId]: "" });
@@ -327,17 +338,17 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
     } catch (e) {
       keyErrors.set({
         ...keyErrors(),
-        [providerId]: e instanceof Error ? e.message : String(e),
+        [providerId]: toUiError(e),
       });
     }
   }
 
   async function clearApiKey(providerId: string) {
-    keyErrors.set({ ...keyErrors(), [providerId]: "" });
+    keyErrors.set({ ...keyErrors(), [providerId]: undefined });
     try {
       const res = await bridge.setApiKey(providerId, "");
       if (!res.ok) {
-        keyErrors.set({ ...keyErrors(), [providerId]: res.error || res.code || "操作失败" });
+        keyErrors.set({ ...keyErrors(), [providerId]: toUiError(res) });
         return;
       }
       keyDrafts.set({ ...keyDrafts(), [providerId]: "" });
@@ -358,7 +369,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
     } catch (e) {
       keyErrors.set({
         ...keyErrors(),
-        [providerId]: e instanceof Error ? e.message : String(e),
+        [providerId]: toUiError(e),
       });
     }
   }
@@ -596,18 +607,30 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
         <View testID="ai-settings-body" style={{ gap: SPACE[24] }}>
           <If when={Boolean(loadError())}>
             <View
-              testID="ai-settings-load-error"
               style={{
                 padding: SPACE[12],
                 borderRadius: RADIUS.sm,
-                borderWidth: 1,
                 gap: SPACE[4],
               }}
-              class="bg-muted border-border"
+              class="bg-muted/50"
             >
-              <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }} class="text-destructive">
-                {loadError() ?? ""}
-              </Text>
+              <ErrorDisplay
+                testID="ai-settings-load-error"
+                error={loadError()}
+                action={
+                  <Btn
+                    testID="ai-settings-retry-btn"
+                    size="sm"
+                    variant="outline"
+                    label={t("ai.panel.retry")}
+                    disabled={loadingSettings()}
+                    onPress={() => {
+                      loadRequested = true;
+                      void loadSettings();
+                    }}
+                  />
+                }
+              />
             </View>
           </If>
 
@@ -740,7 +763,7 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
 
                 const credStatus = () => snapshot()?.credentials[pid];
                 const probe = () => probeStates()[pid];
-                const keyErr = () => keyErrors()[pid] ?? "";
+                const keyErr = () => keyErrors()[pid];
                 const isFetching = () => fetchingProviderId() === pid;
 
                 const commitName = () => {
@@ -965,21 +988,15 @@ export function AiSettingsPane(props: AiSettingsPaneProps) {
                     </View>
 
                     {/* API Key 原位保存失败提示（B2：成功静默，失败原位红字） */}
-                    <If when={keyErr().length > 0}>
+                    <If when={Boolean(keyErr())}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[12] }}>
                         <View style={{ width: 72 }} />
-                        <Text
-                          testID={`ai-provider-key-error-${pid}`}
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            fontSize: FONT_SIZE.caption,
-                            lineHeight: LINE_HEIGHT.caption,
-                          }}
-                          class="text-destructive"
-                        >
-                          {keyErr()}
-                        </Text>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <ErrorDisplay
+                            testID={`ai-provider-key-error-${pid}`}
+                            error={keyErr()}
+                          />
+                        </View>
                       </View>
                     </If>
 

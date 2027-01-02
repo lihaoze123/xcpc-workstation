@@ -11,7 +11,9 @@ import type {
   ProblemSummaryJs,
   SamplePairJs,
 } from "xcpc-workstation/native";
-import { t } from "./i18n";
+import { t, type MessageKey } from "./i18n";
+import type { UiError } from "./errors";
+import { matchPluginError } from "./tools/pluginErrors";
 
 export type SidebarGroupSelection =
   | { kind: "all" }
@@ -637,6 +639,135 @@ export function errorCopy(code: string | null | undefined, raw?: string | null):
 /** The text 复制详情 puts on the clipboard. */
 export function errorDetails(code: string | null | undefined, raw: string | null | undefined, context?: string): string {
   return [context, code ? `code: ${code}` : undefined, raw ? `error: ${raw}` : undefined].filter(Boolean).join("\n");
+}
+
+export type ErrorToastInput =
+  | UiError
+  | {
+      code?: string | null;
+      errorCode?: string | null;
+      error?: string | null;
+      message?: string | null;
+      context?: string;
+      referencing?: string[];
+    }
+  | Error
+  | string
+  | null
+  | undefined
+  | unknown;
+
+export interface ExtractedErrorFields {
+  code?: string;
+  raw?: string;
+  context?: string;
+  referencing?: string[];
+}
+
+export interface ResolveErrorOptions {
+  /** Localized fallback key used when `errorCopy` has no specific translation. */
+  fallbackKey?: MessageKey;
+  /** Optional pre-localized fallback text used when `errorCopy` has no specific translation. */
+  fallbackText?: string;
+  /** Optional context prefix (also included in Copy Details). */
+  context?: string;
+  /** When true, also map plugin-specific error codes/transport errors before `errorCopy`. */
+  plugin?: boolean;
+}
+
+export interface ResolvedErrorPresentation {
+  text: string;
+  next?: string;
+  rule: boolean;
+  details?: string;
+}
+
+export function extractErrorFields(input: ErrorToastInput): ExtractedErrorFields {
+  if (input == null) return {};
+  if (typeof input === "string") {
+    const trimmed = input.trim();
+    return trimmed ? { raw: trimmed } : {};
+  }
+  if (input instanceof Error) {
+    const maybeCode = (input as { code?: unknown }).code;
+    const code = typeof maybeCode === "string" && maybeCode.trim() ? maybeCode.trim() : undefined;
+    const raw = input.message?.trim() || String(input);
+    return { code, raw };
+  }
+  if (typeof input === "object") {
+    const obj = input as Record<string, unknown>;
+    const code =
+      typeof obj.code === "string" && obj.code.trim()
+        ? obj.code.trim()
+        : typeof obj.errorCode === "string" && obj.errorCode.trim()
+          ? obj.errorCode.trim()
+          : undefined;
+    const raw =
+      typeof obj.error === "string" && obj.error.trim()
+        ? obj.error.trim()
+        : typeof obj.message === "string" && obj.message.trim()
+          ? obj.message.trim()
+          : undefined;
+    const context = typeof obj.context === "string" && obj.context.trim() ? obj.context.trim() : undefined;
+    const referencing = Array.isArray(obj.referencing)
+      ? obj.referencing.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      : undefined;
+    return { code, raw, context, referencing: referencing?.length ? referencing : undefined };
+  }
+  const s = String(input).trim();
+  return s ? { raw: s } : {};
+}
+
+/** Converts an unknown error or bridge failure payload into a normalized `UiError`. */
+export function toUiError(input: ErrorToastInput, context?: string): UiError {
+  const { code, raw, context: extractedContext, referencing } = extractErrorFields(input);
+  return {
+    code,
+    error: raw,
+    context: context?.trim() || extractedContext,
+    referencing,
+  };
+}
+
+/**
+ * Resolves any Core/plugin/caught error into plain-language localized text and optional
+ * structured `Copy Details` payload (shared by `Toast` and `ErrorDisplay`, design-system §7.3).
+ */
+export function resolveErrorPresentation(
+  input: ErrorToastInput,
+  opts?: ResolveErrorOptions,
+): ResolvedErrorPresentation {
+  const { code, raw, context: extractedContext, referencing } = extractErrorFields(input);
+  const ctx = opts?.context?.trim() || extractedContext;
+
+  const pluginMsg = opts?.plugin ? matchPluginError(raw) : undefined;
+  const copy = pluginMsg ? { message: pluginMsg, rule: false } : errorCopy(code, raw);
+  const genericText = t("error.generic");
+
+  let baseMessage = copy.message;
+  if (!pluginMsg && baseMessage === genericText) {
+    if (opts?.fallbackText?.trim()) {
+      baseMessage = opts.fallbackText.trim();
+    } else if (opts?.fallbackKey) {
+      baseMessage = t(opts.fallbackKey);
+    } else if (opts?.plugin) {
+      baseMessage = t("tools.error.operationFailed");
+    }
+  }
+
+  const text = ctx && !copy.rule ? t("error.contextJoin", { context: ctx, message: baseMessage }) : baseMessage;
+  const refs = referencing?.length ? `referencing: ${referencing.join(", ")}` : undefined;
+  const details =
+    code || raw
+      ? [errorDetails(code, raw, ctx), refs].filter(Boolean).join("\n") || undefined
+      : undefined;
+
+  return {
+    text,
+    next: copy.next,
+    rule: copy.rule,
+    details,
+  };
 }
 
 /** A problem/contest ID as the Core accepts it (`xcpc_domain::InvalidId`). */

@@ -7,8 +7,10 @@
 import { colorScheme, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { locale, t } from "./i18n";
+import { ErrorDisplay } from "./ErrorDisplay";
+import type { UiError } from "./errors";
 import { Btn, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
-import { abbreviateHome } from "./logic";
+import { abbreviateHome, toUiError } from "./logic";
 import { Modal } from "./Modal";
 import { preview } from "./store/bridge";
 import { canHideSpace, goAuthoring, goSpace, setSpaceHidden, spaceHidden } from "./store/navigation";
@@ -43,7 +45,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void; i
   const selectedTemplate = signal<DefaultTemplate>("olymp-classic");
   const includeExample = signal(false);
   const creating = signal(false);
-  const err = signal<string | undefined>(undefined);
+  const err = signal<{ error: UiError; fallbackText?: string } | undefined>(undefined);
 
   effect(() => {
     if (props.open) {
@@ -85,7 +87,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void; i
     });
     if (picked.cancelled) return;
     if (picked.error) {
-      err.set(picked.error);
+      err.set({ error: toUiError(picked) });
       return;
     }
     if (picked.path) {
@@ -98,7 +100,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void; i
     const base = parentDir().trim();
     const rawName = workspaceName().trim();
     if (rawName && (rawName.includes("/") || rawName.includes("\\") || rawName === "." || rawName === "..")) {
-      err.set(t("newWorkspace.error.nameSeparators"));
+      err.set({ error: {}, fallbackText: t("newWorkspace.error.nameSeparators") });
       return;
     }
     const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
@@ -111,7 +113,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void; i
     err.set(undefined);
     try {
       if (!guardWorkspaceTransition({ silent: true })) {
-        err.set(t("workspace.transitionBlocked"));
+        err.set({ error: {}, fallbackText: t("workspace.transitionBlocked") });
         return;
       }
       const seq = beginWorkspaceTransition();
@@ -128,7 +130,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void; i
       if (!isLatestWorkspaceTransition(seq)) return;
       // Initialization failures can carry the previous workspace's non-empty root.
       if (res.error || !res.root || !adoptNewWorkspace(res, seq)) {
-        err.set(res.error || t("ctx.newWorkspace"));
+        err.set({ error: toUiError(res), fallbackText: t("ctx.newWorkspace") });
         return;
       }
       if (intent() === "training") {
@@ -148,7 +150,7 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void; i
       }
       props.onClose();
     } catch (e) {
-      err.set(e instanceof Error ? e.message : String(e));
+      err.set({ error: toUiError(e), fallbackText: t("ctx.newWorkspace") });
     } finally {
       creating.set(false);
     }
@@ -288,13 +290,11 @@ export function NewWorkspaceModal(props: { open: boolean; onClose: () => void; i
           <WorkspaceSkillsRow />
 
           <If when={Boolean(err())}>
-            <Text
+            <ErrorDisplay
               testID="new-workspace-error"
-              style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption }}
-              class="text-destructive"
-            >
-              {err()}
-            </Text>
+              error={err()?.error}
+              fallbackText={err()?.fallbackText}
+            />
           </If>
         </Scroll>
 

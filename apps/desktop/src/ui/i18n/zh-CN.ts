@@ -1122,7 +1122,7 @@ export const zhCN = {
   "settings.env.doctorMissingCount": "缺失 {count}",
   "settings.env.fixBuildPch": "构建 PCH",
   "settings.env.fixConfigureCompiler": "重新检测",
-  "settings.env.doctorFailed": "环境检查未能完成：{error}",
+  "settings.env.doctorFailed": "环境检查未能完成",
 
   "settings.env.pchRebuild": "重建 PCH",
   "settings.env.pchBuilding": "构建中",

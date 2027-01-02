@@ -341,7 +341,8 @@ function NewProblem(props: { open: boolean; addTo?: string; initialGroup?: strin
         <View
           testID="new-problem-advanced-toggle"
           onPress={() => showAdvanced.set(!showAdvanced())}
-          style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], alignSelf: "flex-start" }}
+          class={FOCUS_RING}
+          style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], alignSelf: "flex-start", borderRadius: RADIUS.xs }}
         >
           <Icon name={showAdvanced() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
           <Text style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1 }} class="text-muted-foreground">

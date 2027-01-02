@@ -22,8 +22,11 @@ import {
   type VpSessionJs,
 } from "xcpc-workstation/native";
 import { locale, t } from "../i18n";
+import { ErrorDisplay } from "../ErrorDisplay";
+import type { UiError } from "../errors";
 import { Icon } from "../Icon";
 import { Btn, DelayedSpinner, FOCUS_RING, IconBtn, SearchInput, Segmented, tip, TruncText } from "../kit";
+import { toUiError } from "../logic";
 import { DetailHeader, EmptyState, FilterEmpty, Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { ConfirmDeleteModal } from "../Modal";
@@ -170,7 +173,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   const standingsOpen = signal(false);
   const standings = signal<BoardStandingsJs | null>(null);
   const loadingStandings = signal(false);
-  const standingsError = signal<string | null>(null);
+  const standingsError = signal<UiError | null>(null);
   const teamQuery = signal("");
   const officialOnly = signal(true);
   const timelineTeam = signal<BoardRowJs | null>(null);
@@ -455,7 +458,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
       const res = await preview.infoGetBoardStandingsAsync(contestId, null, false, "original", null, null, null);
       if (seq !== standingsSeq) return;
       if (!res.ok) {
-        standingsError.set(res.error ?? t("info.board.standingsError"));
+        standingsError.set(toUiError(res));
         return;
       }
       standings.set(res.standings ?? null);
@@ -1017,9 +1020,11 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
             else={
               <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: SPACE[8] }}>
                 <If when={Boolean(standingsError())}>
-                  <Text style={TYPE.body} class="text-destructive">
-                    {standingsError()}
-                  </Text>
+                  <ErrorDisplay
+                    error={standingsError() ?? undefined}
+                    fallbackKey="info.board.standingsError"
+                    align="center"
+                  />
                   <Btn
                     size="sm"
                     variant="outline"

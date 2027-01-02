@@ -50,32 +50,7 @@ fn tristate_patch_types_declare_valid_ts_interfaces_and_decode_keep_clear_set() 
     assert_eq!(cm.blank_pages, Some(false));
 }
 
-#[test]
-fn static_ui_design_token_guardrail() {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = vec![manifest.join("App.tsx")];
-    let mut stack = vec![manifest.join("src/ui")];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                let dir_name = path.file_name().and_then(|s| s.to_str());
-                if dir_name == Some("tokens") || dir_name == Some(".nsh") {
-                    continue;
-                }
-                stack.push(path);
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if !name.ends_with(".tsx") || name.ends_with(".test.tsx") || name == "BrandIcon.tsx" {
-                continue;
-            }
-            files.push(path);
-        }
-    }
-
+fn scan_design_token_violations(rel: &str, text: &str) -> Vec<String> {
     const STYLE_PROPS: &[&str] = &[
         "fontSize",
         "fontWeight",
@@ -101,6 +76,19 @@ fn static_ui_design_token_guardrail() {
         "borderTopRightRadius",
         "borderBottomLeftRadius",
         "borderBottomRightRadius",
+    ];
+
+    const SELECTION_COND_IDENTS: &[&str] = &[
+        "isActive",
+        "active",
+        "isSelected",
+        "selected",
+        "isCurrent",
+        "current",
+        "isSel",
+        "scopeMatches",
+        "hovered",
+        "focused",
     ];
 
     fn is_ident_char(b: u8) -> bool {
@@ -152,76 +140,262 @@ fn static_ui_design_token_guardrail() {
         Some(&rest[..idx])
     }
 
-    let mut violations = Vec::new();
-    for path in files {
-        let rel = path.strip_prefix(manifest).unwrap_or(&path).display();
-        let text = std::fs::read_to_string(&path).unwrap();
-        let lines: Vec<&str> = text.lines().collect();
-        for (i, &line) in lines.iter().enumerate() {
-            let prev = if i > 0 { Some(lines[i - 1]) } else { None };
-            match exemption_status(line, prev) {
-                Some(true) => continue,
-                Some(false) => {
-                    violations.push(format!("{rel}:{}: empty token-exempt reason", i + 1));
-                    continue;
-                }
-                None => {}
-            }
-
-            let bytes = line.as_bytes();
-            // 1. Raw style property numeric literals
-            for &prop in STYLE_PROPS {
-                let mut offset = 0;
-                while let Some(pos) = line[offset..].find(prop) {
-                    let abs = offset + pos;
-                    offset = abs + prop.len();
-                    if abs > 0 && is_ident_char(bytes[abs - 1]) {
-                        continue;
-                    }
-                    if let Some(num) = parse_numeric_after_colon(&line[offset..]) {
-                        violations.push(format!("{rel}:{}: raw {prop}: {num}", i + 1));
-                    }
-                }
-            }
-
-            // 2. Raw control heights (18..=40)
+    fn has_brand_tinted_class(line: &str) -> Option<&'static str> {
+        for prefix in ["bg-primary/", "border-primary/"] {
             let mut offset = 0;
-            while let Some(pos) = line[offset..].find("height") {
+            while let Some(pos) = line[offset..].find(prefix) {
                 let abs = offset + pos;
-                offset = abs + "height".len();
-                if abs > 0 && is_ident_char(bytes[abs - 1]) {
-                    continue;
-                }
-                if let Some(num) = parse_numeric_after_colon(&line[offset..])
-                    && let Ok(v) = num.parse::<u32>()
-                    && (18..=40).contains(&v)
+                offset = abs + prefix.len();
+                let before_ok = abs == 0
+                    || matches!(
+                        line.as_bytes()[abs - 1],
+                        b' ' | b'\t' | b'"' | b'\'' | b'`' | b':'
+                    );
+                if before_ok
+                    && line[offset..]
+                        .bytes()
+                        .next()
+                        .is_some_and(|b| b.is_ascii_digit())
                 {
-                    violations.push(format!("{rel}:{}: raw control height: {num}", i + 1));
-                }
-            }
-
-            // 3. Raw <Icon size={number}> or strokeWidth=
-            if let Some(icon_pos) = line.find("<Icon") {
-                let tag = &line[icon_pos..];
-                if let Some(sz_pos) = tag.find("size={") {
-                    let inner = tag[sz_pos + "size={".len()..].trim_start();
-                    if inner.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
-                        violations
-                            .push(format!("{rel}:{}: raw numeric <Icon size={{...}}>", i + 1));
-                    }
-                }
-                if tag.contains("strokeWidth=") {
-                    violations.push(format!("{rel}:{}: caller <Icon strokeWidth=...>", i + 1));
+                    return Some(prefix);
                 }
             }
         }
+        None
+    }
+
+    fn has_solid_bg(line: &str) -> bool {
+        let bytes = line.as_bytes();
+        for needle in ["bg-primary", "bg-destructive"] {
+            let mut offset = 0;
+            while let Some(pos) = line[offset..].find(needle) {
+                let abs = offset + pos;
+                offset = abs + needle.len();
+                let before_ok =
+                    abs == 0 || matches!(bytes[abs - 1], b' ' | b'\t' | b'"' | b'\'' | b'`');
+                let after_ok = offset >= bytes.len()
+                    || matches!(bytes[offset], b' ' | b'\t' | b'"' | b'\'' | b'`');
+                if before_ok && after_ok {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn has_non_solid_focus_ring(line: &str) -> bool {
+        if line.contains("SOLID_FOCUS_RING") {
+            return false;
+        }
+        if line.contains("focus-visible:ring-ring") {
+            return true;
+        }
+        let bytes = line.as_bytes();
+        let mut offset = 0;
+        while let Some(pos) = line[offset..].find("FOCUS_RING") {
+            let abs = offset + pos;
+            offset = abs + "FOCUS_RING".len();
+            let before_ok = abs == 0 || !is_ident_char(bytes[abs - 1]);
+            let after_ok = offset >= bytes.len() || !is_ident_char(bytes[offset]);
+            if before_ok && after_ok {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn has_selection_weight_jitter(line: &str) -> bool {
+        let Some(q_pos) = line.find('?') else {
+            return false;
+        };
+        let after_q = &line[q_pos + 1..];
+        let toggles_weight = (after_q.contains("FONT_WEIGHT.semibold")
+            && after_q.contains("FONT_WEIGHT.regular"))
+            && after_q.contains(':');
+        if !toggles_weight {
+            return false;
+        }
+        let before_q = &line[..q_pos];
+        let bytes = before_q.as_bytes();
+        for &ident in SELECTION_COND_IDENTS {
+            let mut offset = 0;
+            while let Some(pos) = before_q[offset..].find(ident) {
+                let abs = offset + pos;
+                offset = abs + ident.len();
+                let before_ok = abs == 0 || !is_ident_char(bytes[abs - 1]);
+                let after_ok = offset >= bytes.len() || !is_ident_char(bytes[offset]);
+                if before_ok && after_ok {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    // BuildConsole.tsx handled in parallel P1 PR
+    let skip_build_console_craft = rel.ends_with("src/ui/studio/BuildConsole.tsx");
+    let is_editor_theme = rel.ends_with("src/ui/editor/SourceEditor.tsx")
+        || rel.ends_with("src/ui/editor/RichMarkdownEditor.tsx");
+
+    let mut violations = Vec::new();
+    let lines: Vec<&str> = text.lines().collect();
+    for (i, &line) in lines.iter().enumerate() {
+        let prev = if i > 0 { Some(lines[i - 1]) } else { None };
+        match exemption_status(line, prev) {
+            Some(true) => continue,
+            Some(false) => {
+                violations.push(format!("{rel}:{}: empty token-exempt reason", i + 1));
+                continue;
+            }
+            None => {}
+        }
+
+        let trimmed = line.trim();
+        if trimmed.starts_with("//") || trimmed.starts_with('*') {
+            continue;
+        }
+
+        let bytes = line.as_bytes();
+        // 1. Raw style property numeric literals
+        for &prop in STYLE_PROPS {
+            let mut offset = 0;
+            while let Some(pos) = line[offset..].find(prop) {
+                let abs = offset + pos;
+                offset = abs + prop.len();
+                if abs > 0 && is_ident_char(bytes[abs - 1]) {
+                    continue;
+                }
+                if let Some(num) = parse_numeric_after_colon(&line[offset..]) {
+                    violations.push(format!("{rel}:{}: raw {prop}: {num}", i + 1));
+                }
+            }
+        }
+
+        // 2. Raw control heights (18..=40)
+        let mut offset = 0;
+        while let Some(pos) = line[offset..].find("height") {
+            let abs = offset + pos;
+            offset = abs + "height".len();
+            if abs > 0 && is_ident_char(bytes[abs - 1]) {
+                continue;
+            }
+            if let Some(num) = parse_numeric_after_colon(&line[offset..])
+                && let Ok(v) = num.parse::<u32>()
+                && (18..=40).contains(&v)
+            {
+                violations.push(format!("{rel}:{}: raw control height: {num}", i + 1));
+            }
+        }
+
+        // 3. Raw <Icon size={number}> or strokeWidth=
+        if let Some(icon_pos) = line.find("<Icon") {
+            let tag = &line[icon_pos..];
+            if let Some(sz_pos) = tag.find("size={") {
+                let inner = tag[sz_pos + "size={".len()..].trim_start();
+                if inner.bytes().next().is_some_and(|b| b.is_ascii_digit()) {
+                    violations.push(format!("{rel}:{}: raw numeric <Icon size={{...}}>", i + 1));
+                }
+            }
+            if tag.contains("strokeWidth=") {
+                violations.push(format!("{rel}:{}: caller <Icon strokeWidth=...>", i + 1));
+            }
+        }
+
+        // 4. Brand-tinted surface/border classes (`bg-primary/*`, `border-primary/*`)
+        if !is_editor_theme
+            && !line.contains("handleClass=")
+            && let Some(prefix) = has_brand_tinted_class(line)
+        {
+            violations.push(format!(
+                "{rel}:{}: brand-tinted `{prefix}*` class violates neutral surface color budget",
+                i + 1
+            ));
+        }
+
+        // 5. Solid `bg-primary` / `bg-destructive` paired with `FOCUS_RING` instead of `SOLID_FOCUS_RING`
+        if !skip_build_console_craft && has_solid_bg(line) && has_non_solid_focus_ring(line) {
+            violations.push(format!(
+                "{rel}:{}: solid bg-primary/bg-destructive control must use SOLID_FOCUS_RING, not FOCUS_RING",
+                i + 1
+            ));
+        }
+
+        // 6. Selection-state fontWeight jitter toggles
+        if !skip_build_console_craft && has_selection_weight_jitter(line) {
+            violations.push(format!(
+                "{rel}:{}: selection-state fontWeight ternary causes horizontal text jitter (keep constant weight)",
+                i + 1
+            ));
+        }
+    }
+    violations
+}
+
+#[test]
+fn static_ui_design_token_guardrail() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![manifest.join("App.tsx")];
+    let mut stack = vec![manifest.join("src/ui")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let dir_name = path.file_name().and_then(|s| s.to_str());
+                if dir_name == Some("tokens") || dir_name == Some(".nsh") {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".tsx") || name.ends_with(".test.tsx") || name == "BrandIcon.tsx" {
+                continue;
+            }
+            files.push(path);
+        }
+    }
+
+    let mut violations = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(manifest)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let text = std::fs::read_to_string(&path).unwrap();
+        violations.extend(scan_design_token_violations(&rel, &text));
     }
 
     assert!(
         violations.is_empty(),
-        "Phase 6D §2.4 design token guardrail violations:\n{}",
+        "Phase 6D §2.4 design token & UI craft guardrail violations:\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn static_ui_design_token_guardrail_rejects_ui_craft_violations() {
+    let bad = r#"
+        <View class="bg-primary/10 border border-primary/40" />
+        <Pressable class={`bg-primary text-primary-foreground ${FOCUS_RING}`} />
+        <Pressable class="bg-destructive text-destructive-foreground focus-visible:ring-ring" />
+        <Text style={{ fontWeight: isActive() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular }}>Tab</Text>
+    "#;
+    let found = scan_design_token_violations("fixture.tsx", bad);
+    assert_eq!(found.len(), 4, "expected 4 violations, got: {found:#?}");
+
+    let good = r#"
+        <Pressable class={`bg-primary text-primary-foreground ${SOLID_FOCUS_RING}`} />
+        <Pressable class={`hover:bg-destructive/15 ${FOCUS_RING}`} />
+        <ResizablePanelGroup handleClass="w-px bg-border group-hover:bg-primary/50" />
+        <Text style={{ fontWeight: isHeader ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular }}>Header</Text>
+        <Text style={{ fontWeight: row().isRead ? FONT_WEIGHT.regular : FONT_WEIGHT.semibold }}>Feed</Text>
+        <View class="bg-primary/20" /> // token-exempt: explicit resize indicator
+    "#;
+    let clean = scan_design_token_violations("fixture.tsx", good);
+    assert!(clean.is_empty(), "expected 0 violations, got: {clean:#?}");
 }
 
 #[test]
@@ -1315,5 +1489,203 @@ fn static_ui_error_toast_guardrail_rejects_raw_errors() {
         showToast({ tone: "issues", text: zhEn("中文", "English") });
     "#;
     let clean = scan_error_toast_violations("fixture.tsx", good);
+    assert!(clean.is_empty(), "expected 0 violations, got: {clean:#?}");
+}
+
+fn scan_inline_error_violations(rel: &str, text: &str) -> Vec<String> {
+    fn is_ident_char(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+    }
+
+    fn has_prop_access(hay: &str, prop: &str) -> bool {
+        let bytes = hay.as_bytes();
+        let needle = format!(".{prop}");
+        let mut offset = 0;
+        while let Some(pos) = hay[offset..].find(&needle) {
+            let abs = offset + pos;
+            offset = abs + needle.len();
+            let after_ok = offset >= bytes.len() || !is_ident_char(bytes[offset]);
+            if after_ok {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn has_raw_error_string_cast(hay: &str) -> bool {
+        let mut offset = 0;
+        while let Some(pos) = hay[offset..].find("String(") {
+            let abs = offset + pos;
+            offset = abs + "String(".len();
+            let arg = hay[offset..].trim_start();
+            if arg.starts_with("err")
+                || arg.starts_with("error")
+                || arg.starts_with("e)")
+                || arg.starts_with("e,")
+                || arg.starts_with("ex")
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    let bytes = text.as_bytes();
+    let mut violations = Vec::new();
+    let mut offset = 0;
+    while let Some(pos) = text[offset..].find("<Text") {
+        let abs = offset + pos;
+        offset = abs + "<Text".len();
+        if offset < bytes.len() && is_ident_char(bytes[offset]) {
+            continue;
+        }
+        // Walk opening tag until matching `>` at brace depth 0
+        let mut depth = 0i32;
+        let mut quote: Option<u8> = None;
+        let mut i = offset;
+        let mut self_closing = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else if depth == 0 && (b == b'"' || b == b'\'') {
+                quote = Some(b);
+            } else if b == b'{' {
+                depth += 1;
+            } else if b == b'}' {
+                depth -= 1;
+            } else if b == b'>' && depth == 0 {
+                if i > 0 && bytes[i - 1] == b'/' {
+                    self_closing = true;
+                }
+                break;
+            }
+            i += 1;
+        }
+        if self_closing || i >= bytes.len() {
+            continue;
+        }
+        let open_tag = &text[abs..=i];
+        if !open_tag.contains("text-destructive") {
+            continue;
+        }
+        let Some(close_rel) = text[i + 1..].find("</Text>") else {
+            continue;
+        };
+        let body = &text[i + 1..i + 1 + close_rel];
+        offset = i + 1 + close_rel + "</Text>".len();
+
+        // Check token-exempt on preceding line, opening tag, or body
+        let line_start = text[..abs].rfind('\n').map_or(0, |p| p + 1);
+        let prev_start = text[..line_start.saturating_sub(1)]
+            .rfind('\n')
+            .map_or(0, |p| p + 1);
+        let before = &text[prev_start..abs];
+        if before.contains("token-exempt:")
+            || open_tag.contains("token-exempt:")
+            || body.contains("token-exempt:")
+        {
+            continue;
+        }
+
+        let line = text[..abs].matches('\n').count() + 1;
+        let mut reason: Option<&str> = None;
+        if has_prop_access(body, "error") {
+            reason =
+                Some("renders raw `.error` inside text-destructive <Text> — use <ErrorDisplay>");
+        } else if has_prop_access(body, "message") {
+            reason =
+                Some("renders raw `.message` inside text-destructive <Text> — use <ErrorDisplay>");
+        } else if body.contains("instanceof Error") || has_raw_error_string_cast(body) {
+            reason = Some(
+                "renders raw Error/String(err) inside text-destructive <Text> — use <ErrorDisplay>",
+            );
+        } else if body.contains("formatPluginError(") || body.contains("errorCopy(") {
+            reason =
+                Some("bypasses <ErrorDisplay> (no Copy Details) inside text-destructive <Text>");
+        }
+        if let Some(msg) = reason {
+            violations.push(format!("{rel}:{line}: {msg}"));
+        }
+    }
+    violations
+}
+
+/// Design-system §7.3 inline-error guardrail: non-test UI files must render Core/plugin/caught
+/// inline errors via `<ErrorDisplay>` (which translates via `errorCopy` and attaches `Copy Details`),
+/// never rendering raw `.error`, `.message`, `instanceof Error`, `String(err)`, or `formatPluginError`
+/// directly inside a `text-destructive` `<Text>` block.
+#[test]
+fn static_ui_inline_error_guardrail() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![manifest.join("App.tsx")];
+    let mut stack = vec![manifest.join("src/ui")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let dir_name = path.file_name().and_then(|s| s.to_str());
+                if dir_name == Some("tokens") || dir_name == Some(".nsh") {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".tsx")
+                || name.ends_with(".test.tsx")
+                || name.contains("Harness")
+                || name == "ErrorDisplay.tsx"
+                || name == "Toast.tsx"
+                || name == "Dialogs.tsx"
+            {
+                continue;
+            }
+            files.push(path);
+        }
+    }
+
+    let mut violations = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(manifest)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        let text = std::fs::read_to_string(&path).unwrap();
+        violations.extend(scan_inline_error_violations(&rel, &text));
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Design-system §7.3 inline-error guardrail violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn static_ui_inline_error_guardrail_rejects_raw_errors() {
+    let bad = r#"
+        <Text class="text-destructive">{res.error}</Text>
+        <Text class="text-destructive">{err instanceof Error ? err.message : String(err)}</Text>
+        <Text class="text-destructive">{String(err)}</Text>
+        <Text class="text-destructive">{formatPluginError(res.error)}</Text>
+        <Text class="text-destructive">{errorCopy(res.code)}</Text>
+    "#;
+    let found = scan_inline_error_violations("fixture.tsx", bad);
+    assert_eq!(found.len(), 5, "expected 5 violations, got: {found:#?}");
+
+    let good = r#"
+        <ErrorDisplay error={err()} fallbackKey="tools.runFailed" />
+        <Text class="text-destructive">{t("settings.env.doctorMissingCount", { count: String(n) })}</Text>
+        <Text class={delta >= 0 ? "text-chart-2" : "text-destructive"}>{String(delta)}</Text>
+        {/* token-exempt: structured diagnostic */}
+        <Text class="text-destructive">{diag().message}</Text>
+    "#;
+    let clean = scan_inline_error_violations("fixture.tsx", good);
     assert!(clean.is_empty(), "expected 0 violations, got: {clean:#?}");
 }
