@@ -46,6 +46,7 @@ import {
   toggleSubsetSelection,
   verdictBadgeStyle,
   type MatrixCellData,
+  type TestSpecData,
 } from "./studio/buildLogic";
 import { shouldReserveInspectorInset } from "./studio/StudioView";
 
@@ -529,10 +530,10 @@ describe("Pre-build solution headers & restrained gate partitioning", () => {
 
     // When raw test_rules are supplied, groupTestRows attaches exact ruleSpec verbatim
     // (preserving {i}, omitted args with repeat > 1, quoted whitespace, and custom name).
-    const rawRules = [
+    const rawRules: TestSpecData[] = [
       { file: "tests/hand/01.in", name: "hand-01" },
-      { generator: "gen_random", args: "--label \"hello world\" -n 100 --seed {i}", repeat: 3, tag: "small", name: "custom-batch" },
-      { generator: "gen_bare", repeat: 2, tag: "bare" },
+      { gen: "gen_random", args: "--label \"hello world\" -n 100 --seed {i}", repeat: 3, tag: "small", name: "custom-batch" },
+      { gen: "gen_bare", repeat: 2, tag: "bare" },
     ];
     const groupsWithRules = groupTestRows(
       [
@@ -554,7 +555,9 @@ describe("Pre-build solution headers & restrained gate partitioning", () => {
       rawRules,
     );
     expect(groupsWithRules[1]?.ruleSpec).toEqual(rawRules[1]);
+    expect(groupsWithRules[1]?.ruleSpec?.gen).toBe("gen_random");
     expect(groupsWithRules[2]?.ruleSpec).toEqual(rawRules[2]);
+    expect(groupsWithRules[2]?.ruleSpec?.gen).toBe("gen_bare");
     expect(groupsWithRules[2]?.ruleSpec?.args).toBeUndefined();
   });
 });
