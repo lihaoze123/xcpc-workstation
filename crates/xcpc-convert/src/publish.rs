@@ -3798,6 +3798,7 @@ expect = "WA"
                     repro_cmd: None,
                     score_ratio: Some(1.0),
                     transcript: None,
+                    is_anomalous: false,
                 },
                 MatrixCell {
                     test_index: 2,
@@ -3815,6 +3816,7 @@ expect = "WA"
                     repro_cmd: None,
                     score_ratio: Some(1.0),
                     transcript: None,
+                    is_anomalous: false,
                 },
             ],
             gates: Vec::new(),

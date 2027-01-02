@@ -944,6 +944,7 @@ fn run_external_batch_for_problem(
                 repro_cmd: None,
                 score_ratio: Some(ratio),
                 transcript: Some(inter_out.transcript),
+                is_anomalous: false,
             }
         } else {
             let chk_bin = checker_bin
@@ -989,6 +990,7 @@ fn run_external_batch_for_problem(
                 repro_cmd: None,
                 score_ratio: Some(ratio),
                 transcript: None,
+                is_anomalous: false,
             }
         };
 

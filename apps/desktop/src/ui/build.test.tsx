@@ -25,10 +25,8 @@ import {
   hasGraderEnabled,
   hasInvalidCxxOverride,
   humanizeCheckText,
-  isCellVerdictAnomaly,
   isMissingCompilerError,
   isPackageIncomplete,
-  isRowAnomalous,
   listGraderFileTabs,
   matchSelfTestResult,
   matrixCellKey,
@@ -45,7 +43,6 @@ import {
   resolveSolutionHeaderSpecs,
   selectMatrixCell,
   shouldShowBuildTab,
-  solutionRole,
   toggleSubsetSelection,
   verdictBadgeStyle,
   type MatrixCellData,
@@ -195,7 +192,7 @@ describe("Toolchain override state helpers", () => {
 });
 
 describe("Pre-build solution headers & restrained gate partitioning", () => {
-  test("reads configured expect verdicts from inspection before first build", () => {
+  test("reads configured expect verdicts and canonical roles from inspection before first build", () => {
     const headers = resolveSolutionHeaderSpecs(
       {
         problem_id: "sum",
@@ -203,22 +200,31 @@ describe("Pre-build solution headers & restrained gate partitioning", () => {
         package_hash: "abc",
         freshness: { status: "unverified" },
         checker: "wcmp",
-        files: { solutions: ["std.cpp", "wrong_wa.cpp"] },
+        files: { solutions: ["std.cpp", "alt_ac.cpp", "wrong_wa.cpp", "partial_oi.cpp"] },
         solutions: [
-          { name: "std", is_main: true, expected: ["AC"] },
-          { name: "wrong_wa", is_main: false, expect: "WA" },
+          { name: "std", source_rel: "solutions/std.cpp", is_main: true, expected: ["AC"], role: "main" },
+          { name: "alt_ac", source_rel: "solutions/alt_ac.cpp", is_main: false, expected: ["AC"], role: "alt" },
+          { name: "wrong_wa", source_rel: "solutions/wrong_wa.cpp", is_main: false, expected: ["WA"], role: "wrong" },
+          { name: "partial_oi", source_rel: "solutions/partial_oi.cpp", is_main: false, expected: ["ANY"], role: "wrong", score: [20, 40] },
         ],
         expanded_tests: [],
       },
       undefined,
     );
     expect(headers).toEqual([
-      { name: "std", source_rel: "solutions/std.cpp", is_main: true, expected: ["AC"], tags: null },
-      { name: "wrong_wa", source_rel: "solutions/wrong_wa.cpp", is_main: false, expected: ["WA"], tags: null },
+      { name: "std", source_rel: "solutions/std.cpp", is_main: true, expected: ["AC"], role: "main", tags: null },
+      { name: "alt_ac", source_rel: "solutions/alt_ac.cpp", is_main: false, expected: ["AC"], role: "alt", tags: null },
+      { name: "wrong_wa", source_rel: "solutions/wrong_wa.cpp", is_main: false, expected: ["WA"], role: "wrong", tags: null },
+      {
+        name: "partial_oi",
+        source_rel: "solutions/partial_oi.cpp",
+        is_main: false,
+        expected: ["ANY"],
+        role: "wrong",
+        tags: null,
+        score: [20, 40],
+      },
     ]);
-    expect(solutionRole(headers[0])).toBe("main");
-    expect(solutionRole(headers[1])).toBe("wrong");
-    expect(solutionRole({ is_main: false, expected: ["AC"] })).toBe("alt");
   });
 
   test("partitions fail/warn/passed checks and maps actionable next steps", () => {
@@ -313,6 +319,7 @@ describe("Pre-build solution headers & restrained gate partitioning", () => {
               wall_time_ms: 2,
               peak_memory_kib: 1024,
               cache_hit: false,
+              is_anomalous: true,
             },
           ],
           safety_margin: {
@@ -329,14 +336,7 @@ describe("Pre-build solution headers & restrained gate partitioning", () => {
     ).toEqual({ kind: "select_cell", testIndex: 1, solution: "std" });
   });
 
-  test("detects expectation anomalies, missing compiler errors, diagnostic slugs, and custom override input", () => {
-    expect(isCellVerdictAnomaly("AC", ["AC"], true)).toBe(false);
-    expect(isCellVerdictAnomaly("WA", ["AC"], true)).toBe(true);
-    expect(isCellVerdictAnomaly("WA", ["WA"], false, true)).toBe(false);
-    expect(isCellVerdictAnomaly("RE", ["WA"], false, false)).toBe(true);
-    expect(isCellVerdictAnomaly("AC", ["WA"], false, true)).toBe(false);
-    expect(isCellVerdictAnomaly("AC", ["WA"], false, false)).toBe(true);
-
+  test("detects missing compiler errors, diagnostic slugs, and custom override input", () => {
     expect(isMissingCompilerError("no C++ compiler found on PATH")).toBe(true);
     expect(isMissingCompilerError("validator rejected test 1")).toBe(false);
 
@@ -348,113 +348,7 @@ describe("Pre-build solution headers & restrained gate partitioning", () => {
     expect(customOverrideInputValue("/opt/custom/g++", detected)).toBe("/opt/custom/g++");
   });
 
-  test("identifies anomalous test rows, inline-editable tests, and self-test results", () => {
-    const cols = [
-      { name: "std", is_main: true, expected: ["AC"] },
-      { name: "brute_tle", is_main: false, expected: ["TLE"] },
-    ];
-    const unmatchedSummary = new Map([
-      [
-        "std",
-        {
-          name: "std",
-          is_main: true,
-          expected: ["AC"],
-          actual_verdict: "WA",
-          matched: false,
-          max_time_ms: 10,
-          max_memory_kib: 2048,
-          passed_tests: 1,
-          total_tests: 2,
-        },
-      ],
-      [
-        "brute_tle",
-        {
-          name: "brute_tle",
-          is_main: false,
-          expected: ["TLE"],
-          actual_verdict: "AC",
-          matched: false,
-          max_time_ms: 3,
-          max_memory_kib: 1024,
-          passed_tests: 1,
-          total_tests: 1,
-        },
-      ],
-    ]);
-    const matchedSummary = new Map([
-      [
-        "std",
-        {
-          name: "std",
-          is_main: true,
-          expected: ["AC"],
-          actual_verdict: "AC",
-          matched: true,
-          max_time_ms: 2,
-          max_memory_kib: 1024,
-          passed_tests: 1,
-          total_tests: 1,
-        },
-      ],
-      [
-        "brute_tle",
-        {
-          name: "brute_tle",
-          is_main: false,
-          expected: ["TLE"],
-          actual_verdict: "TLE",
-          matched: true,
-          max_time_ms: 2100,
-          max_memory_kib: 1024,
-          passed_tests: 1,
-          total_tests: 2,
-        },
-      ],
-    ]);
-    const lookup = buildMatrixLookup([
-      {
-        test_index: 1,
-        test_name: "sample-01",
-        solution: "std",
-        verdict: "AC",
-        cpu_time_ms: 2,
-        wall_time_ms: 4,
-        peak_memory_kib: 1024,
-        cache_hit: false,
-      },
-      {
-        test_index: 1,
-        test_name: "sample-01",
-        solution: "brute_tle",
-        verdict: "AC",
-        cpu_time_ms: 3,
-        wall_time_ms: 5,
-        peak_memory_kib: 1024,
-        cache_hit: false,
-      },
-      {
-        test_index: 2,
-        test_name: "max-01",
-        solution: "std",
-        verdict: "WA",
-        cpu_time_ms: 10,
-        wall_time_ms: 12,
-        peak_memory_kib: 2048,
-        cache_hit: false,
-      },
-    ]);
-
-    // Row 1: brute_tle is unmatched overall and got AC on row 1 -> anomalous.
-    expect(isRowAnomalous({ index: 1, validator_ok: true }, cols, lookup, unmatchedSummary)).toBe(true);
-    // If brute_tle matched overall (expected TLE and got TLE elsewhere), AC on sample is NOT anomalous.
-    expect(isRowAnomalous({ index: 1, validator_ok: true }, cols, lookup, matchedSummary)).toBe(false);
-    // Row 2: std got WA -> anomalous.
-    expect(isRowAnomalous({ index: 2, validator_ok: true }, cols, lookup, unmatchedSummary)).toBe(true);
-    // Validator failure makes a row anomalous even with no matrix cells.
-    expect(isRowAnomalous({ index: 3, validator_ok: false }, cols, lookup, matchedSummary)).toBe(true);
-
+  test("identifies inline-editable tests and self-test results", () => {
     expect(canInlineEditTest({ ok: true, fileRel: "tests/hand/01.in", sizeBytes: 128 })).toBe(true);
     expect(canInlineEditTest({ ok: true, fileRel: "samples/01.in", sizeBytes: 64 })).toBe(true);
     expect(canInlineEditTest({ ok: true, fileRel: null, sizeBytes: 128 })).toBe(false);
@@ -630,6 +524,38 @@ describe("Pre-build solution headers & restrained gate partitioning", () => {
       { id: "rule:0", label: "hand-01", count: 1, fail: false },
       { id: "rule:1", label: "gen_random (small) ×3", count: 3, fail: false },
     ]);
+    // Legacy fallback when test_rules is omitted keeps ruleSpec null.
+    expect(groups.every((g) => g.ruleSpec === null)).toBe(true);
+
+    // When raw test_rules are supplied, groupTestRows attaches exact ruleSpec verbatim
+    // (preserving {i}, omitted args with repeat > 1, quoted whitespace, and custom name).
+    const rawRules = [
+      { file: "tests/hand/01.in", name: "hand-01" },
+      { generator: "gen_random", args: "--label \"hello world\" -n 100 --seed {i}", repeat: 3, tag: "small", name: "custom-batch" },
+      { generator: "gen_bare", repeat: 2, tag: "bare" },
+    ];
+    const groupsWithRules = groupTestRows(
+      [
+        { index: 1, name: "hand-01", is_sample: false, rule_index: 0 },
+        { index: 2, name: "custom-batch-1", is_sample: false, tag: "small", gen_cmd: "gen_random --label \"hello world\" -n 100 --seed 1", rule_index: 1 },
+        { index: 3, name: "custom-batch-2", is_sample: false, tag: "small", gen_cmd: "gen_random --label \"hello world\" -n 100 --seed 2", rule_index: 1 },
+        { index: 4, name: "custom-batch-3", is_sample: false, tag: "small", gen_cmd: "gen_random --label \"hello world\" -n 100 --seed 3", rule_index: 1 },
+        { index: 5, name: "gen_bare-1", is_sample: false, tag: "bare", gen_cmd: "gen_bare 1", rule_index: 2 },
+        { index: 6, name: "gen_bare-2", is_sample: false, tag: "bare", gen_cmd: "gen_bare 2", rule_index: 2 },
+      ],
+      [
+        { index: 1, name: "hand-01", is_sample: false, size_bytes: 8, validator_ok: true },
+        { index: 2, name: "custom-batch-1", tag: "small", is_sample: false, size_bytes: 20, validator_ok: true },
+        { index: 3, name: "custom-batch-2", tag: "small", is_sample: false, size_bytes: 22, validator_ok: true },
+        { index: 4, name: "custom-batch-3", tag: "small", is_sample: false, size_bytes: 24, validator_ok: true },
+        { index: 5, name: "gen_bare-1", tag: "bare", is_sample: false, size_bytes: 12, validator_ok: true },
+        { index: 6, name: "gen_bare-2", tag: "bare", is_sample: false, size_bytes: 12, validator_ok: true },
+      ],
+      rawRules,
+    );
+    expect(groupsWithRules[1]?.ruleSpec).toEqual(rawRules[1]);
+    expect(groupsWithRules[2]?.ruleSpec).toEqual(rawRules[2]);
+    expect(groupsWithRules[2]?.ruleSpec?.args).toBeUndefined();
   });
 });
 

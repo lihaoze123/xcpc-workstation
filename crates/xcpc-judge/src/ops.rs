@@ -15,12 +15,14 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
 use xcpc_domain::{
-    AttachmentSpec, ExpectVerdict, ScoreExpect, SubtaskScoring, SubtaskSpec,
+    AttachmentSpec, ExpectVerdict, ScoreExpect, SubtaskScoring, SubtaskSpec, TestSpec,
     normalize_attachment_file_path, validate_attachment_export_name,
 };
 use xcpc_storage::Workspace;
 
-use crate::assets::{is_standard_checker, resolve_testlib, standard_checker_source};
+use crate::assets::{
+    STANDARD_CHECKERS, is_standard_checker, resolve_testlib, standard_checker_source,
+};
 use crate::cache::JudgeCache;
 use crate::error::{JudgeError, Result, io_err};
 use crate::package::{
@@ -81,6 +83,28 @@ pub struct PackageFiles {
     pub self_test_files: Vec<String>,
 }
 
+/// Canonical role of a solution in a problem package (`main`, `alt`, or `wrong`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SolutionRole {
+    Main,
+    #[default]
+    Alt,
+    Wrong,
+}
+
+/// Classifies a solution's canonical role from `is_main` and normalized `expected` verdicts.
+pub fn solution_role(is_main: bool, expected: &[String]) -> SolutionRole {
+    if is_main {
+        return SolutionRole::Main;
+    }
+    if expected.len() == 1 && expected[0].eq_ignore_ascii_case("AC") {
+        SolutionRole::Alt
+    } else {
+        SolutionRole::Wrong
+    }
+}
+
 /// Configured metadata for one solution in a problem package (available before the first build).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackageSolutionInfo {
@@ -88,12 +112,22 @@ pub struct PackageSolutionInfo {
     pub source_rel: String,
     pub is_main: bool,
     pub expected: Vec<String>,
+    #[serde(default)]
+    pub role: SolutionRole,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<ScoreExpect>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub subtasks: BTreeMap<String, ExpectVerdict>,
+}
+
+/// Canonical generator metadata discovered under `generators/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageGeneratorInfo {
+    pub name: String,
+    pub file_name: String,
+    pub source_rel: String,
 }
 
 /// One configured contestant attachment (`[[attachment]]`) inspected from `problem.toml`.
@@ -117,6 +151,8 @@ pub struct PackageInspection {
     pub freshness: PackageFreshness,
     pub checker: String,
     #[serde(default)]
+    pub builtin_checkers: Vec<String>,
+    #[serde(default)]
     pub interactive: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grader: Option<String>,
@@ -132,9 +168,13 @@ pub struct PackageInspection {
     pub total_score: Option<u32>,
     pub files: PackageFiles,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generators: Vec<PackageGeneratorInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<PackageAttachmentInfo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub solutions: Vec<PackageSolutionInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub test_rules: Vec<TestSpec>,
     pub expanded_tests: Vec<ExpandedTest>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dirty_inputs: Vec<DirtyInputIssue>,
@@ -371,36 +411,83 @@ pub fn inspect_package_in(
     let grader = files.grader.clone();
     let sample_grader = files.sample_grader.clone();
     let grader_headers = files.grader_headers.clone();
+    let generators: Vec<PackageGeneratorInfo> = files
+        .generators
+        .iter()
+        .filter_map(|file_name| {
+            let p = prob_dir.join("generators").join(file_name);
+            let stem = SourceLanguage::logical_stem(&p)?;
+            Some(PackageGeneratorInfo {
+                name: stem,
+                file_name: file_name.clone(),
+                source_rel: format!("generators/{file_name}"),
+            })
+        })
+        .collect();
     let solutions = match discover_solutions(&prob_dir, &meta) {
         Ok(list) => list
             .into_iter()
-            .map(|s| PackageSolutionInfo {
-                name: s.name,
-                source_rel: s.source_rel,
-                is_main: s.is_main,
-                expected: s.expect.normalized(),
-                tags: s.tags,
-                score: s.score,
-                subtasks: s.subtasks,
+            .map(|s| {
+                let expected = s.expect.normalized();
+                let role = solution_role(s.is_main, &expected);
+                PackageSolutionInfo {
+                    name: s.name,
+                    source_rel: s.source_rel,
+                    is_main: s.is_main,
+                    expected,
+                    role,
+                    tags: s.tags,
+                    score: s.score,
+                    subtasks: s.subtasks,
+                }
             })
             .collect(),
         Err(_) => {
-            // Fall back to declared solutions from `problem.toml` if a declared file is missing on disk.
-            let mut list: Vec<PackageSolutionInfo> = meta
-                .solutions
-                .iter()
-                .map(|(name, spec)| PackageSolutionInfo {
-                    name: name.clone(),
-                    source_rel: format!("solutions/{name}.cpp"),
-                    is_main: spec.main.unwrap_or(false),
-                    expected: spec
-                        .expect
-                        .as_ref()
+            // Fall back to merging existing disk files in `solutions/` with declared entries
+            // from `problem.toml` when a declared solution file is missing on disk.
+            let mut by_name: BTreeMap<String, String> = BTreeMap::new();
+            for file_name in &files.solutions {
+                let p = prob_dir.join("solutions").join(file_name);
+                if let (Some(_), Some(stem)) = (
+                    SourceLanguage::from_path(&p),
+                    SourceLanguage::logical_stem(&p),
+                ) {
+                    by_name.insert(stem, format!("solutions/{file_name}"));
+                }
+            }
+            for name in meta.solutions.keys() {
+                by_name
+                    .entry(name.clone())
+                    .or_insert_with(|| format!("solutions/{name}.cpp"));
+            }
+            let mut list: Vec<PackageSolutionInfo> = by_name
+                .into_iter()
+                .map(|(name, source_rel)| {
+                    let spec = meta.solutions.get(&name);
+                    let is_main = spec.and_then(|s| s.main).unwrap_or(false);
+                    let score = spec.and_then(|s| s.score);
+                    let subtasks = spec.map(|s| s.subtasks.clone()).unwrap_or_default();
+                    let expected = spec
+                        .and_then(|s| s.expect.as_ref())
                         .map(|e| e.normalized())
-                        .unwrap_or_else(|| vec!["AC".to_owned()]),
-                    tags: spec.tags.clone(),
-                    score: spec.score,
-                    subtasks: spec.subtasks.clone(),
+                        .unwrap_or_else(|| {
+                            if !is_main && (score.is_some() || !subtasks.is_empty()) {
+                                vec!["ANY".to_owned()]
+                            } else {
+                                vec!["AC".to_owned()]
+                            }
+                        });
+                    let role = solution_role(is_main, &expected);
+                    PackageSolutionInfo {
+                        name,
+                        source_rel,
+                        is_main,
+                        expected,
+                        role,
+                        tags: spec.and_then(|s| s.tags.clone()),
+                        score,
+                        subtasks,
+                    }
                 })
                 .collect();
             list.sort_by(|a, b| b.is_main.cmp(&a.is_main).then_with(|| a.name.cmp(&b.name)));
@@ -457,6 +544,7 @@ pub fn inspect_package_in(
         package_hash,
         freshness,
         checker: checker_display,
+        builtin_checkers: STANDARD_CHECKERS.iter().map(|s| (*s).to_owned()).collect(),
         interactive: is_interactive,
         grader,
         sample_grader,
@@ -465,8 +553,10 @@ pub fn inspect_package_in(
         subtasks: subtask_val.summaries,
         total_score: has_subtasks.then_some(subtask_val.total_score),
         files,
+        generators,
         attachments,
         solutions,
+        test_rules: meta.test.clone(),
         expanded_tests,
         dirty_inputs,
         last_report,

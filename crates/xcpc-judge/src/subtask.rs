@@ -443,6 +443,7 @@ mod tests {
             repro_cmd: None,
             score_ratio,
             transcript: None,
+            is_anomalous: false,
         }
     }
 
