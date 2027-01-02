@@ -300,13 +300,14 @@ impl State {
             tests: tests_vec.clone(),
             solutions: solutions_vec.clone(),
             cxx_override: cxx_path.clone(),
-            contest: contest_id,
+            contest: contest_id.clone(),
             ..Default::default()
         };
         let sanitize_opts = xcpc_judge::SanitizeOptions {
             tests: tests_vec,
             solutions: solutions_vec,
             cxx_override: cxx_path,
+            contest: contest_id,
             ..Default::default()
         };
         let slot_arc = self.jobs.package_build.clone();
@@ -556,11 +557,12 @@ impl State {
         let opts = xcpc_judge::BuildOptions {
             mode: build_mode,
             cxx_override: cxx_path.clone(),
-            contest: contest_id,
+            contest: contest_id.clone(),
             ..Default::default()
         };
         let sanitize_opts = xcpc_judge::SanitizeOptions {
             cxx_override: cxx_path,
+            contest: contest_id,
             ..Default::default()
         };
         let slot_arc = self.jobs.batch_task.clone();

@@ -665,6 +665,10 @@ pub fn run_cpp_samples_observed(
 
     let compiler = resolve_active_compiler(req.cxx_override.as_deref())?;
     let cache = open_cache(req.cache_dir.as_deref())?;
+    let _linux_helper_ctx = crate::runner::enter_linux_helper_context(
+        req.cxx_override.as_deref(),
+        req.cache_dir.as_deref(),
+    );
     let checker_name = if req.checker.trim().is_empty() {
         DEFAULT_PRACTICE_CHECKER.to_owned()
     } else {
@@ -769,10 +773,13 @@ pub fn run_cpp_samples_observed(
             .map(|n| n.get().min(4))
             .unwrap_or(2)
     });
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(parallel_jobs.min(cases.len().max(1)))
-        .build()
-        .map_err(|e| JudgeError::Internal(format!("create thread pool: {e}")))?;
+    let pool = crate::runner::configure_pool_linux_helper_context(
+        rayon::ThreadPoolBuilder::new().num_threads(parallel_jobs.min(cases.len().max(1))),
+        req.cxx_override.as_deref(),
+        req.cache_dir.as_deref(),
+    )
+    .build()
+    .map_err(|e| JudgeError::Internal(format!("create thread pool: {e}")))?;
 
     let sol_bin = compiled.binary_path.clone();
     let sanitize = req.sanitize;
@@ -920,6 +927,10 @@ pub fn run_cpp_stress_observed(
 
     let compiler = resolve_active_compiler(req.cxx_override.as_deref())?;
     let cache = open_cache(req.cache_dir.as_deref())?;
+    let _linux_helper_ctx = crate::runner::enter_linux_helper_context(
+        req.cxx_override.as_deref(),
+        req.cache_dir.as_deref(),
+    );
     let checker_name = if req.checker.trim().is_empty() {
         DEFAULT_PRACTICE_CHECKER.to_owned()
     } else {

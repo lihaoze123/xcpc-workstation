@@ -898,12 +898,40 @@ pub fn check_package_freshness_in_with_cxx(
     let compiler = crate::toolchain::resolve_active_compiler_optional(cxx_override);
     let current_hash =
         compute_package_hash_for_scope(ws, slug, contest, &scope, compiler.as_ref())?;
+    let dep_scope = crate::toolchain::CompiledDepsScope {
+        problem_dir: Some(&scope.problem_dir),
+        testlib_root: Some(&scope.testlib_root),
+        workspace_root: ws.root(),
+    };
     Ok(evaluate_package_freshness_in_dir(
         &scope.build_dir,
         None,
         true,
         current_hash,
+        dep_scope,
     ))
+}
+
+/// Shared freshness predicate checking `package_hash`, scope-aware `compiled_deps`,
+/// and the built `tests/` manifest for a candidate [`BuildReport`].
+pub(crate) fn is_report_fresh_for_scope(
+    report: &BuildReport,
+    build_dir: &Path,
+    current_hash: &str,
+    dep_scope: crate::toolchain::CompiledDepsScope<'_>,
+) -> bool {
+    if report.package_hash != current_hash {
+        return false;
+    }
+    let deps_ok = report
+        .compiled_deps
+        .as_deref()
+        .is_some_and(|deps| crate::toolchain::validate_scoped_compiled_deps(deps, dep_scope));
+    if !deps_ok {
+        return false;
+    }
+    let tests_dir = build_dir.join("tests");
+    verify_test_outputs_manifest(&tests_dir, &report.test_outputs)
 }
 
 pub(crate) fn evaluate_package_freshness_in_dir(
@@ -911,6 +939,7 @@ pub(crate) fn evaluate_package_freshness_in_dir(
     key: Option<&str>,
     has_package: bool,
     current_hash: String,
+    dep_scope: crate::toolchain::CompiledDepsScope<'_>,
 ) -> PackageFreshness {
     if !has_package {
         return PackageFreshness::NotAPackage;
@@ -920,12 +949,7 @@ pub(crate) fn evaluate_package_freshness_in_dir(
         && verified.verified
     {
         if verified.package_hash == current_hash {
-            let tests_dir = build_dir.join("tests");
-            let deps_ok = verified
-                .compiled_deps
-                .as_deref()
-                .is_some_and(crate::toolchain::validate_compiled_deps);
-            if verify_test_outputs_manifest(&tests_dir, &verified.test_outputs) && deps_ok {
+            if is_report_fresh_for_scope(&verified, build_dir, &current_hash, dep_scope) {
                 return PackageFreshness::VerifiedFresh {
                     package_hash: current_hash,
                     built_at_epoch_secs: verified.built_at_epoch_secs,

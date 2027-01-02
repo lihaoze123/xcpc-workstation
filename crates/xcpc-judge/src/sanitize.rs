@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,9 +27,10 @@ use crate::build::{
 use crate::cache::{JudgeCache, write_atomic};
 use crate::error::{JudgeError, Result, io_err};
 use crate::package::{
-    CheckerSpec, DiscoveredSolution, ExpandedTest, TestSource, compute_package_hash,
-    discover_solutions, expand_tests, find_generator_source, find_interactor_source,
-    find_validator_source, has_explicit_checker, resolve_checker_spec, sanitizer_report_path_for,
+    CheckerSpec, DiscoveredSolution, ExpandedTest, TestSource, compute_package_hash_for_scope,
+    discover_solutions, effective_run_limits, expand_tests, find_generator_source,
+    find_interactor_source, find_validator_source, has_explicit_checker, is_legacy_frozen_snapshot,
+    resolve_checker_spec, resolve_package_scope,
 };
 use crate::report::ProgressEvent;
 use crate::runner::{
@@ -55,6 +56,9 @@ pub struct SanitizeOptions {
     pub cxx_override: Option<PathBuf>,
     /// Optional explicit cache directory override.
     pub cache_dir: Option<PathBuf>,
+    /// Optional contest scope (for contest limit overrides, frozen snapshots, and isolated
+    /// `build/contests/<cid>/<label>/sanitizer-report.json` persistence).
+    pub contest: Option<String>,
 }
 
 /// Overall outcome of a sanitizer UB check run.
@@ -280,20 +284,34 @@ pub fn sanitize_package(
 
     check_cancel()?;
 
-    let problem = ws.load_problem(slug)?;
-    let prob_dir = ws.resolve(&problem.dir)?;
-    let package_hash = compute_package_hash(ws, slug)?;
+    let scope = resolve_package_scope(ws, slug, opts.contest.as_deref())?;
+    let problem = if scope.is_frozen_contest {
+        ws.load_problem_at(slug, &scope.problem_dir_rel)?
+    } else {
+        ws.load_problem(slug)?
+    };
+    let prob_dir = scope.problem_dir.clone();
+    if scope.is_frozen_contest && is_legacy_frozen_snapshot(&prob_dir, &problem.meta) {
+        return Err(JudgeError::InvalidConfig(format!(
+            "frozen contest `{}` snapshot for `{slug}` is missing judge source files (legacy snapshot); please unfreeze and refreeze the contest",
+            opts.contest.as_deref().unwrap_or_default()
+        )));
+    }
+
     let compiler = resolve_active_compiler(opts.cxx_override.as_deref())?;
+    let package_hash =
+        compute_package_hash_for_scope(ws, slug, opts.contest.as_deref(), &scope, Some(&compiler))?;
     let cache = match &opts.cache_dir {
         Some(dir) => JudgeCache::open(dir)?,
         None => JudgeCache::open_default()?,
     };
-    let testlib = resolve_testlib(ws.root(), &prob_dir);
+    let _linux_helper_ctx = crate::runner::enter_linux_helper_context(
+        opts.cxx_override.as_deref(),
+        opts.cache_dir.as_deref(),
+    );
+    let testlib = resolve_testlib(&scope.testlib_root, &prob_dir);
 
-    let base_limits = RunLimits::from_problem_limits(
-        problem.meta.limits.time.as_deref(),
-        problem.meta.limits.memory.as_deref(),
-    )?;
+    let base_limits = effective_run_limits(ws, slug, opts.contest.as_deref())?;
     let san_limits = RunLimits::for_sanitizer(base_limits);
     let san_tool_limits = RunLimits::sanitizer_tool_defaults();
     let is_subset = !opts.tests.is_empty() || !opts.solutions.is_empty();
@@ -320,7 +338,7 @@ pub fn sanitize_package(
             ],
         };
         if !ws.is_read_only() {
-            persist_sanitizer_report(ws, slug, &report)?;
+            persist_sanitizer_report_in_dir(&scope.build_dir, &report)?;
         }
         emit(ProgressEvent::Finished {
             ok: false,
@@ -393,10 +411,13 @@ pub fn sanitize_package(
             .map(|n| n.get())
             .unwrap_or(4)
     });
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(parallel_jobs)
-        .build()
-        .map_err(|e| JudgeError::Internal(format!("create thread pool: {e}")))?;
+    let pool = crate::runner::configure_pool_linux_helper_context(
+        rayon::ThreadPoolBuilder::new().num_threads(parallel_jobs),
+        opts.cxx_override.as_deref(),
+        opts.cache_dir.as_deref(),
+    )
+    .build()
+    .map_err(|e| JudgeError::Internal(format!("create thread pool: {e}")))?;
 
     // Collect sanitizer compile targets.
     let mut compile_targets: Vec<SanCompileTarget> = Vec::new();
@@ -599,7 +620,7 @@ pub fn sanitize_package(
             next_steps: vec!["修复编译错误后重新运行 Sanitizer UB 体检。".to_owned()],
         };
         if !ws.is_read_only() {
-            persist_sanitizer_report(ws, slug, &report)?;
+            persist_sanitizer_report_in_dir(&scope.build_dir, &report)?;
         }
         emit(ProgressEvent::Finished {
             ok: false,
@@ -1114,7 +1135,7 @@ pub fn sanitize_package(
     };
 
     if !ws.is_read_only() {
-        persist_sanitizer_report(ws, slug, &report)?;
+        persist_sanitizer_report_in_dir(&scope.build_dir, &report)?;
     }
 
     emit(ProgressEvent::Finished {
@@ -1135,7 +1156,7 @@ pub fn sanitize_packages_batch(
     run_packages_batch(
         ws,
         slugs,
-        None,
+        opts.contest.as_deref(),
         opts.cxx_override.as_deref(),
         cancel,
         progress,
@@ -1182,10 +1203,10 @@ pub fn sanitize_packages_batch(
     )
 }
 
-fn persist_sanitizer_report(ws: &Workspace, slug: &str, report: &SanitizerReport) -> Result<()> {
+fn persist_sanitizer_report_in_dir(build_dir: &Path, report: &SanitizerReport) -> Result<()> {
     let json = serde_json::to_vec_pretty(report)
         .map_err(|e| JudgeError::Internal(format!("serialize sanitizer report: {e}")))?;
-    write_atomic(&sanitizer_report_path_for(ws, slug), &json)
+    write_atomic(&build_dir.join("sanitizer-report.json"), &json)
 }
 
 fn solution_should_sanitize_test(sol: &DiscoveredSolution, test: &ExpandedTest) -> bool {

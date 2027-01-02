@@ -207,6 +207,7 @@ pub(crate) fn run_package(cli: &Cli, action: &PackageCommand) -> Result<ExitCode
                     tests: tests.clone(),
                     solutions: solutions.clone(),
                     jobs: *jobs,
+                    contest: contest.clone(),
                     ..Default::default()
                 };
                 if ids.len() == 1 {

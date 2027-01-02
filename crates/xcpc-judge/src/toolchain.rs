@@ -1479,6 +1479,139 @@ fn build_deps_manifest(
     })
 }
 
+/// Active scope roots used to normalize and validate persisted `compiled_deps` paths.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CompiledDepsScope<'a> {
+    pub problem_dir: Option<&'a Path>,
+    pub testlib_root: Option<&'a Path>,
+    pub workspace_root: &'a Path,
+}
+
+fn portable_rel_forward_slash(rel: &Path) -> Option<String> {
+    let mut parts = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::Normal(seg) => {
+                let s = seg.to_str()?;
+                if s.is_empty() || s == "." || s == ".." || s.contains('/') || s.contains('\\') {
+                    return None;
+                }
+                parts.push(s);
+            }
+            _ => return None,
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+fn is_valid_portable_rel(rel: &str) -> bool {
+    if rel.is_empty() || rel.starts_with('/') || rel.contains('\\') {
+        return false;
+    }
+    if Path::new(rel).is_absolute() {
+        return false;
+    }
+    let mut saw_segment = false;
+    for seg in rel.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return false;
+        }
+        saw_segment = true;
+    }
+    if !saw_segment {
+        return false;
+    }
+    Path::new(rel)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+/// Normalizes a canonical filesystem dependency path into a portable forward-slash scope key:
+/// - `problem:<rel>` for files under `scope.problem_dir`
+/// - `testlib:testlib.h` for `testlib.h` directly under `scope.testlib_root`
+/// - `workspace:<rel>` for other files under `scope.workspace_root`
+pub(crate) fn normalize_compiled_dep_path(
+    raw_path: &str,
+    scope: CompiledDepsScope<'_>,
+) -> Option<String> {
+    let canon_path = xcpc_storage::strip_verbatim_prefix(&canonical_or_self(Path::new(raw_path)));
+
+    if let Some(prob_dir) = scope.problem_dir {
+        let canon_prob = xcpc_storage::strip_verbatim_prefix(&canonical_or_self(prob_dir));
+        if let Ok(rel) = canon_path.strip_prefix(&canon_prob) {
+            return Some(format!("problem:{}", portable_rel_forward_slash(rel)?));
+        }
+    }
+
+    if let Some(tl_root) = scope.testlib_root {
+        let canon_tl =
+            xcpc_storage::strip_verbatim_prefix(&canonical_or_self(&tl_root.join("testlib.h")));
+        if canon_path == canon_tl {
+            return Some("testlib:testlib.h".to_owned());
+        }
+    }
+
+    let canon_ws = xcpc_storage::strip_verbatim_prefix(&canonical_or_self(scope.workspace_root));
+    if let Ok(rel) = canon_path.strip_prefix(&canon_ws) {
+        return Some(format!("workspace:{}", portable_rel_forward_slash(rel)?));
+    }
+
+    None
+}
+
+fn resolve_scoped_compiled_dep_path(key: &str, scope: CompiledDepsScope<'_>) -> Option<PathBuf> {
+    if let Some(rel) = key.strip_prefix("problem:") {
+        let prob_dir = scope.problem_dir?;
+        if !is_valid_portable_rel(rel) {
+            return None;
+        }
+        return Some(prob_dir.join(rel));
+    }
+    if key == "testlib:testlib.h" {
+        let tl_root = scope.testlib_root?;
+        return Some(tl_root.join("testlib.h"));
+    }
+    if let Some(rel) = key.strip_prefix("workspace:") {
+        if !is_valid_portable_rel(rel) {
+            return None;
+        }
+        return Some(scope.workspace_root.join(rel));
+    }
+    None
+}
+
+pub(crate) fn validate_scoped_compiled_dep_pairs<'a>(
+    deps: impl IntoIterator<Item = (&'a str, &'a str)>,
+    scope: CompiledDepsScope<'_>,
+) -> bool {
+    for (key, expected_sha) in deps {
+        let Some(resolved) = resolve_scoped_compiled_dep_path(key, scope) else {
+            return false;
+        };
+        let Ok((_, current_sha)) = file_sha256_hex_cached(&resolved) else {
+            return false;
+        };
+        if current_sha != expected_sha {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn validate_scoped_compiled_deps(
+    deps: &[CompiledDepEntry],
+    scope: CompiledDepsScope<'_>,
+) -> bool {
+    validate_scoped_compiled_dep_pairs(
+        deps.iter().map(|d| (d.path.as_str(), d.sha256.as_str())),
+        scope,
+    )
+}
+
 pub(crate) fn validate_compiled_dep_pairs<'a>(
     deps: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> bool {
@@ -2953,5 +3086,94 @@ int main(int argc, char* argv[]) {
             !sanitizer_probe_marker_path(&cache2, &fail_key).exists(),
             "negative sanitizer probe must never be persisted on disk"
         );
+    }
+
+    #[test]
+    fn scoped_compiled_deps_normalize_validate_and_reject_unsafe_or_legacy_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_root = dir.path().join("ws");
+        let prob_dir = ws_root.join("problems/p1");
+        let inc_dir = prob_dir.join("include");
+        let shared_dir = ws_root.join("shared");
+        let snap_root = ws_root.join("contests/c1/snapshot");
+        let snap_prob = snap_root.join("A");
+        fs::create_dir_all(&inc_dir).unwrap();
+        fs::create_dir_all(&shared_dir).unwrap();
+        fs::create_dir_all(snap_prob.join("include")).unwrap();
+
+        let local_hdr = inc_dir.join("local.hpp");
+        let ws_testlib = ws_root.join("testlib.h");
+        let shared_hdr = shared_dir.join("common.hpp");
+        fs::write(&local_hdr, b"// local v1\n").unwrap();
+        fs::write(&ws_testlib, b"// testlib v1\n").unwrap();
+        fs::write(&shared_hdr, b"// shared v1\n").unwrap();
+
+        let live_scope = CompiledDepsScope {
+            problem_dir: Some(&prob_dir),
+            testlib_root: Some(&ws_root),
+            workspace_root: &ws_root,
+        };
+
+        assert_eq!(
+            normalize_compiled_dep_path(&local_hdr.to_string_lossy(), live_scope).as_deref(),
+            Some("problem:include/local.hpp")
+        );
+        assert_eq!(
+            normalize_compiled_dep_path(&ws_testlib.to_string_lossy(), live_scope).as_deref(),
+            Some("testlib:testlib.h")
+        );
+        assert_eq!(
+            normalize_compiled_dep_path(&shared_hdr.to_string_lossy(), live_scope).as_deref(),
+            Some("workspace:shared/common.hpp")
+        );
+
+        let (_, local_sha) = file_sha256_hex_cached(&local_hdr).unwrap();
+        let (_, tl_sha) = file_sha256_hex_cached(&ws_testlib).unwrap();
+        let (_, shared_sha) = file_sha256_hex_cached(&shared_hdr).unwrap();
+
+        assert!(validate_scoped_compiled_dep_pairs(
+            [
+                ("problem:include/local.hpp", local_sha.as_str()),
+                ("testlib:testlib.h", tl_sha.as_str()),
+                ("workspace:shared/common.hpp", shared_sha.as_str()),
+            ],
+            live_scope,
+        ));
+
+        // Copy into frozen snapshot and mutate live files -> frozen scope stays valid.
+        fs::copy(&local_hdr, snap_prob.join("include/local.hpp")).unwrap();
+        fs::copy(&ws_testlib, snap_root.join("testlib.h")).unwrap();
+        fs::write(&local_hdr, b"// local v2\n").unwrap();
+        fs::write(&ws_testlib, b"// testlib v2\n").unwrap();
+
+        let frozen_scope = CompiledDepsScope {
+            problem_dir: Some(&snap_prob),
+            testlib_root: Some(&snap_root),
+            workspace_root: &ws_root,
+        };
+        assert!(validate_scoped_compiled_dep_pairs(
+            [
+                ("problem:include/local.hpp", local_sha.as_str()),
+                ("testlib:testlib.h", tl_sha.as_str()),
+            ],
+            frozen_scope,
+        ));
+
+        // Legacy absolute paths, unprefixed paths, traversal, and backslashes must be rejected.
+        let abs_str = local_hdr.to_string_lossy().into_owned();
+        for bad in [
+            abs_str.as_str(),
+            "include/local.hpp",
+            "problem:../local.hpp",
+            "problem:/etc/passwd",
+            "problem:include\\local.hpp",
+            "workspace:../outside.hpp",
+            "testlib:other.h",
+        ] {
+            assert!(
+                !validate_scoped_compiled_dep_pairs([(bad, local_sha.as_str())], live_scope),
+                "expected invalid dep key {bad:?} to be rejected"
+            );
+        }
     }
 }

@@ -166,7 +166,6 @@ pub fn lint_problem(
         id,
         None,
         &dir,
-        false,
         !meta.subtask.is_empty(),
         &meta.attachment,
         opts,
@@ -199,34 +198,34 @@ pub fn collect_contest_audit_lint(
         let mut findings = Vec::new();
         let lint_ok = if contest.meta.frozen {
             let snap_dir = format!("{}/snapshot/{}", contest.dir, item.label);
-            let meta_rel = format!("{snap_dir}/problem.toml");
-            if !ws.resolve(&meta_rel).map(|p| p.is_file()).unwrap_or(false) {
-                findings.push(Finding {
-                    severity: Severity::Error,
-                    code: code::MISSING_PROBLEM.to_owned(),
-                    message: format!(
-                        "problem {} ({:?}) not found in snapshot ({snap_dir})",
-                        item.label, item.id
-                    ),
-                    file: Some(contest_toml.clone()),
-                    line: None,
-                    column: None,
-                });
-                true
-            } else {
-                lint_problem_dir(
+            match ws.load_problem_at(&item.id, &snap_dir) {
+                Ok(prob) => lint_problem_dir(
                     ws,
                     Some(&contest.id),
                     &item.id,
                     Some(&item.label),
                     &snap_dir,
-                    true,
-                    false,
-                    &[],
+                    !prob.meta.subtask.is_empty(),
+                    &prob.meta.attachment,
                     &lint_opts,
                     &mut findings,
                 )
-                .is_ok()
+                .is_ok(),
+                Err(Error::NotFound(_)) => {
+                    findings.push(Finding {
+                        severity: Severity::Error,
+                        code: code::MISSING_PROBLEM.to_owned(),
+                        message: format!(
+                            "problem {} ({:?}) not found in snapshot ({snap_dir})",
+                            item.label, item.id
+                        ),
+                        file: Some(contest_toml.clone()),
+                        line: None,
+                        column: None,
+                    });
+                    true
+                }
+                Err(_) => false,
             }
         } else {
             match ws.load_problem_meta(&item.id) {
@@ -238,7 +237,6 @@ pub fn collect_contest_audit_lint(
                         &item.id,
                         Some(&item.label),
                         &dir,
-                        false,
                         !meta.subtask.is_empty(),
                         &meta.attachment,
                         &lint_opts,
@@ -455,36 +453,38 @@ pub fn lint_contest_baseline(
     for item in &contest.meta.problems {
         if contest.meta.frozen {
             let snap_dir = format!("{}/snapshot/{}", contest.dir, item.label);
-            let meta_rel = format!("{snap_dir}/problem.toml");
-            if !ws.resolve(&meta_rel)?.is_file() {
-                entries.push(ContestLintEntry::Missing(Finding {
-                    severity: Severity::Error,
-                    code: code::MISSING_PROBLEM.to_owned(),
-                    message: format!(
-                        "problem {} ({:?}) not found in snapshot ({snap_dir})",
-                        item.label, item.id
-                    ),
-                    file: Some(contest_toml.clone()),
-                    line: None,
-                    column: None,
-                }));
-                continue;
-            }
-            if seen_dirs.insert(snap_dir.clone()) {
-                entries.push(ContestLintEntry::Problem(Box::new(
-                    lint_problem_dir_baseline(
-                        ws,
-                        &contest.id,
-                        &item.id,
-                        &item.label,
-                        &snap_dir,
-                        true,
-                        false,
-                        &[],
-                        check_editorial,
-                        stage,
-                    )?,
-                )));
+            match ws.load_problem_at(&item.id, &snap_dir) {
+                Ok(prob) => {
+                    if seen_dirs.insert(snap_dir.clone()) {
+                        entries.push(ContestLintEntry::Problem(Box::new(
+                            lint_problem_dir_baseline(
+                                ws,
+                                &contest.id,
+                                &item.id,
+                                &item.label,
+                                &snap_dir,
+                                !prob.meta.subtask.is_empty(),
+                                &prob.meta.attachment,
+                                check_editorial,
+                                stage,
+                            )?,
+                        )));
+                    }
+                }
+                Err(Error::NotFound(_)) => {
+                    entries.push(ContestLintEntry::Missing(Finding {
+                        severity: Severity::Error,
+                        code: code::MISSING_PROBLEM.to_owned(),
+                        message: format!(
+                            "problem {} ({:?}) not found in snapshot ({snap_dir})",
+                            item.label, item.id
+                        ),
+                        file: Some(contest_toml.clone()),
+                        line: None,
+                        column: None,
+                    }));
+                }
+                Err(other) => return Err(other),
             }
         } else {
             match ws.load_problem_meta(&item.id) {
@@ -498,7 +498,6 @@ pub fn lint_contest_baseline(
                                 &item.id,
                                 &item.label,
                                 &dir,
-                                false,
                                 !meta.subtask.is_empty(),
                                 &meta.attachment,
                                 check_editorial,
@@ -538,7 +537,6 @@ fn lint_problem_dir_baseline(
     problem_id: &str,
     label: &str,
     dir: &str,
-    is_snapshot: bool,
     has_subtasks: bool,
     attachments: &[AttachmentSpec],
     check_editorial: bool,
@@ -547,7 +545,7 @@ fn lint_problem_dir_baseline(
     let mut pre_markdown_findings = Vec::new();
     lint_samples(ws, dir, &mut pre_markdown_findings)?;
 
-    let resolved_dir = (!is_snapshot).then(|| ws.resolve(dir).ok()).flatten();
+    let resolved_dir = ws.resolve(dir).ok();
     let has_interactor = resolved_dir
         .as_ref()
         .is_some_and(|p| xcpc_judge::find_interactor_source(p).is_some());
@@ -557,7 +555,6 @@ fn lint_problem_dir_baseline(
     let has_grader_headers = resolved_dir
         .as_ref()
         .is_some_and(|p| !xcpc_judge::find_grader_headers(p).is_empty());
-    let has_subtasks = !is_snapshot && has_subtasks;
 
     if has_grader && !has_grader_headers {
         pre_markdown_findings.push(Finding {
@@ -639,17 +636,15 @@ fn lint_problem_dir_baseline(
     }
 
     let mut package_findings = Vec::new();
-    if !is_snapshot {
-        lint_package_freshness(
-            ws,
-            Some(contest_id),
-            problem_id,
-            Some(label),
-            dir,
-            stage,
-            &mut package_findings,
-        );
-    }
+    lint_package_freshness(
+        ws,
+        Some(contest_id),
+        problem_id,
+        Some(label),
+        dir,
+        stage,
+        &mut package_findings,
+    );
 
     Ok(ProblemLintBaseline {
         dir: dir.to_owned(),
@@ -684,34 +679,36 @@ pub fn lint_contest(
     for item in &contest.meta.problems {
         if contest.meta.frozen {
             let snap_dir = format!("{}/snapshot/{}", contest.dir, item.label);
-            let meta_rel = format!("{snap_dir}/problem.toml");
-            if !ws.resolve(&meta_rel)?.is_file() {
-                findings.push(Finding {
-                    severity: Severity::Error,
-                    code: code::MISSING_PROBLEM.to_owned(),
-                    message: format!(
-                        "problem {} ({:?}) not found in snapshot ({snap_dir})",
-                        item.label, item.id
-                    ),
-                    file: Some(contest_toml.clone()),
-                    line: None,
-                    column: None,
-                });
-                continue;
-            }
-            if seen_dirs.insert(snap_dir.clone()) {
-                lint_problem_dir(
-                    ws,
-                    Some(&contest.id),
-                    &item.id,
-                    Some(&item.label),
-                    &snap_dir,
-                    true,
-                    false,
-                    &[],
-                    opts,
-                    &mut findings,
-                )?;
+            match ws.load_problem_at(&item.id, &snap_dir) {
+                Ok(prob) => {
+                    if seen_dirs.insert(snap_dir.clone()) {
+                        lint_problem_dir(
+                            ws,
+                            Some(&contest.id),
+                            &item.id,
+                            Some(&item.label),
+                            &snap_dir,
+                            !prob.meta.subtask.is_empty(),
+                            &prob.meta.attachment,
+                            opts,
+                            &mut findings,
+                        )?;
+                    }
+                }
+                Err(Error::NotFound(_)) => {
+                    findings.push(Finding {
+                        severity: Severity::Error,
+                        code: code::MISSING_PROBLEM.to_owned(),
+                        message: format!(
+                            "problem {} ({:?}) not found in snapshot ({snap_dir})",
+                            item.label, item.id
+                        ),
+                        file: Some(contest_toml.clone()),
+                        line: None,
+                        column: None,
+                    });
+                }
+                Err(other) => return Err(other),
             }
         } else {
             match ws.load_problem_meta(&item.id) {
@@ -724,7 +721,6 @@ pub fn lint_contest(
                             &item.id,
                             Some(&item.label),
                             &dir,
-                            false,
                             !meta.subtask.is_empty(),
                             &meta.attachment,
                             opts,
@@ -760,7 +756,6 @@ fn lint_problem_dir(
     problem_id: &str,
     label: Option<&str>,
     dir: &str,
-    is_snapshot: bool,
     has_subtasks: bool,
     attachments: &[AttachmentSpec],
     opts: &LintOptions<'_>,
@@ -771,7 +766,7 @@ fn lint_problem_dir(
 
     // Detect Phase 3C / functional grader package features (`interactor.cpp`, `grader/grader.*`,
     // and `[[subtask]]`) for non-blocking statement section & header hints.
-    let resolved_dir = (!is_snapshot).then(|| ws.resolve(dir).ok()).flatten();
+    let resolved_dir = ws.resolve(dir).ok();
     let has_interactor = resolved_dir
         .as_ref()
         .is_some_and(|p| xcpc_judge::find_interactor_source(p).is_some());
@@ -781,7 +776,6 @@ fn lint_problem_dir(
     let has_grader_headers = resolved_dir
         .as_ref()
         .is_some_and(|p| !xcpc_judge::find_grader_headers(p).is_empty());
-    let has_subtasks = !is_snapshot && has_subtasks;
 
     if has_grader && !has_grader_headers {
         findings.push(Finding {
@@ -857,10 +851,7 @@ fn lint_problem_dir(
     }
 
     // 4. Static package freshness check (never compiles or executes anything).
-    //    Frozen contest snapshots exclude package files and are already frozen.
-    if !is_snapshot {
-        lint_package_freshness(ws, contest_id, problem_id, label, dir, opts.stage, findings);
-    }
+    lint_package_freshness(ws, contest_id, problem_id, label, dir, opts.stage, findings);
 
     Ok(())
 }
@@ -2524,6 +2515,110 @@ file = "attachments/subdir"
                 .iter()
                 .any(|f| f.code == code::MISSING_PROBLEM),
             "{ghost_sum:#?}"
+        );
+    }
+
+    #[test]
+    fn frozen_contest_lint_checks_grader_attachments_subtasks_and_package_freshness() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(dir.path()).unwrap();
+
+        // Build a frozen contest snapshot containing:
+        // - grader/grader.cpp with NO header -> MISSING_GRADER_HEADER
+        // - invalid attachment pointing to nonexistent file -> INVALID_ATTACHMENT
+        // - [[subtask]] with statement lacking a subtasks section -> MISSING_SUBTASKS_SECTION
+        // - unverified package -> PACKAGE_UNVERIFIED in Release stage
+        let c_dir = dir.path().join("contests/c-frozen-pkg");
+        let snap_a = c_dir.join("snapshot/A");
+        fs::create_dir_all(snap_a.join("grader")).unwrap();
+        fs::create_dir_all(snap_a.join("solutions")).unwrap();
+        fs::create_dir_all(snap_a.join("samples")).unwrap();
+        fs::create_dir_all(snap_a.join("tests")).unwrap();
+        fs::write(
+            c_dir.join("contest.toml"),
+            "name = \"Frozen Package\"\nfrozen = true\nlanguage = \"english\"\n\n[[problem]]\nid = \"prob-pkg\"\nlabel = \"A\"\n",
+        )
+        .unwrap();
+        fs::write(
+            snap_a.join("problem.toml"),
+            r#"title = "Frozen Pkg"
+
+[[attachment]]
+file = "../escape.zip"
+
+[[subtask]]
+id = "1"
+score = 100
+
+[[test]]
+file = "tests/01.in"
+subtask = "1"
+"#,
+        )
+        .unwrap();
+        fs::write(snap_a.join("tests/01.in"), "1\n").unwrap();
+        fs::write(
+            snap_a.join("statement.md"),
+            "## Problem Statement\nSolve it.\n\n## Implementation\nImplement `solve()`.\n",
+        )
+        .unwrap();
+        fs::write(snap_a.join("editorial.md"), "Editorial.\n").unwrap();
+        fs::write(
+            snap_a.join("grader/grader.cpp"),
+            "int main() { return 0; }\n",
+        )
+        .unwrap();
+        fs::write(
+            snap_a.join("solutions/std.cpp"),
+            "int solve() { return 0; }\n",
+        )
+        .unwrap();
+
+        let opts = LintOptions {
+            check_editorial: false,
+            stage: CheckStage::Release,
+            ..Default::default()
+        };
+        let findings = lint_contest(&ws, "c-frozen-pkg", &opts).unwrap();
+        let codes: Vec<&str> = findings.iter().map(|f| f.code.as_str()).collect();
+        assert!(
+            codes.contains(&code::MISSING_GRADER_HEADER),
+            "expected MISSING_GRADER_HEADER in frozen contest lint: {codes:?}"
+        );
+        assert!(
+            codes.contains(&code::INVALID_ATTACHMENT),
+            "expected INVALID_ATTACHMENT in frozen contest lint: {codes:?}"
+        );
+        assert!(
+            codes.contains(&code::MISSING_SUBTASKS_SECTION),
+            "expected MISSING_SUBTASKS_SECTION in frozen contest lint: {codes:?}"
+        );
+        assert!(
+            codes.contains(&code::PACKAGE_UNVERIFIED),
+            "expected PACKAGE_UNVERIFIED in frozen contest release lint: {codes:?}"
+        );
+
+        // ContestLintBaseline must match lint_contest identically.
+        let contest = ws.load_contest("c-frozen-pkg").unwrap();
+        let baseline = lint_contest_baseline(&ws, &contest, false, CheckStage::Release).unwrap();
+        let baseline_findings = baseline.lint_with_unsaved(&ws, None).unwrap().unwrap();
+        assert_eq!(baseline_findings, findings);
+
+        // collect_contest_audit_lint must also report grader/attachment/subtask findings (excluding package_*).
+        let audit_lint = collect_contest_audit_lint(&ws, &contest);
+        let sum = audit_lint.get("prob-pkg").expect("prob-pkg summary");
+        let audit_codes: Vec<&str> = sum.findings.iter().map(|f| f.code.as_str()).collect();
+        assert!(
+            audit_codes.contains(&code::MISSING_GRADER_HEADER),
+            "{audit_codes:?}"
+        );
+        assert!(
+            audit_codes.contains(&code::INVALID_ATTACHMENT),
+            "{audit_codes:?}"
+        );
+        assert!(
+            audit_codes.contains(&code::MISSING_SUBTASKS_SECTION),
+            "{audit_codes:?}"
         );
     }
 }

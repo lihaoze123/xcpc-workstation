@@ -271,42 +271,6 @@ fn package_stress_and_verify_external_failures_exit_1_with_ok_false() {
     );
     assert_eq!(parse_pure_json(&build_r1).0, Some(0));
 
-    // Add WA solution to package for `package stress`.
-    fs::write(
-        ws_dir.join("problems/sum/solutions/wa.cpp"),
-        "#include <iostream>\nint main(){ long long a, b; std::cin >> a >> b; std::cout << (a - b) << '\\n'; }\n",
-    )
-    .unwrap();
-
-    let stress_fail = run_xcpc_null_stdin(
-        tmp.path(),
-        Some(&ws_dir),
-        &data_dir,
-        &cache_dir,
-        &[
-            "--json",
-            "package",
-            "stress",
-            "sum",
-            "--gen",
-            "gen_random",
-            "--args",
-            "-n 10 {i}",
-            "--solutions",
-            "wa",
-            "--max-iter",
-            "5",
-        ],
-    );
-    let (sf_code, sf_val) = parse_pure_json(&stress_fail);
-    assert_eq!(
-        sf_code,
-        Some(1),
-        "expected exit 1 on counterexample: {sf_val}"
-    );
-    assert_eq!(sf_val["ok"], false);
-    assert_eq!(sf_val["found_counterexample"], true);
-
     // `package verify-external` with WA file -> exit 1, ok=false.
     let ext_dir = tmp.path().join("ext");
     fs::create_dir_all(&ext_dir).unwrap();
@@ -407,6 +371,42 @@ fn package_stress_and_verify_external_failures_exit_1_with_ok_false() {
         "expected exit 0 on all-AC: {cv_pass_val}"
     );
     assert_eq!(cv_pass_val["ok"], true);
+
+    // Add WA solution to package for `package stress` (mutates package with wa.cpp + saved counterexample).
+    fs::write(
+        ws_dir.join("problems/sum/solutions/wa.cpp"),
+        "#include <iostream>\nint main(){ long long a, b; std::cin >> a >> b; std::cout << (a - b) << '\\n'; }\n",
+    )
+    .unwrap();
+
+    let stress_fail = run_xcpc_null_stdin(
+        tmp.path(),
+        Some(&ws_dir),
+        &data_dir,
+        &cache_dir,
+        &[
+            "--json",
+            "package",
+            "stress",
+            "sum",
+            "--gen",
+            "gen_random",
+            "--args",
+            "-n 10 {i}",
+            "--solutions",
+            "wa",
+            "--max-iter",
+            "5",
+        ],
+    );
+    let (sf_code, sf_val) = parse_pure_json(&stress_fail);
+    assert_eq!(
+        sf_code,
+        Some(1),
+        "expected exit 1 on counterexample: {sf_val}"
+    );
+    assert_eq!(sf_val["ok"], false);
+    assert_eq!(sf_val["found_counterexample"], true);
 }
 
 #[test]

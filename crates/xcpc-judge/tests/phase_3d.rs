@@ -1697,3 +1697,128 @@ int main(int argc, char* argv[]) {
         "expected partial-credit Min DAG score 50.0, got {sub:#?}"
     );
 }
+
+#[test]
+fn contest_scoped_sanitize_and_inspect_respect_overrides_and_frozen_snapshots() {
+    if detect_toolchain(None).active.is_none() {
+        return;
+    }
+    let (_dir, ws, cache) = setup_workspace();
+    create_apb_package(&ws, "scope-prob", false);
+
+    // Contest with a time-limit override so contest package_hash != standalone package_hash.
+    ws.write(
+        "contests/c-scope/contest.toml",
+        b"name = \"Scope Contest\"\n\n[[problem]]\nid = \"scope-prob\"\nlabel = \"A\"\nlimits = { time = \"2s\" }\n",
+    )
+    .unwrap();
+
+    // 1. Build standalone with Debug (leaves standalone report.json unverified/subset),
+    //    while building contest scope with Verify.
+    let standalone_opts = BuildOptions {
+        mode: BuildMode::Debug,
+        tests: vec!["1".to_owned()],
+        cache_dir: Some(cache.clone()),
+        ..Default::default()
+    };
+    build_package(&ws, "scope-prob", &standalone_opts, None, None).unwrap();
+
+    let contest_verify_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache.clone()),
+        contest: Some("c-scope".to_owned()),
+        ..Default::default()
+    };
+    let contest_report =
+        build_package(&ws, "scope-prob", &contest_verify_opts, None, None).unwrap();
+    assert!(contest_report.verified, "gates: {:?}", contest_report.gates);
+
+    // inspect_package_in must load last_report & gates from build/contests/c-scope/A/ (verified),
+    // NOT from standalone build/problems/scope-prob/ (subset Debug).
+    let insp = xcpc_judge::inspect_package_in(&ws, "scope-prob", Some("c-scope")).unwrap();
+    assert!(matches!(
+        insp.freshness,
+        xcpc_judge::PackageFreshness::VerifiedFresh { .. }
+    ));
+    let last_rep = insp.last_report.as_ref().expect("contest last_report");
+    assert!(
+        last_rep.verified,
+        "expected contest verified report, got {last_rep:?}"
+    );
+    assert!(!last_rep.subset);
+
+    // 2. Contest-scoped sanitize_package must write build/contests/c-scope/A/sanitizer-report.json
+    //    with the contest package_hash and satisfy audit_contest as PassedFresh (when supported).
+    let san_opts = SanitizeOptions {
+        cache_dir: Some(cache.clone()),
+        contest: Some("c-scope".to_owned()),
+        ..Default::default()
+    };
+    let san = sanitize_package(&ws, "scope-prob", &san_opts, None, None).unwrap();
+    assert!(
+        ws.root()
+            .join("build/contests/c-scope/A/sanitizer-report.json")
+            .is_file(),
+        "contest sanitizer report must be written under build/contests/c-scope/A/"
+    );
+    assert!(
+        !ws.root()
+            .join("build/problems/scope-prob/sanitizer-report.json")
+            .exists(),
+        "contest sanitizer run must not write to standalone problem build dir"
+    );
+    assert_eq!(san.package_hash, contest_report.package_hash);
+
+    let audit = audit_contest(&ws, "c-scope", &AuditOptions::default()).unwrap();
+    if san.status == SanitizerStatus::Passed {
+        assert_eq!(
+            audit.problems[0].sanitizer_status,
+            SanitizerAuditStatus::PassedFresh
+        );
+    } else {
+        assert_eq!(
+            audit.problems[0].sanitizer_status,
+            SanitizerAuditStatus::Unsupported
+        );
+    }
+
+    // 3. Freeze contest, delete standalone sanitizer report (none exists) and contest sanitizer
+    //    report, then run sanitize_package on the frozen contest -> must sanitize snapshot and
+    //    produce PassedFresh in audit_contest.
+    ws.freeze_commit("c-scope", &[], None).unwrap();
+    fs::remove_file(
+        ws.root()
+            .join("build/contests/c-scope/A/sanitizer-report.json"),
+    )
+    .unwrap();
+    let san_frozen = sanitize_package(&ws, "scope-prob", &san_opts, None, None).unwrap();
+    assert_eq!(san_frozen.package_hash, contest_report.package_hash);
+    let audit_frozen = audit_contest(&ws, "c-scope", &AuditOptions::default()).unwrap();
+    if san_frozen.status == SanitizerStatus::Passed {
+        assert_eq!(
+            audit_frozen.problems[0].sanitizer_status,
+            SanitizerAuditStatus::PassedFresh
+        );
+    } else {
+        assert_eq!(
+            audit_frozen.problems[0].sanitizer_status,
+            SanitizerAuditStatus::Unsupported
+        );
+    }
+
+    // 4. Unverified contest inspect_package_in must include `--contest c-unver` in next_steps.
+    ws.write(
+        "contests/c-unver/contest.toml",
+        b"name = \"Unverified Contest\"\n\n[[problem]]\nid = \"scope-prob\"\nlabel = \"A\"\n",
+    )
+    .unwrap();
+    let insp_unver = xcpc_judge::inspect_package_in(&ws, "scope-prob", Some("c-unver")).unwrap();
+    assert!(
+        insp_unver
+            .next_steps
+            .iter()
+            .any(|s| s.contains("--contest c-unver")),
+        "expected --contest c-unver in next_steps: {:?}",
+        insp_unver.next_steps
+    );
+}
