@@ -11,11 +11,12 @@ import { insertContent } from "nsh/base";
 import { Menu as DesktopMenu } from "nsh/desktop";
 import { activeNoteId } from "../ai/activeObjectStore";
 import { RichMarkdownEditor, type RichMarkdownEditorRef } from "../editor";
+import { ErrorDisplay } from "../ErrorDisplay";
 import { Icon } from "../Icon";
 import { locale, t } from "../i18n";
 import { formatAbsoluteDateTime, formatRelativeTime } from "../info/infoLogic";
 import { Btn, FOCUS_RING, IconBtn, SearchInput, tip } from "../kit";
-import { FilterEmpty, SectionEmpty, SidebarRow, SidebarToggle, Toolbar, WithSidebar } from "../layout";
+import { FilterEmpty, PageLoading, SectionEmpty, SidebarRow, SidebarToggle, Toolbar, WithSidebar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { ConfirmDeleteModal } from "../Modal";
 import { clearNotesContext, notesContext } from "./notesStore";
@@ -23,6 +24,7 @@ import { newSnippetSeed, openNewSnippetModal, selectedSnippetSlug, snippetsRevis
 import { setSidebarOpen, sidebarOpen } from "../store/prefs";
 import { activeRevision, info, refresh } from "../store/workspace";
 import { showErrorToast, showToast } from "../Toast";
+import type { AsyncData } from "../training/types";
 import { cardFadeImage } from "../theme";
 import { animateLayoutStandard, colorTransition, CONTROL, FONT_SIZE, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";
 import { LinkChip } from "./LinkChip";
@@ -680,7 +682,15 @@ export function NotesView(props: { active: boolean }) {
   const tag = signal<string | undefined>(undefined);
   const pinnedOnly = signal(false);
   const linkKind = signal<NoteLinkKind | undefined>(undefined);
-  const data = signal<NotesListResult>(EMPTY_DATA);
+  const notesState = signal<AsyncData<NotesListResult>>({ status: "loading" });
+  const reloadTick = signal(0);
+  const data = () => notesState().data ?? EMPTY_DATA;
+  const isInitialLoading = () => notesState().status === "loading" && notesState().data === undefined;
+  const initialError = () => {
+    const st = notesState();
+    return st.status === "error" && st.data === undefined ? st.error : undefined;
+  };
+  const retryLoad = () => reloadTick.set(untracked(reloadTick) + 1);
   const editingId = signal<string | undefined>(undefined);
   const deleting = signal<NoteView | undefined>(undefined);
   const fullscreen = signal<FullscreenState | undefined>(undefined);
@@ -755,6 +765,7 @@ export function NotesView(props: { active: boolean }) {
       return;
     }
     void rev();
+    void reloadTick();
     const req: NotesListRequest = {
       query: debouncedQuery() || undefined,
       tag: tag(),
@@ -767,16 +778,30 @@ export function NotesView(props: { active: boolean }) {
     };
     const seq = ++fetchSeq;
     loadingMore = false;
+    const prevData = untracked(notesState).data;
+    notesState.set(prevData ? { status: "loading", data: prevData } : { status: "loading" });
     void notesListAsync(req).then((res) => {
       if (seq !== fetchSeq) return;
-      data.set(res);
+      if (res.ok) {
+        notesState.set({ status: "ready", data: res.data });
+      } else {
+        const curData = untracked(notesState).data;
+        if (curData) {
+          notesState.set({ status: "error", error: res.error, data: curData });
+          showErrorToast(res.error, {
+            action: { label: t("training.progression.retry"), run: retryLoad },
+          });
+        } else {
+          notesState.set({ status: "error", error: res.error });
+        }
+      }
     });
   });
 
   function loadMore() {
     if (loadingMore) return;
-    const cur = untracked(data);
-    if (cur.notes.length >= cur.total) return;
+    const cur = untracked(notesState).data;
+    if (!cur || cur.notes.length >= cur.total) return;
     const seq = fetchSeq;
     loadingMore = true;
     const req: NotesListRequest = {
@@ -793,16 +818,25 @@ export function NotesView(props: { active: boolean }) {
     void notesListAsync(req)
       .then((res) => {
         if (seq !== fetchSeq) return;
-        const prev = untracked(data);
+        if (!res.ok) {
+          showErrorToast(res.error, {
+            action: { label: t("training.progression.retry"), run: loadMore },
+          });
+          return;
+        }
+        const prev = untracked(notesState).data ?? EMPTY_DATA;
         const seen = new Set(prev.notes.map((n) => n.id));
-        const appended = res.notes.filter((n) => !seen.has(n.id));
-        data.set({
-          ...prev,
-          notes: appended.length > 0 ? [...prev.notes, ...appended] : prev.notes,
-          total: res.total,
-          all: res.all,
-          pinned: res.pinned ?? prev.pinned,
-          labels: { ...prev.labels, ...res.labels },
+        const appended = res.data.notes.filter((n) => !seen.has(n.id));
+        notesState.set({
+          status: "ready",
+          data: {
+            ...prev,
+            notes: appended.length > 0 ? [...prev.notes, ...appended] : prev.notes,
+            total: res.data.total,
+            all: res.data.all,
+            pinned: res.data.pinned ?? prev.pinned,
+            labels: { ...prev.labels, ...res.data.labels },
+          },
         });
       })
       .finally(() => {
@@ -867,11 +901,19 @@ export function NotesView(props: { active: boolean }) {
         includeKindCounts: false,
       }).then((res) => {
         if (openSeq !== openNoteSeq) return;
-        const target = res.notes.find((n) => n.id === req.id);
+        if (!res.ok) {
+          showErrorToast(res.error);
+          return;
+        }
+        const target = res.data.notes.find((n) => n.id === req.id);
         if (!target) return;
-        if (Object.keys(res.labels).length > 0) {
-          const prev = untracked(data);
-          data.set({ ...prev, labels: { ...prev.labels, ...res.labels } });
+        if (Object.keys(res.data.labels).length > 0) {
+          const curState = untracked(notesState);
+          const prev = curState.data ?? EMPTY_DATA;
+          notesState.set({
+            status: curState.status === "ready" ? "ready" : "ready",
+            data: { ...prev, labels: { ...prev.labels, ...res.data.labels } },
+          });
         }
         applyOpen(target);
       });
@@ -920,7 +962,11 @@ export function NotesView(props: { active: boolean }) {
             includeTags: false,
             includeKindCounts: false,
           }).then((res) => {
-            linkSnippetToNote(res.notes.find((n) => n.id === pending.noteId));
+            if (!res.ok) {
+              showErrorToast(res.error);
+              return;
+            }
+            linkSnippetToNote(res.data.notes.find((n) => n.id === pending.noteId));
           });
         }
       } else if (modalSeed === undefined) {
@@ -1162,63 +1208,92 @@ export function NotesView(props: { active: boolean }) {
                   </If>
 
                   <If
-                    when={data().notes.length > 0}
-                    else={
-                      filtered() ? (
-                        <FilterEmpty
-                          message={t("notes.filterEmpty")}
-                          onClear={() =>
-                            batch(() => {
-                              queryInput.set("");
-                              debouncedQuery.set("");
-                              tag.set(undefined);
-                              pinnedOnly.set(false);
-                              linkKind.set(undefined);
-                              clearNotesContext();
-                            })
-                          }
-                        />
-                      ) : (
-                        <SectionEmpty message={t("notes.empty")} />
-                      )
-                    }
+                    when={!isInitialLoading()}
+                    else={<PageLoading active testID="notes-loading" />}
                   >
-                    <Each of={data().notes} key={(n) => n.id}>
-                      {(n) => (
-                        <If
-                          when={editingId() === n().id}
-                          else={
-                            <NoteCard
-                              note={n()}
-                              labels={data().labels}
-                              readOnly={readOnly()}
-                              renderKey={activeScheme}
-                              onEdit={() => editingId.set(n().id)}
-                              onFullscreen={() => fullscreen.set({ note: n() })}
-                              onTogglePin={() => togglePin(n())}
-                              onPromoteSnippet={() => promoteToSnippet(n())}
-                              onDelete={() => deleting.set(n())}
-                            />
-                          }
+                    <If
+                      when={!initialError()}
+                      else={
+                        <View
+                          testID="notes-error"
+                          style={{
+                            paddingTop: SPACE[48],
+                            paddingBottom: SPACE[48],
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: SPACE[16],
+                          }}
                         >
-                          <NoteComposer
-                            testID="notes-card-editor"
-                            active={() => props.active && !fullscreen()}
-                            note={n()}
-                            labels={data().labels}
-                            onDone={() => editingId.set(undefined)}
-                            onOpenFullscreen={(draft) => {
-                              editingId.set(undefined);
-                              fullscreen.set({
-                                note: draft.note ?? n(),
-                                initialBody: draft.body,
-                                initialLinks: draft.links,
-                              });
-                            }}
+                          <ErrorDisplay error={initialError()} align="center" />
+                          <Btn
+                            testID="notes-retry"
+                            label={t("training.progression.retry")}
+                            variant="outline"
+                            onPress={retryLoad}
                           />
-                        </If>
-                      )}
-                    </Each>
+                        </View>
+                      }
+                    >
+                      <If
+                        when={data().notes.length > 0}
+                        else={
+                          filtered() ? (
+                            <FilterEmpty
+                              message={t("notes.filterEmpty")}
+                              onClear={() =>
+                                batch(() => {
+                                  queryInput.set("");
+                                  debouncedQuery.set("");
+                                  tag.set(undefined);
+                                  pinnedOnly.set(false);
+                                  linkKind.set(undefined);
+                                  clearNotesContext();
+                                })
+                              }
+                            />
+                          ) : (
+                            <SectionEmpty message={t("notes.empty")} />
+                          )
+                        }
+                      >
+                        <Each of={data().notes} key={(n) => n.id}>
+                          {(n) => (
+                            <If
+                              when={editingId() === n().id}
+                              else={
+                                <NoteCard
+                                  note={n()}
+                                  labels={data().labels}
+                                  readOnly={readOnly()}
+                                  renderKey={activeScheme}
+                                  onEdit={() => editingId.set(n().id)}
+                                  onFullscreen={() => fullscreen.set({ note: n() })}
+                                  onTogglePin={() => togglePin(n())}
+                                  onPromoteSnippet={() => promoteToSnippet(n())}
+                                  onDelete={() => deleting.set(n())}
+                                />
+                              }
+                            >
+                              <NoteComposer
+                                testID="notes-card-editor"
+                                active={() => props.active && !fullscreen()}
+                                note={n()}
+                                labels={data().labels}
+                                onDone={() => editingId.set(undefined)}
+                                onOpenFullscreen={(draft) => {
+                                  editingId.set(undefined);
+                                  fullscreen.set({
+                                    note: draft.note ?? n(),
+                                    initialBody: draft.body,
+                                    initialLinks: draft.links,
+                                  });
+                                }}
+                              />
+                            </If>
+                          )}
+                        </Each>
+                      </If>
+                    </If>
                   </If>
                 </View>
               </Scroll>

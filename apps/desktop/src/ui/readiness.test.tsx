@@ -167,3 +167,85 @@ test("inferAdoptExpect maps standard verdicts and falls back to AC", () => {
   expect(inferAdoptExpect(" tle ")).toEqual(["TLE"]);
   expect(inferAdoptExpect("ILE")).toEqual(["AC"]);
 });
+
+test("markForAuditRow respects failOn warning policy threshold", () => {
+  const warningRow = makeRow({
+    riskFlags: [{ level: "warning", code: "tight_margin", message: "AC/TLE 间隔偏小" }],
+  });
+  expect(markForAuditRow(warningRow)).toBe("passed");
+  expect(markForAuditRow(warningRow, "none")).toBe("passed");
+  expect(markForAuditRow(warningRow, "error")).toBe("passed");
+  expect(markForAuditRow(warningRow, "warning")).toBe("issues");
+});
+
+test("contestStatusModel gates readiness on policyResult across none, error, and warning policies", () => {
+  const en = () => {
+    systemLocale.set("en");
+    languagePref.set("system");
+  };
+
+  const warningRow = makeRow({
+    label: "A",
+    problemId: "prob-a",
+    title: "Range Sum",
+    riskFlags: [{ level: "warning", code: "tight_margin", message: "题目 A（prob-a）有问题：AC/TLE 间隔偏小" }],
+  });
+
+  // failOn = "none" with passed policy keeps warnings in reminders and reports ready.
+  zh();
+  const noneReport = makeReport([warningRow]);
+  noneReport.summary.readyForFreeze = true;
+  noneReport.policyResult = { failOn: "none", passed: true, violations: [] };
+  const noneModel = contestStatusModel({ report: noneReport, compilerMissing: false, tester: new Map() }, noActions);
+  expect(noneModel.mark).toBe("passed");
+  expect(noneModel.label).toBe("可以定稿");
+  expect(noneModel.items).toHaveLength(0);
+  expect(noneModel.reminders).toHaveLength(1);
+
+  // failOn = "warning" with failed policy elevates warnings into navigable items and blocks ready.
+  const warnReport = makeReport([warningRow]);
+  warnReport.summary.readyForFreeze = true;
+  warnReport.policyResult = { failOn: "warning", passed: false, violations: ["A: tight_margin"] };
+  const navigated: string[] = [];
+  const warnModelZh = contestStatusModel(
+    { report: warnReport, compilerMissing: false, tester: new Map() },
+    { goProblem: (id) => navigated.push(id), goSettings: () => {} },
+  );
+  expect(warnModelZh.mark).toBe("issues");
+  expect(warnModelZh.label).toBe("1 题有问题");
+  expect(warnModelZh.reminders).toHaveLength(0);
+  expect(warnModelZh.items).toHaveLength(1);
+  expect(warnModelZh.items[0].where).toBe("A　Range Sum");
+  warnModelZh.items[0].onGo?.();
+  expect(navigated).toEqual(["prob-a"]);
+
+  en();
+  const warnModelEn = contestStatusModel({ report: warnReport, compilerMissing: false, tester: new Map() }, noActions);
+  expect(warnModelEn.mark).toBe("issues");
+  expect(warnModelEn.label).toBe("1 with issues");
+
+  // policyResult.passed === false with no per-problem items maps policy violations and blocks ready.
+  const policyOnlyReport = makeReport([makeRow({})]);
+  policyOnlyReport.summary.readyForFreeze = true;
+  policyOnlyReport.policyResult = {
+    failOn: "error",
+    passed: false,
+    violations: ["Contest policy requires at least 2 problems"],
+  };
+  const policyEn = contestStatusModel(
+    { report: policyOnlyReport, compilerMissing: false, tester: new Map() },
+    noActions,
+  );
+  expect(policyEn.mark).toBe("issues");
+  expect(policyEn.label).toBe("Blocked by error policy");
+  expect(policyEn.items.map((it) => it.text)).toEqual(["Contest policy requires at least 2 problems"]);
+
+  zh();
+  const policyZh = contestStatusModel(
+    { report: policyOnlyReport, compilerMissing: false, tester: new Map() },
+    noActions,
+  );
+  expect(policyZh.mark).toBe("issues");
+  expect(policyZh.label).toBe("未通过错误级策略检查");
+  expect(policyZh.items.map((it) => it.text)).toEqual(["Contest policy requires at least 2 problems"]);
+});

@@ -296,7 +296,7 @@ export function PracticeDetailPane(props: PracticeDetailPaneProps) {
     queueMicrotask(() => {
       void notesListAsync({ link: linkKey, limit: 10 }).then((res) => {
         if (seq !== notesReqSeq) return;
-        linkedNotes.set(res.notes);
+        linkedNotes.set(res.ok ? res.data.notes : []);
       });
     });
   });

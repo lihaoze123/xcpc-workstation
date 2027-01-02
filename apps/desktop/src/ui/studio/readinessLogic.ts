@@ -3,7 +3,20 @@
 // - External tester adopt heuristics
 // - Contest readiness audit batch target selection
 
-import type { ContestAuditReportJs } from "xcpc-workstation/native";
+import type { AuditPolicyResultJs, ContestAuditReportJs } from "xcpc-workstation/native";
+
+export type AuditFailOnData = "none" | "error" | "warning";
+export type AuditPolicyResultData = AuditPolicyResultJs;
+export type ContestAuditReportData = ContestAuditReportJs;
+
+export function normalizeAuditFailOn(value: string | null | undefined): AuditFailOnData {
+  if (value === "warning" || value === "error") return value;
+  return "none";
+}
+
+export function isContestAuditPolicyBlocked(report: ContestAuditReportJs | undefined): boolean {
+  return report?.policyResult?.passed === false;
+}
 
 export interface StressTranscriptEntryData {
   run?: number | null;

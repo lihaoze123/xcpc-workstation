@@ -12,20 +12,27 @@ import { Btn, Chip, createTransientFlag, IconBtn, Segmented, tip, TruncText } fr
 import { SectionEmpty } from "../layout";
 import { InsetPanel } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
+import { DialogHeader, Modal } from "../Modal";
 import { NotesEntry } from "../notes/NotesEntry";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { TitleBar } from "../TitleBar";
 import { AiTopBarButton } from "../ai/AiTopBarButton";
 import { showErrorToast, showToast } from "../Toast";
 import { goInfoWiki } from "../info/infoStore";
-import { activeSnippetStudio, bumpSnippetsRevision, closeSnippetStudio, snippetsRevision } from "./snippetsStore";
+import { activeSnippetStudio, bumpSnippetsRevision, closeSnippetStudio, openSnippetStudio, snippetsRevision } from "./snippetsStore";
 import { preview } from "../store/bridge";
 import { goSettings, spaceEnabled } from "../store/navigation";
 import { info, registerQuitFlusher, revision, workspaceVersion } from "../store/workspace";
 import { editorFontSize, editorLineHeight, editorSourceMode, MONO, monoFont } from "../theme";
 import {
+  buildSnippetFileBuffers,
+  collectSnippetCodeFiles,
+  mergeSnippetFileBuffers,
   resolveSnippetPreviewTemplate,
+  snippetFileNameFromPath,
   snippetStatusStyle,
+  verifyFileStarterTemplate,
+  verifySpecFileName,
 } from "./snippetLogic";
 import type { SnippetDetailPayload, SnippetVerifySpec } from "./types";
 import { runSnippetVerifyJob } from "./verifyJob";
@@ -43,11 +50,67 @@ export function SnippetStudio(props: { active: boolean }) {
   const previewTemplate = signal<string>("trd-compact");
   const tab = signal<SnippetTab>("code");
   const infoOpen = signal(false);
-  const codeText = signal("");
-  const notesText = signal("");
-  const dirtyCode = signal(false);
-  const dirtyNotes = signal(false);
+  const fileBuffers = signal<Record<string, string>>({});
+  const dirtyFiles = signal<ReadonlySet<string>>(new Set());
+  const activeCodeFile = signal<string>("code.hpp");
+  const createdFiles = signal<ReadonlySet<string>>(new Set());
+  const pendingSaveFailure = signal<{ slug: string; onContinue: () => void } | undefined>(undefined);
   const verifying = signal(false);
+
+  const codeText = () => fileBuffers()[activeCodeFile()] ?? "";
+  const notesText = () => fileBuffers()["notes.md"] ?? "";
+  const codeFiles = computed(() => collectSnippetCodeFiles(payload()?.detail, createdFiles()));
+
+  function setFileBuffer(fileName: string, content: string, markDirty = true) {
+    fileBuffers.set({ ...untracked(fileBuffers), [fileName]: content });
+    if (markDirty) {
+      const next = new Set(untracked(dirtyFiles));
+      next.add(fileName);
+      dirtyFiles.set(next);
+    }
+  }
+
+  function clearDirtyState() {
+    dirtyFiles.set(new Set());
+    createdFiles.set(new Set());
+  }
+
+  function findVerifySpecForFile(fileName: string): SnippetVerifySpec | undefined {
+    return (payload()?.detail.meta.verify ?? []).find((spec) => verifySpecFileName(spec) === fileName);
+  }
+
+  function openCodeFile(fileName: string) {
+    const buffers = untracked(fileBuffers);
+    if (!Object.prototype.hasOwnProperty.call(buffers, fileName)) {
+      if (untracked(info).readOnly) return;
+      const starter = verifyFileStarterTemplate(fileName, findVerifySpecForFile(fileName));
+      setFileBuffer(fileName, starter, true);
+      const nextCreated = new Set(untracked(createdFiles));
+      nextCreated.add(fileName);
+      createdFiles.set(nextCreated);
+      scheduleAutoSave(false);
+    }
+    activeCodeFile.set(fileName);
+    tab.set("code");
+  }
+
+  function createDefaultVerifyFile() {
+    if (untracked(info).readOnly) return;
+    const files = untracked(codeFiles);
+    const missingDeclared = files.find((entry) => !entry.existsOnDisk && !untracked(dirtyFiles).has(entry.fileName));
+    if (missingDeclared) {
+      openCodeFile(missingDeclared.fileName);
+      return;
+    }
+    const existingNames = new Set(files.map((entry) => entry.fileName));
+    let candidate = !existingNames.has("test.cpp") ? "test.cpp" : "verify.cpp";
+    if (existingNames.has(candidate)) {
+      let idx = 2;
+      while (existingNames.has(`verify${idx}.cpp`)) idx += 1;
+      candidate = `verify${idx}.cpp`;
+    }
+    openCodeFile(candidate);
+  }
 
   // Editable metadata fields inside the collapsible Info drawer (review A)
   const metaTitle = signal("");
@@ -87,19 +150,49 @@ export function SnippetStudio(props: { active: boolean }) {
     metaTime.set(parsed.detail.meta.timeComplexity ?? "");
     metaSpace.set(parsed.detail.meta.spaceComplexity ?? "");
     metaTags.set((parsed.detail.meta.tags ?? []).join(", "));
-    if (!dirtyCode()) codeText.set(parsed.detail.code?.text ?? "");
-    if (!dirtyNotes()) {
-      const nextNotes = parsed.detail.notes?.text ?? "";
-      if (resetTab || nextNotes !== notesText()) {
+    if (resetTab) {
+      const nextBuffers = buildSnippetFileBuffers(parsed.detail);
+      fileBuffers.set(nextBuffers);
+      activeCodeFile.set("code.hpp");
+      createdFiles.set(new Set());
+      const nextNotes = nextBuffers["notes.md"] ?? "";
+      syncingNotes = true;
+      notesEditorRef?.setMarkdown(nextNotes);
+      syncingNotes = false;
+      tab.set(parsed.detail.code ? "code" : "notes");
+      resolveTemplateFor(targetSlug);
+      return;
+    }
+    const prevNotes = untracked(notesText);
+    const dirty = untracked(dirtyFiles);
+    const nextBuffers = mergeSnippetFileBuffers(untracked(fileBuffers), dirty, parsed.detail);
+    fileBuffers.set(nextBuffers);
+    if (untracked(createdFiles).size > 0) {
+      const onDisk = new Set<string>();
+      if (parsed.detail.testFile) onDisk.add("test.cpp");
+      for (const vf of parsed.detail.verifyFiles ?? []) {
+        const name = snippetFileNameFromPath(vf.path);
+        if (name) onDisk.add(name);
+      }
+      const nextCreated = new Set<string>();
+      for (const name of untracked(createdFiles)) {
+        if (!onDisk.has(name)) nextCreated.add(name);
+      }
+      if (nextCreated.size !== untracked(createdFiles).size) {
+        createdFiles.set(nextCreated);
+      }
+    }
+    if (!dirty.has("notes.md")) {
+      const nextNotes = nextBuffers["notes.md"] ?? "";
+      if (nextNotes !== prevNotes) {
         syncingNotes = true;
-        notesText.set(nextNotes);
-        if (resetTab) notesEditorRef?.setMarkdown(nextNotes);
+        notesEditorRef?.setMarkdown(nextNotes);
         syncingNotes = false;
       }
     }
-    if (resetTab) {
-      tab.set(parsed.detail.code ? "code" : "notes");
-      resolveTemplateFor(targetSlug);
+    const available = collectSnippetCodeFiles(parsed.detail, untracked(createdFiles));
+    if (available.length > 0 && !available.some((entry) => entry.fileName === untracked(activeCodeFile))) {
+      activeCodeFile.set(available[0].fileName);
     }
   }
 
@@ -164,52 +257,64 @@ export function SnippetStudio(props: { active: boolean }) {
     autoSaveTimer = undefined;
     const s = targetSlug ?? untracked(slug);
     if (!s || untracked(info).readOnly) return true;
-    if (!untracked(dirtyCode) && !untracked(dirtyNotes)) return true;
-    let wrote = false;
+    const dirty = Array.from(untracked(dirtyFiles));
+    if (dirty.length === 0) return true;
+    const buffers = untracked(fileBuffers);
+    const remainingDirty = new Set<string>(dirty);
+    let wroteAny = false;
+    let wrotePreviewFile = false;
     let ok = true;
-    if (untracked(dirtyCode)) {
-      const r = preview.writeSnippetFile(s, "code.hpp", untracked(codeText));
+    for (const fileName of dirty) {
+      const r = preview.writeSnippetFile(s, fileName, buffers[fileName] ?? "");
       if (r.ok) {
-        dirtyCode.set(false);
-        wrote = true;
+        remainingDirty.delete(fileName);
+        wroteAny = true;
+        if (fileName === "code.hpp" || fileName === "notes.md") {
+          wrotePreviewFile = true;
+        }
       } else {
         ok = false;
         if (r.error) showErrorToast(r);
       }
     }
-    if (untracked(dirtyNotes)) {
-      const r = preview.writeSnippetFile(s, "notes.md", untracked(notesText));
-      if (r.ok) {
-        dirtyNotes.set(false);
-        wrote = true;
-      } else {
-        ok = false;
-        if (r.error) showErrorToast(r);
-      }
-    }
-    if (wrote) {
+    dirtyFiles.set(remainingDirty);
+    if (wroteAny) {
       bumpSnippetsRevision();
-      loadDetail(s, false);
-      canvasCtrl?.compile();
+      if (s === untracked(slug)) {
+        loadDetail(s, false);
+      }
+      if (wrotePreviewFile) {
+        canvasCtrl?.compile();
+      }
     }
     return ok;
   }
   cleanup(registerQuitFlusher(() => flushSave()));
 
-  function scheduleAutoSaveAndCompile() {
-    clearTimeout(compileTimer);
-    compileTimer = setTimeout(() => {
-      canvasCtrl?.compile();
-    }, 80);
+  function scheduleAutoSave(triggerCompile: boolean) {
+    if (triggerCompile) {
+      clearTimeout(compileTimer);
+      compileTimer = setTimeout(() => {
+        canvasCtrl?.compile();
+      }, 80);
+    }
     clearTimeout(autoSaveTimer);
     autoSaveTimer = setTimeout(() => {
       flushSave();
     }, 450);
   }
 
+  function guardSaveBefore(onContinue: () => void, targetSlug?: string) {
+    const s = targetSlug ?? untracked(slug);
+    if (!flushSave(s)) {
+      pendingSaveFailure.set({ slug: s, onContinue });
+      return;
+    }
+    onContinue();
+  }
+
   function handleBack() {
-    flushSave();
-    closeSnippetStudio();
+    guardSaveBefore(() => closeSnippetStudio());
   }
 
   let lastSlug = "";
@@ -227,21 +332,30 @@ export function SnippetStudio(props: { active: boolean }) {
       clearTimeout(compileTimer);
       compileTimer = undefined;
       lastSlug = "";
-      dirtyCode.set(false);
-      dirtyNotes.set(false);
+      clearDirtyState();
+      pendingSaveFailure.set(undefined);
       payload.set(undefined);
     }
     if (!activeSlug && !lastSlug) return;
     if (!s) return;
     const changed = s !== lastSlug;
     if (changed && lastSlug) {
-      flushSave(lastSlug);
+      if (!flushSave(lastSlug)) {
+        const previousSlug = lastSlug;
+        const nextSlug = s;
+        pendingSaveFailure.set({
+          slug: previousSlug,
+          onContinue: () => openSnippetStudio(nextSlug),
+        });
+        openSnippetStudio(previousSlug);
+        return;
+      }
     }
     lastSlug = s;
     loadedWorkspaceVersion = wv;
     if (changed) {
-      dirtyCode.set(false);
-      dirtyNotes.set(false);
+      clearDirtyState();
+      pendingSaveFailure.set(undefined);
     }
     loadDetail(s, changed);
     if (!changed) {
@@ -268,20 +382,24 @@ export function SnippetStudio(props: { active: boolean }) {
   function copySingleFile() {
     const s = slug();
     if (!s) return;
-    flushSave(s);
-    const res = preview.bundleSnippet(s, false);
-    if (res.ok && res.bundle?.code) {
-      void Clipboard.writeText(res.bundle.code);
-      copiedFlag.trigger();
-    } else if (res.error) {
-      showErrorToast(res);
-    }
+    guardSaveBefore(() => {
+      const res = preview.bundleSnippet(s, false);
+      if (res.ok && res.bundle?.code) {
+        void Clipboard.writeText(res.bundle.code);
+        copiedFlag.trigger();
+      } else if (res.error) {
+        showErrorToast(res);
+      }
+    }, s);
   }
 
   function runVerify(mode: "single" | "cascade") {
     const s = slug();
     if (!s) return;
-    flushSave(s);
+    if (!flushSave(s)) {
+      showToast({ tone: "issues", text: t("snippets.studio.verifySaveFailed") });
+      return;
+    }
     runSnippetVerifyJob({
       mode,
       slug: s,
@@ -296,7 +414,7 @@ export function SnippetStudio(props: { active: boolean }) {
 
   keymap.bind(
     {
-      escape: () => props.active && handleBack(),
+      escape: () => props.active && !pendingSaveFailure() && handleBack(),
       "mod+s": () => props.active && flushSave(),
       "mod+shift+i": () => props.active && infoOpen.set(!infoOpen()),
     },
@@ -329,11 +447,12 @@ export function SnippetStudio(props: { active: boolean }) {
     const s = slug();
     if (!s) return { target: "snippet", id: "", book: "", path: "", text: "" };
     const tpl = previewTemplate();
-    if (tab() === "code" && dirtyCode()) {
-      return { target: "snippet", id: s, book: tpl, path: `snippets/${s}/code.hpp`, text: codeText() };
+    const dirty = dirtyFiles();
+    if (tab() === "code" && dirty.has("code.hpp")) {
+      return { target: "snippet", id: s, book: tpl, path: `snippets/${s}/code.hpp`, text: fileBuffers()["code.hpp"] ?? "" };
     }
-    if (tab() === "notes" && dirtyNotes()) {
-      return { target: "snippet", id: s, book: tpl, path: `snippets/${s}/notes.md`, text: notesText() };
+    if (tab() === "notes" && dirty.has("notes.md")) {
+      return { target: "snippet", id: s, book: tpl, path: `snippets/${s}/notes.md`, text: fileBuffers()["notes.md"] ?? "" };
     }
     return { target: "snippet", id: s, book: tpl, path: "", text: "" };
   });
@@ -418,8 +537,7 @@ export function SnippetStudio(props: { active: boolean }) {
                 onPress={() => {
                   const tgt = linkedWikiTarget();
                   if (tgt) {
-                    flushSave();
-                    goInfoWiki(tgt);
+                    guardSaveBefore(() => goInfoWiki(tgt));
                   }
                 }}
               />
@@ -487,10 +605,86 @@ export function SnippetStudio(props: { active: boolean }) {
                       left: 0,
                       right: 0,
                       bottom: 0,
+                      flexDirection: "column",
                       visibility: tab() === "code" ? "visible" : "hidden",
                       pointerEvents: tab() === "code" ? "auto" : "none",
                     }}
                   >
+                    <View
+                      testID="snippet-code-file-strip"
+                      style={{
+                        height: ROW.menu,
+                        paddingLeft: SPACE[12],
+                        paddingRight: SPACE[8],
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: SPACE[8],
+                        borderBottomWidth: 1,
+                      }}
+                      class="border-border bg-card"
+                    >
+                      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: SPACE[4], overflow: "hidden" }}>
+                        <Each of={codeFiles()} key={(entry) => entry.fileName}>
+                          {(entry) => {
+                            const selected = () => activeCodeFile() === entry().fileName;
+                            const dirty = () => dirtyFiles().has(entry().fileName);
+                            const missing = () => !entry().existsOnDisk && !dirty();
+                            return (
+                              <View
+                                testID={`snippet-file-tab-${entry().fileName}`}
+                                focusable
+                                tooltip={dirty() ? tip(t("snippets.studio.unsavedFileTooltip")) : undefined}
+                                onPress={() => openCodeFile(entry().fileName)}
+                                style={{
+                                  height: CONTROL.sm,
+                                  paddingLeft: SPACE[8],
+                                  paddingRight: SPACE[8],
+                                  borderRadius: RADIUS.sm,
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  gap: SPACE[6],
+                                  opacity: missing() ? 0.65 : 1,
+                                }}
+                                class={
+                                  selected()
+                                    ? "bg-muted text-foreground"
+                                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                                }
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: FONT_SIZE.caption,
+                                    fontWeight: FONT_WEIGHT.regular,
+                                    fontFamily: MONO,
+                                  }}
+                                  class={selected() ? "text-foreground" : "text-muted-foreground"}
+                                >
+                                  {entry().fileName}
+                                </Text>
+                                <If when={dirty()}>
+                                  <View
+                                    testID={`snippet-file-dirty-${entry().fileName}`}
+                                    style={{ width: 6, height: 6, borderRadius: RADIUS.full }}
+                                    class="bg-foreground"
+                                  />
+                                </If>
+                              </View>
+                            );
+                          }}
+                        </Each>
+                      </View>
+                      <If when={!info().readOnly}>
+                        <Btn
+                          testID="snippet-create-verify-file"
+                          variant="ghost"
+                          icon="plus"
+                          label={t("snippets.studio.createVerifyFile")}
+                          tooltip={tip(t("snippets.studio.createVerifyFileTooltip"))}
+                          onPress={createDefaultVerifyFile}
+                        />
+                      </If>
+                    </View>
                     <Editor
                       testID="snippet-code-editor"
                       class="bg-card"
@@ -503,9 +697,9 @@ export function SnippetStudio(props: { active: boolean }) {
                       lineHeight={Math.round(editorFontSize() * editorLineHeight())}
                       scrollBeyondLastLine={80}
                       onChange={(e) => {
-                        codeText.set(e.value);
-                        dirtyCode.set(true);
-                        scheduleAutoSaveAndCompile();
+                        const currentFile = untracked(activeCodeFile);
+                        setFileBuffer(currentFile, e.value, true);
+                        scheduleAutoSave(currentFile === "code.hpp");
                       }}
                       classes={{ gutter: "pl-2 pr-1", content: "pl-2 pt-2" }}
                     />
@@ -540,9 +734,8 @@ export function SnippetStudio(props: { active: boolean }) {
                     onChange={(md) => {
                       if (info().readOnly || tab() !== "notes" || syncingNotes) return;
                       if (md === notesText()) return;
-                      notesText.set(md);
-                      dirtyNotes.set(true);
-                      scheduleAutoSaveAndCompile();
+                      setFileBuffer("notes.md", md, true);
+                      scheduleAutoSave(true);
                     }}
                   />
                 </View>
@@ -591,6 +784,18 @@ export function SnippetStudio(props: { active: boolean }) {
                                   >
                                     {row().adapter ? `${row().target} (${row().adapter})` : row().target}
                                   </TruncText>
+                                  <If when={Boolean(verifySpecFileName(row().spec))}>
+                                    <IconBtn
+                                      icon="pencil"
+                                      size="sm"
+                                      tone="muted-foreground"
+                                      tooltip={tip(t("snippets.studio.verifyEditFile"))}
+                                      onPress={() => {
+                                        const fileName = verifySpecFileName(row().spec);
+                                        if (fileName) openCodeFile(fileName);
+                                      }}
+                                    />
+                                  </If>
                                   <If when={!!r()}>
                                     <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE[6] }}>
                                       <Icon
@@ -632,8 +837,10 @@ export function SnippetStudio(props: { active: boolean }) {
                                       icon="settings"
                                       label={t("snippets.verify.goSettings")}
                                       onPress={() => {
-                                        handleBack();
-                                        goSettings("extensions");
+                                        guardSaveBefore(() => {
+                                          closeSnippetStudio();
+                                          goSettings("extensions");
+                                        });
                                       }}
                                     />
                                   </View>
@@ -795,6 +1002,18 @@ export function SnippetStudio(props: { active: boolean }) {
                             ? (spec() as { kind: "self"; file: string }).file
                             : (spec() as { problem: string }).problem}
                         </TruncText>
+                        <If when={Boolean(verifySpecFileName(spec()))}>
+                          <IconBtn
+                            icon="pencil"
+                            size="sm"
+                            tone="muted-foreground"
+                            tooltip={tip(t("snippets.studio.verifyEditFile"))}
+                            onPress={() => {
+                              const fileName = verifySpecFileName(spec());
+                              if (fileName) openCodeFile(fileName);
+                            }}
+                          />
+                        </If>
                         <If when={!info().readOnly}>
                           <IconBtn
                             icon="x"
@@ -878,6 +1097,54 @@ export function SnippetStudio(props: { active: boolean }) {
           </View>
         </If>
       </InsetPanel>
+
+      <Modal
+        open={Boolean(pendingSaveFailure())}
+        onClose={() => pendingSaveFailure.set(undefined)}
+        width={420}
+        testID="snippet-save-failed-modal"
+      >
+        <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
+          <DialogHeader
+            icon="triangleAlert"
+            tone="destructive"
+            title={t("snippets.studio.saveFailedTitle")}
+            description={t("snippets.studio.saveFailedDesc")}
+          />
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: SPACE[8] }}>
+            <Btn
+              testID="snippet-save-failed-cancel"
+              variant="outline"
+              label={t("common.cancel")}
+              onPress={() => pendingSaveFailure.set(undefined)}
+            />
+            <Btn
+              testID="snippet-save-failed-discard"
+              variant="danger"
+              label={t("snippets.studio.saveFailedDiscard")}
+              onPress={() => {
+                const pending = pendingSaveFailure();
+                pendingSaveFailure.set(undefined);
+                clearDirtyState();
+                pending?.onContinue();
+              }}
+            />
+            <Btn
+              testID="snippet-save-failed-retry"
+              variant="outline"
+              label={t("snippets.studio.saveFailedRetry")}
+              onPress={() => {
+                const pending = pendingSaveFailure();
+                if (!pending) return;
+                if (flushSave(pending.slug)) {
+                  pendingSaveFailure.set(undefined);
+                  pending.onContinue();
+                }
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

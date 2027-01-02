@@ -40,6 +40,8 @@ pub struct WorkspaceProfileStatusJs {
     pub has_theme_file: bool,
     pub gitignore_ignores_xcpc: bool,
     pub read_only: bool,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub profile_nav_hidden: Option<Vec<String>>,
 }
 
 impl From<WorkspaceProfileStatus> for WorkspaceProfileStatusJs {
@@ -51,6 +53,7 @@ impl From<WorkspaceProfileStatus> for WorkspaceProfileStatusJs {
             has_theme_file: s.has_theme_file,
             gitignore_ignores_xcpc: s.gitignore_ignores_xcpc,
             read_only: s.read_only,
+            profile_nav_hidden: s.profile_nav_hidden,
         }
     }
 }

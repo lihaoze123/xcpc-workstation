@@ -49,6 +49,8 @@ pub struct WorkspaceProfileStatus {
     pub has_theme_file: bool,
     pub gitignore_ignores_xcpc: bool,
     pub read_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_nav_hidden: Option<Vec<String>>,
 }
 
 /// Diff between `.xcpc/profile.toml` `[extensions]` and the local machine's installed plugins/repos.
@@ -617,8 +619,18 @@ impl State {
                     has_theme_file: false,
                     gitignore_ignores_xcpc: false,
                     read_only: false,
+                    profile_nav_hidden: None,
                 },
             ));
+        };
+        let profile_nav_hidden = if active {
+            ws.read_workspace_profile()
+                .ok()
+                .flatten()
+                .and_then(|p| p.appearance)
+                .and_then(|a| a.nav_hidden)
+        } else {
+            None
         };
         WorkspaceProfileResultJs::ok(WorkspaceProfileStatusJs::from(WorkspaceProfileStatus {
             active,
@@ -627,6 +639,7 @@ impl State {
             has_theme_file: ws.root().join(WORKSPACE_THEME_REL_PATH).is_file(),
             gitignore_ignores_xcpc: gitignore_ignores_whole_xcpc(ws.root()),
             read_only: ws.is_read_only(),
+            profile_nav_hidden,
         }))
     }
 

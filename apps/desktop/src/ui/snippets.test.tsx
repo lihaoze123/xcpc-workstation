@@ -1,18 +1,24 @@
 import { describe, expect, test } from "nsh/test";
 import { orderedTopSpaces, shortcutForSpace, visibleSpaces } from "./logic";
 import {
+  buildSnippetFileBuffers,
   collectMissingDeps,
+  collectSnippetCodeFiles,
   encodeTrdOptionPatch,
   extractCodeBlockFromMarkdown,
   fillMissingDepsInChapters,
   filterSnippets,
+  mergeSnippetFileBuffers,
   partitionTrds,
   resolveSnippetPreviewTemplate,
+  snippetFileNameFromPath,
   snippetStatusStyle,
   suggestSnippetSlug,
+  verifyFileStarterTemplate,
+  verifySpecFileName,
 } from "./snippets/snippetLogic";
 import { buildTrdSwitcherEntries, SNIPPET_DETAIL_ACTIONS } from "./snippets/SnippetsView";
-import type { SnippetSummaryItem, TrdChapter, TrdPreflightIssue, TrdSummaryItem } from "./snippets/types";
+import type { SnippetDetail, SnippetSummaryItem, TrdChapter, TrdPreflightIssue, TrdSummaryItem } from "./snippets/types";
 
 describe("Phase 10 NavRail order, hiding and dynamic shortcuts", () => {
   test("defaults to 训练 / 笔记 / 信息 / 算法库 / 出题 / 工具 with settings last", () => {
@@ -210,5 +216,62 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
     expect(SNIPPET_DETAIL_ACTIONS.order).toEqual(["verify", "copy", "edit", "more"]);
     expect(SNIPPET_DETAIL_ACTIONS.trdEditVariant).toBe("primary");
     expect(SNIPPET_DETAIL_ACTIONS.trdOrder).toEqual(["edit", "more"]);
+  });
+
+  test("collects inline code and verify files in stable order with disk status and extra drafts", () => {
+    const detail: SnippetDetail = {
+      slug: "seg",
+      dir: "snippets/seg",
+      meta: {
+        title: "SegTree",
+        tags: ["ds"],
+        verify: [
+          { kind: "self", file: "test.cpp" },
+          { kind: "library_checker", problem: "point_add_range_sum", adapter: "verify.cpp" },
+          { kind: "problem", problem: "a-plus-b", adapter: "missing_adapter.cpp" },
+        ],
+      },
+      code: { path: "snippets/seg/code.hpp", text: "struct Seg {};\n" },
+      notes: { path: "snippets/seg/notes.md", text: "# Seg\n" },
+      testFile: { path: "snippets/seg/test.cpp", text: "int main() {}\n" },
+      verifyFiles: [
+        { path: "snippets/seg/verify.cpp", text: "int main() { return 0; }\n" },
+      ],
+      reverseRefs: {
+        deps: [],
+        transitiveDeps: [],
+        reverseDeps: [],
+        relatedProblems: [],
+      },
+    };
+
+    expect(snippetFileNameFromPath("snippets/seg/verify.cpp")).toBe("verify.cpp");
+    expect(verifySpecFileName({ kind: "self", file: "test.cpp" })).toBe("test.cpp");
+    expect(verifySpecFileName({ kind: "library_checker", problem: "p", adapter: "verify.cpp" })).toBe("verify.cpp");
+    expect(verifySpecFileName({ kind: "self", file: "../escape.cpp" })).toBeUndefined();
+
+    expect(collectSnippetCodeFiles(detail, ["draft.cpp"])).toEqual([
+      { fileName: "code.hpp", existsOnDisk: true },
+      { fileName: "test.cpp", existsOnDisk: true },
+      { fileName: "verify.cpp", existsOnDisk: true },
+      { fileName: "missing_adapter.cpp", existsOnDisk: false },
+      { fileName: "draft.cpp", existsOnDisk: false },
+    ]);
+
+    const initial = buildSnippetFileBuffers(detail);
+    expect(initial["code.hpp"]).toBe("struct Seg {};\n");
+    expect(initial["test.cpp"]).toBe("int main() {}\n");
+    expect(initial["verify.cpp"]).toBe("int main() { return 0; }\n");
+
+    const merged = mergeSnippetFileBuffers(
+      { ...initial, "verify.cpp": "// unsaved edit\n" },
+      new Set(["verify.cpp"]),
+      { ...detail, code: { path: "snippets/seg/code.hpp", text: "struct Seg2 {};\n" } },
+    );
+    expect(merged["code.hpp"]).toBe("struct Seg2 {};\n");
+    expect(merged["verify.cpp"]).toBe("// unsaved edit\n");
+
+    expect(verifyFileStarterTemplate("test.cpp", { kind: "self", file: "test.cpp" })).toContain('#include "code.hpp"');
+    expect(verifyFileStarterTemplate("verify.cpp", { kind: "library_checker", problem: "p", adapter: "verify.cpp" })).toContain("std::ios::sync_with_stdio(false)");
   });
 });

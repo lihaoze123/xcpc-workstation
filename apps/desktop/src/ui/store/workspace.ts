@@ -71,6 +71,20 @@ function notifyWorkspaceSnapshot(kind: WorkspaceSnapshotKind) {
   }
 }
 
+const workspaceSwitchedListeners = new Set<(next: WorkspaceInfo) => void>();
+
+/** Registers a callback invoked after switching workspaces and finishing `reloadWorkspaceProfileState`. */
+export function onWorkspaceSwitched(fn: (next: WorkspaceInfo) => void): () => void {
+  workspaceSwitchedListeners.add(fn);
+  return () => workspaceSwitchedListeners.delete(fn);
+}
+
+function notifyWorkspaceSwitched(next: WorkspaceInfo) {
+  for (const fn of workspaceSwitchedListeners) {
+    fn(next);
+  }
+}
+
 let quickStartNavigator: ((next: WorkspaceInfo) => boolean) | undefined;
 
 /** Registers navigation handling for `quickStartPersonalWorkspace` without cycling into `navigation.ts`. */
@@ -212,6 +226,7 @@ function adopt(next: WorkspaceInfo, failContext: string) {
   });
   if (switched) {
     reloadWorkspaceProfileState({ notifyMissingExtensions: true, workspaceRoot: next.root });
+    notifyWorkspaceSwitched(next);
     startWatch();
   }
   return true;

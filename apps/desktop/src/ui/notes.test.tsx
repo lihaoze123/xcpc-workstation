@@ -4,7 +4,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { resolveProblemJump } from "./notes/linkUi";
 import { createMentionLookup } from "./notes/mentionLookup";
-import { notesLinkCandidatesAsync, setNotesBridgeOverride } from "./notes/notesBridge";
+import { notesLinkCandidatesAsync, notesList, notesListAsync, setNotesBridgeOverride } from "./notes/notesBridge";
 import { extractSnippetSeedFromNote } from "./notes/promoteSnippet";
 import { contextDraftLink, extractNotePlainSummary, linkPairs, linksFromDraft, type NoteLinkCandidates } from "./notes/types";
 
@@ -512,5 +512,63 @@ describe("笔记 space", () => {
     await app.waitUntil(() => app.texts().includes("quit:allow"));
     expect(app.texts()).toContain("writes:1");
     expect(app.texts().some((s) => s.includes("updated-before-quit"))).toBe(true);
+  });
+
+  test("notesList and notesListAsync return structured ok/error results instead of swallowing errors", async () => {
+    setNotesBridgeOverride({
+      notesList: () => ({ ok: false, code: "io", error: "sqlite busy" }),
+      notesListAsync: async () => {
+        throw new Error("bridge exploded");
+      },
+    });
+    const syncRes = notesList({});
+    expect(syncRes.ok).toBe(false);
+    if (!syncRes.ok) {
+      expect(syncRes.error.code).toBe("io");
+      expect(syncRes.error.error).toBe("sqlite busy");
+    }
+
+    const asyncRes = await notesListAsync({});
+    expect(asyncRes.ok).toBe(false);
+    if (!asyncRes.ok) {
+      expect(asyncRes.error.error).toContain("bridge exploded");
+    }
+    setNotesBridgeOverride(null);
+  });
+
+  test("NotesView renders PageLoading while pending, ErrorDisplay with Retry on initial failure, and toast on background failure", async () => {
+    const app = await open("./notes/notesAsyncStateTestHarness.tsx", {
+      width: 1100,
+      height: 760,
+      platform: "linux",
+    });
+
+    // While first request is pending: never flash SectionEmpty or FilterEmpty.
+    await app.waitUntil(() => app.texts().includes("calls:1"));
+    expect(app.shows("id:notes-loading")).toBe(true);
+    expect(app.shows("id:notes-error")).toBe(false);
+    expect(app.texts().some((s) => s.includes("No notes yet"))).toBe(false);
+
+    // Initial failure renders ErrorDisplay + outline Retry button.
+    await app.press("id:harness-resolve-error");
+    await app.waitFor("id:notes-error");
+    expect(app.shows("id:notes-retry")).toBe(true);
+    expect(app.shows("id:notes-loading")).toBe(false);
+
+    // Clicking Retry re-runs the query and renders notes on recovery.
+    await app.press("id:notes-retry");
+    await app.waitUntil(() => app.texts().includes("calls:2"));
+    await app.press("id:harness-resolve-data");
+    await app.waitFor("id:note-card-note-1");
+    expect(app.shows("id:notes-error")).toBe(false);
+
+    // Background reload failure keeps existing notes visible and displays an error toast.
+    await app.press("id:harness-bump-rev");
+    await app.waitUntil(() => app.texts().includes("calls:3"));
+    expect(app.shows("id:note-card-note-1")).toBe(true);
+    await app.press("id:harness-resolve-error");
+    await app.waitUntil(() => app.texts().includes("toast:issues"));
+    expect(app.shows("id:note-card-note-1")).toBe(true);
+    expect(app.shows("id:notes-error")).toBe(false);
   });
 });
