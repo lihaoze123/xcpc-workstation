@@ -144,7 +144,8 @@ xcpc export domjudge problem a-plus-b --force
     └── testdata/
         ├── config.yaml               # type、time、memory、checker/interactor、user_extra_files 与 subtasks 配置
         ├── checker.cpp               # 非默认 Checker 或自定义 checker.cpp 时包含
-        ├── interactor.cpp            # 交互题时包含（附 testlib.h）
+        ├── interactor.cpp            # 交互题时包含
+        ├── testlib.h                 # 交互题、自定义 checker.cpp，或存在题目/工作区 testlib.h 覆写的非默认内置 Checker 时包含
         ├── grader.cpp                # 函数式交互题：评测交互库（连同 *.h/*.hpp 写入 user_extra_files）
         ├── 01.in
         └── 01.out

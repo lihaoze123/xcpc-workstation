@@ -236,7 +236,7 @@ fn polygon_single_problem_import_full() {
     assert_eq!(p.id, "a-plus-b");
     assert_eq!(p.title, "A 加 B");
     assert_eq!(p.samples_count, 1);
-    assert_eq!(p.tests_count, 3); // gen_rand + manual 03 + from-file static 04
+    assert_eq!(p.tests_count, 4); // gen_rand + manual 03 + from-file static 04 + sample 01 in kept group 1
     assert_eq!(p.checker, "rcmp6");
     assert!(p.has_validator);
     assert_eq!(p.assets_count, 1);
@@ -268,12 +268,14 @@ fn polygon_single_problem_import_full() {
     assert_eq!(loaded.samples[0].input, "1 2\n");
     assert_eq!(loaded.samples[0].output, "3\n");
 
-    // Check declarative generator test + static fallbacks.
-    assert_eq!(loaded.meta.test.len(), 3);
+    // Check declarative generator test + static fallbacks + sample in kept group 1.
+    assert_eq!(loaded.meta.test.len(), 4);
     assert_eq!(loaded.meta.test[0].generator.as_deref(), Some("gen_rand"));
     assert_eq!(loaded.meta.test[0].args.as_deref(), Some("10 42"));
     assert_eq!(loaded.meta.test[1].file.as_deref(), Some("tests/03.in"));
     assert_eq!(loaded.meta.test[2].file.as_deref(), Some("tests/04.in"));
+    assert_eq!(loaded.meta.test[3].file.as_deref(), Some("samples/01.in"));
+    assert_eq!(loaded.meta.test[3].subtask.as_deref(), Some("1"));
 
     // Check solutions mapping (non-C++ sol.py preserved on disk, excluded from [solutions.*]).
     assert_eq!(loaded.meta.solutions["std"].main, Some(true));
@@ -2385,6 +2387,15 @@ fn frozen_contest_end_to_end_isolation_after_live_deletion_and_build_wipe() {
     assert_eq!(hydro_res.artifacts.len(), 1);
     assert!(hydro_res.artifacts[0].verified && !hydro_res.artifacts[0].forced);
     let hydro_entries = read_zip_entries(Path::new(&hydro_res.artifacts[0].zip_path));
+    let hydro_testlib = String::from_utf8_lossy(&hydro_entries["testdata/testlib.h"].0);
+    assert!(
+        hydro_testlib.contains("FROZEN_WORKSPACE_TESTLIB_MARKER"),
+        "frozen Hydro export must package frozen workspace testlib.h"
+    );
+    assert!(
+        !hydro_testlib.contains("MUTATED_LIVE_TESTLIB"),
+        "frozen Hydro export must not leak post-freeze live testlib.h"
+    );
     assert_eq!(
         hydro_entries["additional_file/hint.txt"].0,
         b"frozen-attachment-v1\n"
@@ -2906,4 +2917,127 @@ fn package_error_human_message_includes_contest_flag_when_scoped() {
     let msg = missing_standalone.human_message();
     assert!(msg.contains("xcpc package build prob-a"));
     assert!(!msg.contains("--contest"), "unexpected --contest: {msg}");
+}
+
+#[test]
+fn hydro_export_packages_effective_testlib_for_custom_and_override_checkers() {
+    let tmp = TempDir::new().unwrap();
+    let ws = init_workspace(tmp.path().join("ws")).unwrap();
+    let cache_dir = shared_test_cache_dir();
+
+    seed_verifiable_problem(&ws, "sum-custom", true);
+    seed_verifiable_problem(&ws, "sum-rcmp6", false);
+
+    let build_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache_dir),
+        ..Default::default()
+    };
+    let r_custom = build_package(&ws, "sum-custom", &build_opts, None, None).unwrap();
+    assert!(
+        r_custom.verified,
+        "sum-custom verify failed: {:?}",
+        r_custom.gates
+    );
+    let r_rcmp6 = build_package(&ws, "sum-rcmp6", &build_opts, None, None).unwrap();
+    assert!(
+        r_rcmp6.verified,
+        "sum-rcmp6 verify failed: {:?}",
+        r_rcmp6.gates
+    );
+
+    // 1. Custom checker without local or workspace testlib.h falls back to bundled TESTLIB_H.
+    let custom_zip = tmp.path().join("out/sum-custom-hydro.zip");
+    export_oj_package(
+        &ws,
+        &ExportTarget::Problem("sum-custom".into()),
+        &ExportOjOptions {
+            format: OjFormat::Hydro,
+            output_path: custom_zip.clone(),
+            force: false,
+            language: Some(Language::English),
+            plugin_mounts: Vec::new(),
+        },
+    )
+    .unwrap();
+    let custom_entries = read_zip_entries(&custom_zip);
+    assert!(custom_entries.contains_key("testdata/checker.cpp"));
+    assert_eq!(
+        custom_entries
+            .get("testdata/testlib.h")
+            .map(|(b, _)| b.as_slice()),
+        Some(xcpc_judge::TESTLIB_H.as_bytes()),
+        "Hydro custom checker without overrides must package bundled TESTLIB_H"
+    );
+
+    // 2. Built-in rcmp6 without overrides omits testdata/testlib.h.
+    let rcmp6_no_override_zip = tmp.path().join("out/sum-rcmp6-no-override.zip");
+    export_oj_package(
+        &ws,
+        &ExportTarget::Problem("sum-rcmp6".into()),
+        &ExportOjOptions {
+            format: OjFormat::Hydro,
+            output_path: rcmp6_no_override_zip.clone(),
+            force: false,
+            language: Some(Language::English),
+            plugin_mounts: Vec::new(),
+        },
+    )
+    .unwrap();
+    let no_override_entries = read_zip_entries(&rcmp6_no_override_zip);
+    assert!(
+        !no_override_entries.contains_key("testdata/testlib.h"),
+        "Hydro built-in rcmp6 without overrides must omit testdata/testlib.h"
+    );
+
+    // 3. Built-in rcmp6 with workspace testlib.h packages the workspace override.
+    let ws_testlib = format!("// WORKSPACE_TESTLIB_OVERRIDE\n{}", xcpc_judge::TESTLIB_H);
+    ws.write("testlib.h", ws_testlib.as_bytes()).unwrap();
+    let r_rcmp6_ws = build_package(&ws, "sum-rcmp6", &build_opts, None, None).unwrap();
+    assert!(r_rcmp6_ws.verified, "gates: {:?}", r_rcmp6_ws.gates);
+
+    let rcmp6_ws_zip = tmp.path().join("out/sum-rcmp6-ws-override.zip");
+    export_oj_package(
+        &ws,
+        &ExportTarget::Problem("sum-rcmp6".into()),
+        &ExportOjOptions {
+            format: OjFormat::Hydro,
+            output_path: rcmp6_ws_zip.clone(),
+            force: false,
+            language: Some(Language::English),
+            plugin_mounts: Vec::new(),
+        },
+    )
+    .unwrap();
+    let ws_entries = read_zip_entries(&rcmp6_ws_zip);
+    assert!(
+        String::from_utf8_lossy(&ws_entries["testdata/testlib.h"].0)
+            .contains("WORKSPACE_TESTLIB_OVERRIDE"),
+        "Hydro built-in rcmp6 with workspace testlib.h must package workspace override"
+    );
+
+    // 4. Problem-local testlib.h takes precedence over workspace testlib.h.
+    let local_testlib = format!("// LOCAL_TESTLIB_OVERRIDE\n{}", xcpc_judge::TESTLIB_H);
+    ws.write("problems/sum-rcmp6/testlib.h", local_testlib.as_bytes())
+        .unwrap();
+    let r_rcmp6_local = build_package(&ws, "sum-rcmp6", &build_opts, None, None).unwrap();
+    assert!(r_rcmp6_local.verified, "gates: {:?}", r_rcmp6_local.gates);
+
+    let rcmp6_local_zip = tmp.path().join("out/sum-rcmp6-local-override.zip");
+    export_oj_package(
+        &ws,
+        &ExportTarget::Problem("sum-rcmp6".into()),
+        &ExportOjOptions {
+            format: OjFormat::Hydro,
+            output_path: rcmp6_local_zip.clone(),
+            force: false,
+            language: Some(Language::English),
+            plugin_mounts: Vec::new(),
+        },
+    )
+    .unwrap();
+    let local_entries = read_zip_entries(&rcmp6_local_zip);
+    let local_hdr = String::from_utf8_lossy(&local_entries["testdata/testlib.h"].0);
+    assert!(local_hdr.contains("LOCAL_TESTLIB_OVERRIDE"));
+    assert!(!local_hdr.contains("WORKSPACE_TESTLIB_OVERRIDE"));
 }

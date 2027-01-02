@@ -435,7 +435,7 @@ fn stage_polygon_problem(
     let mut non_sample_group_points: BTreeMap<String, f64> = BTreeMap::new();
     let mut sample_group_points: BTreeMap<String, f64> = BTreeMap::new();
     let mut sample_only_groups: HashSet<String> = HashSet::new();
-    let mut staged_group_samples: Vec<(String, String, Option<f64>)> = Vec::new();
+    let mut staged_group_samples: Vec<(String, String)> = Vec::new();
     let has_defined_groups = !xml.groups.is_empty();
 
     for (idx0, test) in xml.tests.iter().enumerate() {
@@ -462,7 +462,7 @@ fn stage_polygon_problem(
                     *sample_group_points.entry(g.clone()).or_insert(0.0) += pts;
                 }
                 if has_defined_groups && has_in {
-                    staged_group_samples.push((sample_rel, g.clone(), test.points));
+                    staged_group_samples.push((sample_rel, g.clone()));
                 }
             }
             continue;
@@ -597,19 +597,12 @@ fn stage_polygon_problem(
         })
         .collect();
 
-    // Include staged sample tests in `test_specs` when they belong to a kept sample-only
-    // scored group (so Hydro `config.yaml` never emits an empty `cases:` block) or carry
-    // explicit per-test points.
+    // Include every staged sample test whose group is in `kept_subtasks`, including mixed
+    // `complete-group` subtasks without per-test points. `expand_tests` deduplicates explicit
+    // `samples/<stem>.in` specs against automatic `samples/` discovery.
     let kept_subtasks: HashSet<&str> = subtask_specs.iter().map(|s| s.id.as_str()).collect();
-    for (sample_rel, group_name, pts) in &staged_group_samples {
-        if kept_subtasks.contains(group_name.as_str())
-            && (non_sample_group_counts
-                .get(group_name)
-                .copied()
-                .unwrap_or(0)
-                == 0
-                || pts.is_some_and(|p| p > 0.0))
-        {
+    for (sample_rel, group_name) in &staged_group_samples {
+        if kept_subtasks.contains(group_name.as_str()) {
             test_specs.push(TestSpec {
                 file: Some(sample_rel.clone()),
                 subtask: Some(group_name.clone()),
@@ -1547,9 +1540,11 @@ fn format_printf_pattern(pattern: &str, idx: usize) -> String {
 }
 
 fn file_name_of(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .and_then(|n| n.to_str())
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
         .unwrap_or(path)
         .to_owned()
 }
@@ -2671,6 +2666,17 @@ int main(int argc, char* argv[]) {
             loaded.meta.test
         );
 
+        let expanded =
+            xcpc_judge::expand_tests(&ws.resolve(&loaded.dir).unwrap(), &loaded.meta).unwrap();
+        assert_eq!(
+            expanded.len(),
+            2,
+            "scored sample must expand once without duplication: {expanded:#?}"
+        );
+        let sample_tests: Vec<_> = expanded.iter().filter(|t| t.is_sample).collect();
+        assert_eq!(sample_tests.len(), 1);
+        assert_eq!(sample_tests[0].subtask.as_deref(), Some("0"));
+
         let report = build_package(
             &ws,
             "scored-sample",
@@ -2718,5 +2724,249 @@ int main(int argc, char* argv[]) {
                 "subtask cases: block must not be empty:\n{cfg}"
             );
         }
+    }
+
+    #[test]
+    fn polygon_import_mixed_complete_group_subtask_keeps_sample_without_duplication() {
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        let zip_path = tmp.path().join("mixed-group.zip");
+
+        let problem_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<problem short-name="mixed-group">
+  <names><name language="english" value="Mixed Group"/></names>
+  <judging>
+    <testset name="tests">
+      <time-limit>1000</time-limit>
+      <memory-limit>268435456</memory-limit>
+      <input-path-pattern>tests/%02d</input-path-pattern>
+      <answer-path-pattern>tests/%02d.a</answer-path-pattern>
+      <groups>
+        <group name="1" points="100" points-policy="complete-group"/>
+      </groups>
+      <tests>
+        <test method="manual" sample="true" group="1"/>
+        <test method="manual" group="1"/>
+      </tests>
+    </testset>
+  </judging>
+  <assets>
+    <checker name="std::ncmp.cpp" type="testlib"/>
+    <validators>
+      <validator>
+        <source path="files/val.cpp" type="cpp.g++17"/>
+        <testset>
+          <input-path-pattern>files/tests/val/%02d</input-path-pattern>
+          <tests>
+            <test verdict="valid"/>
+            <test verdict="invalid"/>
+          </tests>
+        </testset>
+      </validator>
+    </validators>
+    <solutions>
+      <solution tag="main"><source path="solutions/std.cpp" type="cpp.g++17"/></solution>
+    </solutions>
+  </assets>
+</problem>"#;
+
+        create_test_zip(
+            &zip_path,
+            &[
+                ("problem.xml", problem_xml.as_bytes()),
+                ("statement-sections/english/legend.tex", b"Echo x."),
+                ("tests/01", b"5\n"),
+                ("tests/01.a", b"5\n"),
+                ("tests/02", b"42\n"),
+                ("tests/02.a", b"42\n"),
+                (
+                    "files/val.cpp",
+                    br#"#include "testlib.h"
+int main(int argc, char* argv[]) {
+    registerValidation(argc, argv);
+    inf.readInt(1, 100, "x");
+    inf.readEoln();
+    inf.readEof();
+}
+"#,
+                ),
+                ("files/tests/val/01", b"10\n"),
+                ("files/tests/val/02", b"-10\n"),
+                (
+                    "solutions/std.cpp",
+                    b"#include <iostream>\nint main(){int x;std::cin>>x;std::cout<<x<<\"\\n\";}\n",
+                ),
+            ],
+        );
+
+        let res = import_polygon(&ws, &zip_path, &PolygonImportOptions::default()).unwrap();
+        assert_eq!(res.problems[0].subtasks_count, 1);
+
+        let loaded = ws.load_problem("mixed-group").unwrap();
+        assert!(
+            loaded
+                .meta
+                .test
+                .iter()
+                .any(|t| t.file.as_deref() == Some("samples/01.in")
+                    && t.subtask.as_deref() == Some("1")),
+            "mixed complete-group subtask must emit a [[test]] for samples/01.in: {:?}",
+            loaded.meta.test
+        );
+
+        let expanded =
+            xcpc_judge::expand_tests(&ws.resolve(&loaded.dir).unwrap(), &loaded.meta).unwrap();
+        assert_eq!(
+            expanded.len(),
+            2,
+            "mixed complete-group sample must not be duplicated: {expanded:#?}"
+        );
+        assert!(
+            expanded.iter().all(|t| t.subtask.as_deref() == Some("1")),
+            "all tests in mixed group should carry subtask 1: {expanded:#?}"
+        );
+        assert_eq!(expanded.iter().filter(|t| t.is_sample).count(), 1);
+
+        let report = build_package(
+            &ws,
+            "mixed-group",
+            &BuildOptions {
+                mode: BuildMode::Verify,
+                cache_dir: Some(shared_test_cache_dir()),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(report.verified, "gates: {:?}", report.gates);
+
+        let hydro_zip = tmp.path().join("mixed-group-hydro.zip");
+        export_oj_package(
+            &ws,
+            &ExportTarget::Problem("mixed-group".to_owned()),
+            &ExportOjOptions {
+                format: OjFormat::Hydro,
+                output_path: hydro_zip.clone(),
+                force: false,
+                language: Some(Language::English),
+                plugin_mounts: Vec::new(),
+            },
+        )
+        .unwrap();
+
+        let cfg = read_zip_text(&hydro_zip, "testdata/config.yaml");
+        let input_count = cfg
+            .lines()
+            .filter(|l| l.trim_start().starts_with("- input:"))
+            .count();
+        assert_eq!(
+            input_count, 2,
+            "Hydro config.yaml must include both sample and non-sample tests in mixed subtask:\n{cfg}"
+        );
+        let zip_contents = crate::zip_util::SafeZipContents::read_from_path(
+            &hydro_zip,
+            crate::zip_util::DEFAULT_MAX_UNCOMPRESSED_BYTES,
+            crate::zip_util::DEFAULT_MAX_ENTRY_COUNT,
+        )
+        .unwrap();
+        assert!(zip_contents.get_bytes("testdata/01.in").is_some());
+        assert!(zip_contents.get_bytes("testdata/02.in").is_some());
+        assert!(zip_contents.get_bytes("testdata/03.in").is_none());
+    }
+
+    #[test]
+    fn polygon_import_windows_backslash_xml_paths_resolve_cleanly() {
+        assert_eq!(file_name_of(r"files\gen.cpp"), "gen.cpp");
+        assert_eq!(file_name_of("files/gen.cpp"), "gen.cpp");
+        assert_eq!(file_name_of(r"a/b\c\sub/val.cpp"), "val.cpp");
+        assert_eq!(file_name_of(r"files\gen.cpp\"), "gen.cpp");
+
+        let tmp = TempDir::new().unwrap();
+        let ws = init_workspace(tmp.path().join("ws")).unwrap();
+        let zip_path = tmp.path().join("win-paths.zip");
+
+        let problem_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<problem short-name="win-paths">
+  <names><name language="english" value="Windows Paths"/></names>
+  <files>
+    <resources>
+      <file path="files\testlib.h" type="h.g++"/>
+    </resources>
+    <executables>
+      <executable>
+        <source path="files\gen.cpp" type="cpp.g++17"/>
+      </executable>
+    </executables>
+  </files>
+  <judging>
+    <testset name="tests">
+      <time-limit>1000</time-limit>
+      <memory-limit>268435456</memory-limit>
+      <input-path-pattern>tests\%02d</input-path-pattern>
+      <answer-path-pattern>tests\%02d.a</answer-path-pattern>
+      <tests>
+        <test method="manual" sample="true"/>
+        <test method="generated" cmd="gen 10"/>
+      </tests>
+    </testset>
+  </judging>
+  <assets>
+    <checker name="std::ncmp.cpp" type="testlib"/>
+    <validators>
+      <validator>
+        <source path="files\val.cpp" type="cpp.g++17"/>
+      </validator>
+    </validators>
+    <solutions>
+      <solution tag="main"><source path="solutions\std.cpp" type="cpp.g++17"/></solution>
+    </solutions>
+  </assets>
+</problem>"#;
+
+        create_test_zip(
+            &zip_path,
+            &[
+                ("problem.xml", problem_xml.as_bytes()),
+                ("statement-sections/english/legend.tex", b"Echo x."),
+                ("files/testlib.h", b"// win testlib\n"),
+                (
+                    "files/gen.cpp",
+                    b"#include <iostream>\nint main(){std::cout<<10<<\"\\n\";}\n",
+                ),
+                ("files/val.cpp", b"int main(){return 0;}\n"),
+                (
+                    "solutions/std.cpp",
+                    b"#include <iostream>\nint main(){int x;std::cin>>x;std::cout<<x<<\"\\n\";}\n",
+                ),
+                ("tests/01", b"5\n"),
+                ("tests/01.a", b"5\n"),
+                ("tests/02", b"10\n"),
+                ("tests/02.a", b"10\n"),
+            ],
+        );
+
+        let res = import_polygon(&ws, &zip_path, &PolygonImportOptions::default()).unwrap();
+        assert_eq!(res.problems.len(), 1);
+        assert_eq!(res.problems[0].generators_count, 1);
+        assert_eq!(res.problems[0].solutions_count, 1);
+        assert_eq!(res.problems[0].samples_count, 1);
+        assert!(res.problems[0].has_validator);
+
+        let prob_dir = ws.resolve("problems/win-paths").unwrap();
+        assert!(prob_dir.join("generators/gen.cpp").is_file());
+        assert!(prob_dir.join("solutions/std.cpp").is_file());
+        assert!(prob_dir.join("validator.cpp").is_file());
+        assert!(prob_dir.join("testlib.h").is_file());
+        assert!(prob_dir.join("samples/01.in").is_file());
+        assert!(prob_dir.join("samples/01.ans").is_file());
+        assert!(
+            !prob_dir.join(r"generators/files\gen.cpp").exists(),
+            "staged generator filename must not retain backslash prefix"
+        );
+        assert!(
+            !prob_dir.join(r"solutions/solutions\std.cpp").exists(),
+            "staged solution filename must not retain backslash prefix"
+        );
     }
 }

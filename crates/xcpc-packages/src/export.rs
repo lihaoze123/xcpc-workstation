@@ -1367,7 +1367,9 @@ fn write_hydro_zip(
             .map_err(|e| io_err(format!("read interactor {}", inter_path.display()), e))?;
         let testlib_bytes = read_effective_testlib(&prep.testlib_root, &prep.prob_dir);
         zip.add_file("testdata/interactor.cpp", &inter_bytes)?;
-        zip.add_file("testdata/testlib.h", &testlib_bytes)?;
+        if !grader_header_names.contains("testlib.h") {
+            zip.add_file("testdata/testlib.h", &testlib_bytes)?;
+        }
         needs_helper_headers = true;
     } else {
         cfg.push_str(&format!(
@@ -1384,12 +1386,22 @@ fn write_hydro_zip(
                     PackageError::Unsupported(format!("unknown checker {name:?}"))
                 })?;
                 zip.add_file("testdata/checker.cpp", src.as_bytes())?;
+                let has_testlib_override = prep.prob_dir.join("testlib.h").is_file()
+                    || prep.testlib_root.join("testlib.h").is_file();
+                if has_testlib_override && !grader_header_names.contains("testlib.h") {
+                    let testlib_bytes = read_effective_testlib(&prep.testlib_root, &prep.prob_dir);
+                    zip.add_file("testdata/testlib.h", &testlib_bytes)?;
+                }
             }
             CheckerSpec::Custom { path, .. } => {
                 cfg.push_str("checker_type: testlib\nchecker: checker.cpp\n");
                 let bytes = fs::read(path)
                     .map_err(|e| io_err(format!("read custom checker {}", path.display()), e))?;
                 zip.add_file("testdata/checker.cpp", &bytes)?;
+                if !grader_header_names.contains("testlib.h") {
+                    let testlib_bytes = read_effective_testlib(&prep.testlib_root, &prep.prob_dir);
+                    zip.add_file("testdata/testlib.h", &testlib_bytes)?;
+                }
                 needs_helper_headers = true;
             }
         }
@@ -2134,6 +2146,10 @@ int main(int argc, char* argv[]) {
 
         let hydro_b = read_zip_entries(&hydro_dir.join(format!("B-{chk_slug}.zip")));
         assert!(hydro_b.contains_key("testdata/checker.cpp"));
+        assert!(
+            String::from_utf8_lossy(&hydro_b["testdata/testlib.h"]).contains("LOCAL_TESTLIB_CHK"),
+            "Hydro custom checker export must package problem-local testlib.h"
+        );
         assert_eq!(
             hydro_b["additional_file/helper.txt"],
             b"contestant helper payload\n"

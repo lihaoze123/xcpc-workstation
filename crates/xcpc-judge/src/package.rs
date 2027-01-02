@@ -1,7 +1,7 @@
 //! Package discovery, content hashing, static freshness checking, test expansion,
 //! and dirty-input inspection.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -1258,6 +1258,33 @@ pub fn discover_solutions(prob_dir: &Path, meta: &ProblemMeta) -> Result<Vec<Dis
     Ok(out)
 }
 
+fn normalize_sample_input_rel(raw: &str) -> Option<(String, String)> {
+    let normalized = raw.replace('\\', "/");
+    let mut trimmed = normalized.as_str();
+    while let Some(rest) = trimmed.strip_prefix("./") {
+        trimmed = rest;
+    }
+    let rest = trimmed.strip_prefix("samples/")?;
+    if rest.contains('/') {
+        return None;
+    }
+    let stem = rest.strip_suffix(".in")?;
+    if stem.is_empty() {
+        return None;
+    }
+    Some((format!("samples/{stem}.in"), stem.to_owned()))
+}
+
+fn find_sample_manual_ans_rel(samples_dir: &Path, stem: &str) -> Option<String> {
+    if samples_dir.join(format!("{stem}.ans")).is_file() {
+        Some(format!("samples/{stem}.ans"))
+    } else if samples_dir.join(format!("{stem}.out")).is_file() {
+        Some(format!("samples/{stem}.out"))
+    } else {
+        None
+    }
+}
+
 /// Statically expands `samples/` (leading tests with tag `"sample"`, skipped automatically
 /// for interactive problems with `interactor.cpp` or functional problems with `grader/grader.cpp`)
 /// followed by `[[test]]`.
@@ -1266,8 +1293,24 @@ pub fn expand_tests(prob_dir: &Path, meta: &ProblemMeta) -> Result<Vec<ExpandedT
     let skip_auto_samples =
         find_interactor_source(prob_dir).is_some() || find_grader_source(prob_dir).is_some();
 
+    let explicit_sample_inputs: HashSet<String> = meta
+        .test
+        .iter()
+        .filter_map(|spec| {
+            if spec.generator.is_none() {
+                spec.file
+                    .as_deref()
+                    .and_then(normalize_sample_input_rel)
+                    .map(|(norm, _)| norm)
+            } else {
+                None
+            }
+        })
+        .collect();
+
     // 1. Leading tests from `samples/*.in` (skipped for interactive / functional grader problems
-    // unless explicitly declared via `[[test]]`).
+    // unless explicitly declared via `[[test]]`, and deduplicated against explicit `samples/*.in`
+    // entries in `meta.test`).
     let samples_dir = prob_dir.join("samples");
     if !skip_auto_samples && samples_dir.is_dir() {
         let mut stems: Vec<String> = fs::read_dir(&samples_dir)
@@ -1287,13 +1330,10 @@ pub fn expand_tests(prob_dir: &Path, meta: &ProblemMeta) -> Result<Vec<ExpandedT
 
         for stem in stems {
             let input_rel = format!("samples/{stem}.in");
-            let ans_rel = if samples_dir.join(format!("{stem}.ans")).is_file() {
-                Some(format!("samples/{stem}.ans"))
-            } else if samples_dir.join(format!("{stem}.out")).is_file() {
-                Some(format!("samples/{stem}.out"))
-            } else {
-                None
-            };
+            if explicit_sample_inputs.contains(&input_rel) {
+                continue;
+            }
+            let ans_rel = find_sample_manual_ans_rel(&samples_dir, &stem);
             let idx = tests.len() + 1;
             tests.push(ExpandedTest {
                 index: idx,
@@ -1336,24 +1376,46 @@ pub fn expand_tests(prob_dir: &Path, meta: &ProblemMeta) -> Result<Vec<ExpandedT
         match (&spec.file, &spec.generator) {
             (Some(file), None) => {
                 let idx = tests.len() + 1;
-                let default_name = Path::new(file)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("hand")
-                    .to_owned();
-                tests.push(ExpandedTest {
-                    index: idx,
-                    name: spec.name.clone().unwrap_or(default_name),
-                    tag: spec.tag.clone(),
-                    subtask,
-                    is_sample: write_back_sample,
-                    write_back_sample,
-                    source: TestSource::File {
-                        file_rel: file.clone(),
-                    },
-                    gen_cmd: None,
-                    rule_index: Some(spec_idx),
-                });
+                if !skip_auto_samples
+                    && let Some((input_rel, stem)) = normalize_sample_input_rel(file)
+                {
+                    let manual_ans_rel = find_sample_manual_ans_rel(&samples_dir, &stem);
+                    let default_name = format!("sample-{stem}");
+                    tests.push(ExpandedTest {
+                        index: idx,
+                        name: spec.name.clone().unwrap_or(default_name),
+                        tag: spec.tag.clone().or_else(|| Some("sample".to_owned())),
+                        subtask,
+                        is_sample: true,
+                        write_back_sample,
+                        source: TestSource::Sample {
+                            stem,
+                            input_rel,
+                            manual_ans_rel,
+                        },
+                        gen_cmd: None,
+                        rule_index: Some(spec_idx),
+                    });
+                } else {
+                    let default_name = Path::new(file)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("hand")
+                        .to_owned();
+                    tests.push(ExpandedTest {
+                        index: idx,
+                        name: spec.name.clone().unwrap_or(default_name),
+                        tag: spec.tag.clone(),
+                        subtask,
+                        is_sample: write_back_sample,
+                        write_back_sample,
+                        source: TestSource::File {
+                            file_rel: file.clone(),
+                        },
+                        gen_cmd: None,
+                        rule_index: Some(spec_idx),
+                    });
+                }
             }
             (None, Some(gen_name)) => {
                 let repeat = spec.repeat.unwrap_or(1).max(1);
@@ -1536,4 +1598,145 @@ pub fn check_dirty_inputs(prob_dir: &Path) -> Vec<DirtyInputIssue> {
     }
 
     issues
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xcpc_domain::TestSpec;
+
+    #[test]
+    fn expand_tests_deduplicates_explicit_sample_specs_and_preserves_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prob_dir = tmp.path();
+        fs::create_dir_all(prob_dir.join("samples")).unwrap();
+        fs::create_dir_all(prob_dir.join("tests")).unwrap();
+
+        fs::write(prob_dir.join("samples/01.in"), "1\n").unwrap();
+        fs::write(prob_dir.join("samples/01.ans"), "1\n").unwrap();
+        fs::write(prob_dir.join("samples/02.in"), "2\n").unwrap();
+        fs::write(prob_dir.join("samples/02.out"), "2\n").unwrap();
+        fs::write(prob_dir.join("samples/03.in"), "3\n").unwrap();
+        fs::write(prob_dir.join("samples/03.ans"), "3\n").unwrap();
+        fs::write(prob_dir.join("samples/04.in"), "4\n").unwrap();
+        fs::write(prob_dir.join("samples/04.ans"), "4\n").unwrap();
+        fs::write(prob_dir.join("tests/05.in"), "5\n").unwrap();
+
+        let meta = ProblemMeta {
+            test: vec![
+                TestSpec {
+                    file: Some("samples/01.in".to_owned()),
+                    subtask: Some("sub1".to_owned()),
+                    ..Default::default()
+                },
+                TestSpec {
+                    file: Some("./samples/02.in".to_owned()),
+                    subtask: Some("sub1".to_owned()),
+                    name: Some("custom-s2".to_owned()),
+                    ..Default::default()
+                },
+                TestSpec {
+                    file: Some(r"samples\03.in".to_owned()),
+                    subtask: Some("sub2".to_owned()),
+                    ..Default::default()
+                },
+                TestSpec {
+                    file: Some("tests/05.in".to_owned()),
+                    subtask: Some("sub2".to_owned()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        let expanded = expand_tests(prob_dir, &meta).unwrap();
+        assert_eq!(
+            expanded.len(),
+            5,
+            "each sample should appear once: {expanded:#?}"
+        );
+
+        // Leading auto-expanded sample: only unreferenced samples/04.in.
+        assert_eq!(expanded[0].name, "sample-04");
+        assert!(expanded[0].is_sample);
+        assert_eq!(expanded[0].subtask, None);
+        assert_eq!(
+            expanded[0].source,
+            TestSource::Sample {
+                stem: "04".to_owned(),
+                input_rel: "samples/04.in".to_owned(),
+                manual_ans_rel: Some("samples/04.ans".to_owned()),
+            }
+        );
+
+        // Explicit samples preserve is_sample, subtask, and manual_ans_rel.
+        assert_eq!(expanded[1].name, "sample-01");
+        assert!(expanded[1].is_sample);
+        assert_eq!(expanded[1].subtask.as_deref(), Some("sub1"));
+        assert_eq!(
+            expanded[1].source,
+            TestSource::Sample {
+                stem: "01".to_owned(),
+                input_rel: "samples/01.in".to_owned(),
+                manual_ans_rel: Some("samples/01.ans".to_owned()),
+            }
+        );
+
+        assert_eq!(expanded[2].name, "custom-s2");
+        assert!(expanded[2].is_sample);
+        assert_eq!(expanded[2].subtask.as_deref(), Some("sub1"));
+        assert_eq!(
+            expanded[2].source,
+            TestSource::Sample {
+                stem: "02".to_owned(),
+                input_rel: "samples/02.in".to_owned(),
+                manual_ans_rel: Some("samples/02.out".to_owned()),
+            }
+        );
+
+        assert_eq!(expanded[3].name, "sample-03");
+        assert!(expanded[3].is_sample);
+        assert_eq!(expanded[3].subtask.as_deref(), Some("sub2"));
+        assert_eq!(
+            expanded[3].source,
+            TestSource::Sample {
+                stem: "03".to_owned(),
+                input_rel: "samples/03.in".to_owned(),
+                manual_ans_rel: Some("samples/03.ans".to_owned()),
+            }
+        );
+
+        // Regular non-sample test stays TestSource::File with is_sample = false.
+        assert!(!expanded[4].is_sample);
+        assert_eq!(expanded[4].subtask.as_deref(), Some("sub2"));
+        assert_eq!(
+            expanded[4].source,
+            TestSource::File {
+                file_rel: "tests/05.in".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn expand_tests_keeps_skipping_auto_samples_for_interactive_problems() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prob_dir = tmp.path();
+        fs::create_dir_all(prob_dir.join("samples")).unwrap();
+        fs::create_dir_all(prob_dir.join("tests")).unwrap();
+        fs::write(prob_dir.join("interactor.cpp"), "int main(){}\n").unwrap();
+        fs::write(prob_dir.join("samples/01.in"), "1\n").unwrap();
+        fs::write(prob_dir.join("tests/01.in"), "2\n").unwrap();
+
+        let meta = ProblemMeta {
+            test: vec![TestSpec {
+                file: Some("tests/01.in".to_owned()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let expanded = expand_tests(prob_dir, &meta).unwrap();
+        assert_eq!(expanded.len(), 1);
+        assert!(!expanded[0].is_sample);
+    }
 }
