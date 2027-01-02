@@ -19,12 +19,13 @@ use xcpc_domain::{
 };
 use xcpc_info::{BoardMedal, InfoService, VpRun, VpSession, default_problem_label};
 use xcpc_plugin::PluginManager;
-use xcpc_storage::Workspace;
+use xcpc_storage::{Workspace, WorkspaceIndex};
 use xcpc_sync::{
     DifficultyBook, DifficultyResolver, PracticeLogItem, PracticeSyncSnapshot, SyncDb,
-    SyncStatusSnapshot, build_contest_problem_url_offline, list_recent_official_contests,
-    now_rfc3339_utc, parse_rfc3339_to_unix_secs, practice_log_items,
-    practice_log_items_with_snapshot, resolve_problem_url_offline, unix_secs_to_rfc3339_utc,
+    SyncStatusSnapshot, WorkspaceProblemMaps, build_contest_problem_url_offline,
+    build_practice_logs_single_pass, list_recent_official_contests, now_rfc3339_utc,
+    parse_rfc3339_to_unix_secs, practice_log_items, resolve_problem_url_offline,
+    unix_secs_to_rfc3339_utc,
 };
 
 use crate::info::info_err_code;
@@ -528,14 +529,43 @@ pub fn practice_view_with_resolver(
     db: &SyncDb,
     resolver: &DifficultyResolver,
 ) -> Result<PracticeView, (String, String)> {
+    practice_view_with_index(svc, ws, None, db, resolver)
+}
+
+/// Assembles 训练 → 做题 with an explicit [`DifficultyResolver`] and optional in-memory
+/// [`WorkspaceIndex`] snapshot, performing a single pass over `training/logs.jsonl` and
+/// avoiding duplicate workspace problem scans.
+pub fn practice_view_with_index(
+    svc: &InfoService,
+    ws: &Workspace,
+    index: Option<&WorkspaceIndex>,
+    db: &SyncDb,
+    resolver: &DifficultyResolver,
+) -> Result<PracticeView, (String, String)> {
+    practice_view_inner(Some(svc), ws, index, db, resolver)
+}
+
+fn practice_view_inner(
+    svc: Option<&InfoService>,
+    ws: &Workspace,
+    index: Option<&WorkspaceIndex>,
+    db: &SyncDb,
+    resolver: &DifficultyResolver,
+) -> Result<PracticeView, (String, String)> {
     let storage = |e: xcpc_storage::Error| (e.code().to_owned(), e.to_string());
     let sync = |e: xcpc_sync::SyncError| ("sync".to_owned(), e.to_string());
 
-    let logs = ws.read_training_logs().map_err(storage)?;
-    let log_index = PracticeLogIndex::build(&logs);
+    let logs = ws.read_training_logs_arc().map_err(storage)?;
     let bindings = ws.read_training_bindings().map_err(storage)?;
-    let book = DifficultyBook::from_workspace(ws).map_err(sync)?;
+    let maps = WorkspaceProblemMaps::load(ws, index).map_err(sync)?;
+    let book = maps.difficulty_book(ws).map_err(sync)?;
     let snapshot = PracticeSyncSnapshot::load(db).map_err(sync)?;
+    let pass = build_practice_logs_single_pass(&snapshot, &maps, &logs);
+    let log_index = PracticeLogIndex {
+        board_activity: pass.board_activity,
+        latest_board_event: pass.latest_board_event,
+        cleared_at: pass.cleared_at,
+    };
 
     // Sessions come newest first; group them by contest keeping that order, retaining runs in memory.
     let mut order: Vec<String> = Vec::new();
@@ -551,18 +581,20 @@ pub fn practice_view_with_resolver(
     }
 
     let mut vp_groups = Vec::with_capacity(order.len());
-    for contest_id in order {
-        let sessions = by_contest.remove(&contest_id).unwrap_or_default();
-        let group = vp_group(
-            svc, &snapshot, resolver, &book, &log_index, &bindings, contest_id, sessions,
-        )?;
-        vp_groups.push(group);
+    if let Some(svc) = svc {
+        for contest_id in order {
+            let sessions = by_contest.remove(&contest_id).unwrap_or_default();
+            let group = vp_group(
+                svc, &snapshot, resolver, &book, &log_index, &bindings, contest_id, sessions,
+            )?;
+            vp_groups.push(group);
+        }
     }
     vp_groups.sort_by_key(|g| !g.active);
 
     let mut grouped_map: HashMap<(String, String), (String, Vec<PracticeLogItem>)> = HashMap::new();
     let mut loose_all: Vec<PracticeLogItem> = Vec::new();
-    for mut item in practice_log_items_with_snapshot(&snapshot, ws, &logs).map_err(sync)? {
+    for mut item in pass.items {
         if let Some(d) = book.get_key(&item.key) {
             item.difficulty = Some(d);
         }
@@ -992,7 +1024,7 @@ pub fn vp_post_contest_ac_keys(
     if sessions_with_runs.is_empty() {
         return keys;
     }
-    let Ok(logs) = ws.read_training_logs() else {
+    let Ok(logs) = ws.read_training_logs_arc() else {
         return keys;
     };
     let Ok(bindings) = ws.read_training_bindings() else {
@@ -1383,20 +1415,27 @@ impl State {
 
     /// 训练 → 做题: VP groups, official contest upsolve groups, and loose problems.
     pub fn training_practice(&self) -> TrainingPracticeResultJs {
-        let ws = match self.practice_workspace() {
-            Ok(ws) => ws,
-            Err((code, msg)) => return TrainingPracticeResultJs::err(code, msg),
+        let (ws, index) = self.workspace_and_index();
+        let Some(ws) = ws else {
+            return TrainingPracticeResultJs::err("no_workspace", "no workspace is open");
         };
-        let (dir, svc) = match self.open_info_service() {
-            Ok(pair) => pair,
-            Err((code, msg)) => return TrainingPracticeResultJs::err(code, msg),
+        let (dir, svc) = if ws.root().join("training").join("vp").is_dir() {
+            match self.open_info_service() {
+                Ok((dir, svc)) => (dir, Some(svc)),
+                Err((code, msg)) => return TrainingPracticeResultJs::err(code, msg),
+            }
+        } else {
+            match self.effective_data_dir() {
+                Ok(dir) => (dir, None),
+                Err(msg) => return TrainingPracticeResultJs::err("data_dir", msg),
+            }
         };
-        let db = match SyncDb::open(&dir) {
-            Ok(db) => db,
-            Err(e) => return TrainingPracticeResultJs::err("sync", e.to_string()),
-        };
-        let resolver = DifficultyResolver::from_data_dir(&dir);
-        match practice_view_with_resolver(&svc, &ws, &db, &resolver) {
+        let resolver = self.difficulty_resolver(&dir);
+        match self.with_sync_db(
+            &dir,
+            |e| ("sync".to_owned(), e.to_string()),
+            |db| practice_view_inner(svc.as_ref(), &ws, index.as_deref(), db, &resolver),
+        ) {
             Ok(view) => TrainingPracticeResultJs::ok(PracticeViewJs::from(view)),
             Err((code, msg)) => TrainingPracticeResultJs::err(code, msg),
         }
@@ -2590,5 +2629,99 @@ mod tests {
                 "missing group {expected}"
             );
         }
+    }
+
+    #[test]
+    fn practice_view_with_index_matches_fallback_and_caches_difficulty_resolver() {
+        let ws_dir = TestDir::new("practice-idx-ws");
+        let data_dir = TestDir::new("practice-idx-data");
+        init_workspace(ws_dir.path()).unwrap();
+        let ws = Workspace::open(ws_dir.path(), false).unwrap();
+        ws.create_problem("p-lib", "Library Problem").unwrap();
+        ws.write(
+            "problems/p-lib/problem.toml",
+            b"title = \"Library Problem\"\ndifficulty = 4\ntags = [\"dp\"]\n\n[[source]]\nplatform = \"codeforces\"\nid = \"2000A\"\n",
+        )
+        .unwrap();
+
+        let svc = InfoService::open(data_dir.path().join("info.db")).unwrap();
+        let mut db = SyncDb::open(data_dir.path()).unwrap();
+        db.upsert_submissions(
+            "codeforces",
+            &[xcpc_plugin::OjSubmission {
+                submission_id: "p1".into(),
+                handle: "alice".into(),
+                contest_id: Some("2000".into()),
+                problem_index: Some("A".into()),
+                problem_key: "2000A".into(),
+                problem_title: "Primary Task".into(),
+                problem_url: None,
+                raw_rating: Some(1200.0),
+                normalized_rating: Some(1200),
+                tags: vec!["dp".into()],
+                verdict: "WA".into(),
+                language: Some("C++20".into()),
+                submitted_at: 1_780_500_000,
+            }],
+            "2026-06-05T12:00:00Z",
+        )
+        .unwrap();
+
+        ws.append_training_log(&TrainingLogEntry::for_problem(
+            "2026-06-05T10:00:00Z",
+            Some("p-lib".into()),
+            None,
+            TrainingLogStatus::Todo,
+        ))
+        .unwrap();
+        ws.append_training_log(&TrainingLogEntry::for_problem(
+            "2026-06-05T10:05:00Z",
+            None,
+            Some(ProblemSource {
+                platform: "atcoder".into(),
+                id: "abc300_b".into(),
+                url: None,
+                difficulty: None,
+            }),
+            TrainingLogStatus::Todo,
+        ))
+        .unwrap();
+        ws.append_training_log(&TrainingLogEntry::for_problem(
+            "2026-06-05T10:10:00Z",
+            None,
+            Some(ProblemSource {
+                platform: "atcoder".into(),
+                id: "abc300_b".into(),
+                url: None,
+                difficulty: None,
+            }),
+            TrainingLogStatus::Clear,
+        ))
+        .unwrap();
+
+        let index = WorkspaceIndex::scan(&ws).unwrap();
+        let resolver = DifficultyResolver::from_builtin();
+        let view_fallback = practice_view_with_resolver(&svc, &ws, &db, &resolver).unwrap();
+        let view_indexed =
+            practice_view_with_index(&svc, &ws, Some(&index), &db, &resolver).unwrap();
+        assert_eq!(
+            serde_json::to_value(&view_indexed).unwrap(),
+            serde_json::to_value(&view_fallback).unwrap()
+        );
+        assert_eq!(view_indexed.loose.len(), 1);
+        assert_eq!(view_indexed.loose[0].difficulty, Some(Difficulty::Hard));
+
+        // Verify State::difficulty_resolver caches by data_dir and invalidates cleanly.
+        let state = crate::state::State::new_with_sources(
+            Some(data_dir.path().to_path_buf()),
+            Some(ws_dir.path()),
+            ws_dir.path(),
+        );
+        let r1 = state.difficulty_resolver(data_dir.path());
+        let r2 = state.difficulty_resolver(data_dir.path());
+        assert!(std::sync::Arc::ptr_eq(&r1, &r2));
+        state.invalidate_difficulty_resolver();
+        let r3 = state.difficulty_resolver(data_dir.path());
+        assert!(!std::sync::Arc::ptr_eq(&r1, &r3));
     }
 }

@@ -4332,3 +4332,280 @@ fn workspace_index_symlink_confinement_on_scan_and_lazy_hydration() {
     });
     assert!(hits.is_empty());
 }
+
+#[test]
+fn workspace_index_scan_warms_problem_meta_cache_and_refresh_updates_or_evicts() {
+    // 1. Serial path (< 32 problems) warms cache and refresh_problem updates/evicts.
+    let (dir, ws) = workspace();
+    ws.create_problem("p-alpha", "Alpha Title").unwrap();
+    ws.create_problem("p-beta", "Beta Title").unwrap();
+    ws.clear_caches();
+    assert!(ws.problem_meta_cache.lock().unwrap().is_empty());
+
+    let mut idx = WorkspaceIndex::scan(&ws).unwrap();
+    assert_eq!(
+        ws.problem_meta_cache.lock().unwrap().len(),
+        idx.problems().len()
+    );
+    assert!(
+        ws.problem_meta_cache
+            .lock()
+            .unwrap()
+            .contains_key("p-alpha")
+    );
+    assert!(ws.problem_meta_cache.lock().unwrap().contains_key("p-beta"));
+    assert_eq!(
+        ws.load_problem_meta("p-alpha").unwrap().title,
+        "Alpha Title"
+    );
+
+    // Modifying problem.toml on disk invalidates the cached FileStamp.
+    let toml_path = dir.path().join("problems/p-alpha/problem.toml");
+    let updated = fs::read_to_string(&toml_path)
+        .unwrap()
+        .replace("Alpha Title", "Alpha Updated Longer");
+    fs::write(&toml_path, updated).unwrap();
+    assert_eq!(
+        ws.load_problem_meta("p-alpha").unwrap().title,
+        "Alpha Updated Longer"
+    );
+
+    // refresh_problem updates cache entry and evicts when problem directory is deleted.
+    let updated2 = fs::read_to_string(&toml_path)
+        .unwrap()
+        .replace("Alpha Updated Longer", "Alpha Refreshed Via Index");
+    fs::write(&toml_path, updated2).unwrap();
+    idx.refresh_problem(&ws, "p-alpha").unwrap();
+    assert_eq!(
+        ws.problem_meta_cache
+            .lock()
+            .unwrap()
+            .get("p-alpha")
+            .unwrap()
+            .1
+            .title,
+        "Alpha Refreshed Via Index"
+    );
+
+    fs::remove_dir_all(dir.path().join("problems/p-beta")).unwrap();
+    idx.refresh_problem(&ws, "p-beta").unwrap();
+    assert!(!ws.problem_meta_cache.lock().unwrap().contains_key("p-beta"));
+
+    ws.clear_caches();
+    assert!(ws.problem_meta_cache.lock().unwrap().is_empty());
+
+    // 2. Parallel path (>= 32 problems) bulk-populates all problem_meta_cache entries.
+    let (_pdir, pws) = workspace();
+    for i in 0..36 {
+        pws.create_problem(&format!("p-{i:02}"), &format!("Prob {i}"))
+            .unwrap();
+    }
+    pws.clear_caches();
+    assert!(pws.problem_meta_cache.lock().unwrap().is_empty());
+    let pidx = WorkspaceIndex::scan(&pws).unwrap();
+    assert!(pidx.problems().len() >= 36);
+    assert_eq!(
+        pws.problem_meta_cache.lock().unwrap().len(),
+        pidx.problems().len()
+    );
+    assert_eq!(pws.load_problem_meta("p-35").unwrap().title, "Prob 35");
+}
+
+#[test]
+fn append_training_log_writes_through_cache_handles_missing_newline_and_suppresses_self_watch() {
+    use std::time::Duration;
+    use xcpc_domain::{ProblemSource, TrainingLogEntry, TrainingLogStatus};
+
+    let (dir, ws) = workspace();
+    let logs_path = dir.path().join("training/logs.jsonl");
+    fs::create_dir_all(logs_path.parent().unwrap()).unwrap();
+
+    // Seed file WITHOUT a trailing newline.
+    let first = TrainingLogEntry::for_problem(
+        "2026-06-01T10:00:00Z",
+        None,
+        Some(ProblemSource {
+            platform: "codeforces".into(),
+            id: "1000A".into(),
+            url: None,
+            difficulty: None,
+        }),
+        TrainingLogStatus::Todo,
+    );
+    fs::write(&logs_path, first.to_json_line().unwrap()).unwrap();
+
+    // Warm the cache via read_training_logs_arc.
+    let cached_before = ws.read_training_logs_arc().unwrap();
+    assert_eq!(cached_before.len(), 1);
+    drop(cached_before);
+
+    // Append with watcher wired: should insert missing newline, update cache in place,
+    // and suppress the self-append event via FileStamp.
+    let (tracked_ws, _watcher, rx) = ws.watch().unwrap();
+    let second = TrainingLogEntry::for_problem(
+        "2026-06-01T11:00:00Z",
+        None,
+        Some(ProblemSource {
+            platform: "codeforces".into(),
+            id: "1000A".into(),
+            url: None,
+            difficulty: None,
+        }),
+        TrainingLogStatus::Ac,
+    );
+    tracked_ws.append_training_log(&second).unwrap();
+
+    // Verify file on disk has 2 valid JSONL lines separated by '\n'.
+    let raw = fs::read_to_string(&logs_path).unwrap();
+    assert_eq!(raw.lines().count(), 2);
+    assert!(raw.ends_with('\n'));
+
+    // Verify cache was updated write-through and matches disk.
+    let cached_after = tracked_ws.read_training_logs_arc().unwrap();
+    assert_eq!(cached_after.len(), 2);
+    assert_eq!(cached_after[1].status, TrainingLogStatus::Ac);
+
+    // Self-append should not surface a WatchEvent for training/logs.jsonl.
+    let mut saw_self_event = false;
+    let deadline = std::time::Instant::now() + Duration::from_millis(350);
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(WatchEvent::Changed(paths)) if paths.iter().any(|p| p == "training/logs.jsonl") => {
+                saw_self_event = true;
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert!(
+        !saw_self_event,
+        "self-append to training/logs.jsonl should be suppressed by FileStamp"
+    );
+
+    // An external append to training/logs.jsonl MUST still surface a WatchEvent.
+    let third = TrainingLogEntry::for_problem(
+        "2026-06-01T12:00:00Z",
+        None,
+        Some(ProblemSource {
+            platform: "codeforces".into(),
+            id: "1000B".into(),
+            url: None,
+            difficulty: None,
+        }),
+        TrainingLogStatus::Attempted,
+    );
+    let mut ext_file = fs::OpenOptions::new()
+        .append(true)
+        .open(&logs_path)
+        .unwrap();
+    use std::io::Write as _;
+    writeln!(ext_file, "{}", third.to_json_line().unwrap()).unwrap();
+    drop(ext_file);
+
+    let mut saw_external = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(WatchEvent::Changed(paths)) if paths.iter().any(|p| p == "training/logs.jsonl") => {
+                saw_external = true;
+                break;
+            }
+            Ok(WatchEvent::Rescan) => {
+                saw_external = true;
+                break;
+            }
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+    assert!(
+        saw_external,
+        "external edit to training/logs.jsonl must surface WatchEvent"
+    );
+    assert_eq!(tracked_ws.read_training_logs_arc().unwrap().len(), 3);
+}
+
+#[test]
+fn deferred_selective_watcher_skips_ignored_dirs_tracks_new_subdirs_and_cancels_on_drop() {
+    use std::time::Duration;
+
+    let (dir, ws) = workspace();
+    // Create ignored subtrees with files inside them before starting deferred watcher.
+    for ignored in [
+        "build/nested",
+        ".git/objects",
+        ".jj/repo",
+        ".xcpc/cache",
+        ".xcpc/thumbs",
+    ] {
+        fs::create_dir_all(dir.path().join(ignored)).unwrap();
+        fs::write(dir.path().join(ignored).join("dummy.txt"), b"x").unwrap();
+    }
+
+    let (_tracked, watcher, rx) = ws.watch_deferred().unwrap();
+    // Give deferred background registration a moment to settle.
+    std::thread::sleep(Duration::from_millis(150));
+
+    // Edits inside ignored directories must not emit events.
+    fs::write(dir.path().join("build/nested/out.pdf"), b"pdf").unwrap();
+    fs::write(dir.path().join(".xcpc/cache/item.bin"), b"bin").unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    while let Ok(ev) = rx.try_recv() {
+        if let WatchEvent::Changed(paths) = ev {
+            for p in paths {
+                assert!(
+                    !p.starts_with("build/") && !p.starts_with(".xcpc/cache/"),
+                    "ignored path surfaced from selective watcher: {p}"
+                );
+            }
+        }
+    }
+
+    // Creating a brand-new problem directory + file after watcher startup must be observed.
+    let new_dir = dir.path().join("problems/dyn-prob");
+    fs::create_dir_all(&new_dir).unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    fs::write(new_dir.join("statement.md"), b"hello dynamic watch").unwrap();
+
+    let mut saw_new_file = false;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(WatchEvent::Changed(paths))
+                if paths
+                    .iter()
+                    .any(|p| p == "problems/dyn-prob/statement.md" || p == "problems/dyn-prob") =>
+            {
+                saw_new_file = true;
+                break;
+            }
+            Ok(WatchEvent::Rescan) => {
+                saw_new_file = true;
+                break;
+            }
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+    assert!(
+        saw_new_file,
+        "newly created problem subdir file should be observed by deferred watcher"
+    );
+
+    // Dropping the watcher must cancel promptly and disconnect the receiver.
+    let drop_start = std::time::Instant::now();
+    drop(watcher);
+    assert!(
+        drop_start.elapsed() < Duration::from_secs(1),
+        "dropping deferred watcher took too long"
+    );
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(_) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("watcher receiver did not disconnect after drop");
+            }
+        }
+    }
+}

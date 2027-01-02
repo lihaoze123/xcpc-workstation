@@ -167,7 +167,7 @@ impl State {
                 {
                     let mut core = self.session.core.lock().unwrap();
                     let _ = core
-                        .index
+                        .index_mut()
                         .refresh_path(&ws, &format!("problems/{slug}/problem.toml"));
                 }
                 self.invalidate_cache();
@@ -308,7 +308,7 @@ impl State {
             Ok(()) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -335,7 +335,7 @@ impl State {
             Ok(()) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -394,7 +394,7 @@ impl State {
             Ok(rel_path) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 PackageCreateResultJs {
@@ -440,7 +440,7 @@ impl State {
             Ok(info) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 AddedTestResultJs {
@@ -491,7 +491,7 @@ impl State {
             Ok(info) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 AddedTestResultJs {
@@ -543,7 +543,7 @@ impl State {
             Ok(()) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -563,7 +563,7 @@ impl State {
             Ok(()) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -584,7 +584,7 @@ impl State {
                 {
                     let mut core = self.session.core.lock().unwrap();
                     let _ = core
-                        .index
+                        .index_mut()
                         .refresh_path(&ws, &format!("problems/{slug}/problem.toml"));
                 }
                 self.invalidate_cache();
@@ -611,7 +611,7 @@ impl State {
                 {
                     let mut core = self.session.core.lock().unwrap();
                     let _ = core
-                        .index
+                        .index_mut()
                         .refresh_path(&ws, &format!("problems/{slug}/problem.toml"));
                 }
                 self.invalidate_cache();
@@ -649,7 +649,7 @@ impl State {
                 {
                     let mut core = self.session.core.lock().unwrap();
                     let _ = core
-                        .index
+                        .index_mut()
                         .refresh_path(&ws, &format!("problems/{slug}/problem.toml"));
                 }
                 self.invalidate_cache();
@@ -680,7 +680,7 @@ impl State {
             Ok(created_files) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 let inspection_json = xcpc_judge::inspect_package(&ws, slug)
@@ -716,7 +716,7 @@ impl State {
             Ok(_) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -767,7 +767,7 @@ impl State {
             Ok(()) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -787,7 +787,7 @@ impl State {
             Ok(_) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -812,7 +812,7 @@ impl State {
             Ok(_) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -837,7 +837,7 @@ impl State {
             Ok(_) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -862,7 +862,7 @@ impl State {
             Ok(_) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -882,7 +882,7 @@ impl State {
             Ok(()) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -917,7 +917,7 @@ impl State {
             Ok(rel_path) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 PackageCreateResultJs {
@@ -948,7 +948,7 @@ impl State {
                 {
                     let mut core = self.session.core.lock().unwrap();
                     let _ = core
-                        .index
+                        .index_mut()
                         .refresh_path(&ws, &format!("problems/{slug}/problem.toml"));
                 }
                 self.invalidate_cache();
@@ -993,7 +993,7 @@ impl State {
                 {
                     let mut core = self.session.core.lock().unwrap();
                     let _ = core
-                        .index
+                        .index_mut()
                         .refresh_path(&ws, &format!("problems/{slug}/problem.toml"));
                 }
                 self.invalidate_cache();
@@ -1020,7 +1020,7 @@ impl State {
                 {
                     let mut core = self.session.core.lock().unwrap();
                     let _ = core
-                        .index
+                        .index_mut()
                         .refresh_path(&ws, &format!("problems/{slug}/problem.toml"));
                 }
                 self.invalidate_cache();
@@ -1321,7 +1321,7 @@ impl State {
             Ok(new_hash) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_path(&ws, &ws_rel);
+                    let _ = core.index_mut().refresh_path(&ws, &ws_rel);
                 }
                 self.invalidate_cache();
                 SavePackageFileResultJs {

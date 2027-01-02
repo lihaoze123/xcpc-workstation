@@ -2440,7 +2440,7 @@ fn rolling_heatmap_window_covers_372_days_across_year_boundary() {
 fn manual_entry_context_tag_modes_url_normalization_and_canonical_key_fallback() {
     use std::collections::{HashMap, HashSet};
 
-    use xcpc_domain::ProblemMeta;
+    use crate::WorkspaceProblemInfo;
 
     use crate::analytics::{ManualTagMergeMode, normalize_url, resolve_manual_entry_context};
 
@@ -2450,8 +2450,8 @@ fn manual_entry_context_tag_modes_url_normalization_and_canonical_key_fallback()
     );
     assert_eq!(normalize_url("   ///   "), "");
 
-    let mut problems_by_id: HashMap<String, ProblemMeta> = HashMap::new();
-    let meta_known = ProblemMeta {
+    let mut problems_by_id: HashMap<String, WorkspaceProblemInfo> = HashMap::new();
+    let meta_known = WorkspaceProblemInfo {
         title: "Workspace Known".into(),
         tags: vec!["dp".into(), "math".into()],
         difficulty: Some(Difficulty::Medium),
@@ -2469,14 +2469,14 @@ fn manual_entry_context_tag_modes_url_normalization_and_canonical_key_fallback()
                 difficulty: None,
             },
         ],
-        ..Default::default()
     };
     problems_by_id.insert("p-known".into(), meta_known);
 
-    let meta_local = ProblemMeta {
+    let meta_local = WorkspaceProblemInfo {
         title: "Local Only".into(),
+        difficulty: None,
         tags: vec!["graphs".into()],
-        ..Default::default()
+        sources: Vec::new(),
     };
     problems_by_id.insert("p-local".into(), meta_local);
 
@@ -2860,4 +2860,215 @@ fn contest_group_note_preserved_on_clear_log_and_reset_in_resolved_state() {
     assert_eq!(readded_items.len(), 1);
     assert_eq!(readded_items[0].contest_id, None);
     assert_eq!(readded_items[0].contest_name, None);
+}
+
+#[test]
+fn dashboard_and_submissions_with_index_match_fallback_across_overlapping_days_and_filters() {
+    use crate::{
+        DifficultyResolver, compute_training_dashboard_with_index, query_submissions_with_index,
+    };
+    use xcpc_storage::WorkspaceIndex;
+
+    let tmp = TempDir::new().unwrap();
+    let ws_dir = tmp.path().join("ws");
+    init_workspace(&ws_dir).unwrap();
+    let ws = Workspace::open(&ws_dir, false).unwrap();
+    ws.create_problem("p-cf-a", "CF 1900A Library").unwrap();
+    ws.create_problem("p-local-only", "Local Only Prob")
+        .unwrap();
+    ws.write(
+        "problems/p-cf-a/problem.toml",
+        b"title = \"CF 1900A Library\"\ndifficulty = 3\ntags = [\"dp\", \"greedy\"]\n\n[[source]]\nplatform = \"codeforces\"\nid = \"1900A\"\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/p-local-only/problem.toml",
+        b"title = \"Local Only Prob\"\ndifficulty = 4\ntags = [\"graphs\"]\n",
+    )
+    .unwrap();
+
+    let mut db = SyncDb::open(tmp.path()).unwrap();
+    // Seed OJ submissions:
+    // - codeforces 1900A has AC on 2026-06-02 AND 2026-06-05 (multiple OJ AC days!)
+    // - codeforces 1900B is unsolved (WA only)
+    // - atcoder abc300_a is AC (OJ-only)
+    db.upsert_submissions(
+        "codeforces",
+        &[
+            make_sub(
+                "codeforces",
+                "s1",
+                "1900A",
+                "Cover in Water",
+                Some(1400),
+                &["greedy"],
+                "AC",
+                1_780_358_400, // 2026-06-02T00:00:00Z
+            ),
+            make_sub(
+                "codeforces",
+                "s2",
+                "1900A",
+                "Cover in Water",
+                None,
+                &[],
+                "AC",
+                1_780_617_600, // 2026-06-05T00:00:00Z
+            ),
+            make_sub(
+                "codeforces",
+                "s3",
+                "1900B",
+                "Laura and Operations",
+                Some(1200),
+                &["math"],
+                "WA",
+                1_780_531_200, // 2026-06-04T00:00:00Z
+            ),
+        ],
+        "2026-06-05T12:00:00Z",
+    )
+    .unwrap();
+    db.upsert_submissions(
+        "atcoder",
+        &[make_sub(
+            "atcoder",
+            "s4",
+            "abc300_a",
+            "N-choice question",
+            Some(400),
+            &["implementation"],
+            "AC",
+            1_780_444_800, // 2026-06-03T00:00:00Z
+        )],
+        "2026-06-05T12:00:00Z",
+    )
+    .unwrap();
+
+    // Local manual logs:
+    // - Earlier local AC on p-cf-a (2026-06-01) overlaps with OJ AC on 2026-06-02 and 2026-06-05
+    // - Local-only AC on p-local-only
+    // - Cleared manual entry on codeforces:1900C
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-06-01T08:00:00Z",
+        Some("p-cf-a".into()),
+        None,
+        TrainingLogStatus::Ac,
+    ))
+    .unwrap();
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-06-04T09:00:00Z",
+        Some("p-local-only".into()),
+        None,
+        TrainingLogStatus::Ac,
+    ))
+    .unwrap();
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-06-04T10:00:00Z",
+        None,
+        Some(ProblemSource {
+            platform: "codeforces".into(),
+            id: "1900C".into(),
+            url: None,
+            difficulty: None,
+        }),
+        TrainingLogStatus::Todo,
+    ))
+    .unwrap();
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-06-04T11:00:00Z",
+        None,
+        Some(ProblemSource {
+            platform: "codeforces".into(),
+            id: "1900C".into(),
+            url: None,
+            difficulty: None,
+        }),
+        TrainingLogStatus::Clear,
+    ))
+    .unwrap();
+
+    let index = WorkspaceIndex::scan(&ws).unwrap();
+    let cfg = SyncConfig::default();
+    let resolver = DifficultyResolver::from_builtin();
+
+    // 1. Dashboard equivalence (indexed vs fallback).
+    let dquery = TrainingDashboardQuery {
+        window: TimeWindow::All,
+        heatmap_year: Some(2026),
+        tag_min_difficulty: None,
+        platform: None,
+        now_unix: Some(1_780_704_000),
+    };
+    let dash_fallback =
+        compute_training_dashboard_with_index(&db, &cfg, Some(&ws), None, &dquery, &resolver)
+            .unwrap();
+    let dash_indexed = compute_training_dashboard_with_index(
+        &db,
+        &cfg,
+        Some(&ws),
+        Some(&index),
+        &dquery,
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&dash_indexed).unwrap(),
+        serde_json::to_value(&dash_fallback).unwrap()
+    );
+    // Earlier local AC (2026-06-01) must replace both later OJ AC days (2026-06-02, 2026-06-05)
+    // so 1900A is counted once on 2026-06-01, not on 06-02 or 06-05.
+    assert_eq!(dash_indexed.kpi.total_ac, 3); // 1900A + abc300_a + p-local-only
+
+    // 2. Submissions equivalence across by_problem filter & pagination matrix.
+    let queries = vec![
+        SubmissionsQuery {
+            by_problem: true,
+            ..Default::default()
+        },
+        SubmissionsQuery {
+            by_problem: true,
+            unsolved_only: true,
+            ..Default::default()
+        },
+        SubmissionsQuery {
+            by_problem: true,
+            verdict: Some("AC".into()),
+            limit: Some(2),
+            offset: Some(1),
+            ..Default::default()
+        },
+        SubmissionsQuery {
+            by_problem: true,
+            tag: Some("graphs".into()),
+            ..Default::default()
+        },
+        SubmissionsQuery {
+            by_problem: true,
+            search: Some("laura".into()),
+            ..Default::default()
+        },
+        SubmissionsQuery {
+            by_problem: true,
+            min_difficulty: Some(Difficulty::Medium),
+            max_difficulty: Some(Difficulty::Hard),
+            ..Default::default()
+        },
+        SubmissionsQuery {
+            by_problem: false,
+            limit: Some(2),
+            offset: Some(1),
+            ..Default::default()
+        },
+    ];
+    for q in queries {
+        let p_fallback = query_submissions_with_index(&db, Some(&ws), None, &q, &resolver).unwrap();
+        let p_indexed =
+            query_submissions_with_index(&db, Some(&ws), Some(&index), &q, &resolver).unwrap();
+        assert_eq!(
+            serde_json::to_value(&p_indexed).unwrap(),
+            serde_json::to_value(&p_fallback).unwrap(),
+            "mismatch for query {q:?}"
+        );
+    }
 }

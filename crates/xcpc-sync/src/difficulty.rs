@@ -11,11 +11,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use xcpc_domain::{Difficulty, ProblemMeta, normalize_training_key, training_key};
+use xcpc_domain::{
+    Difficulty, ProblemMeta, ProblemSource, ProblemSummary, normalize_training_key, training_key,
+};
 use xcpc_plugin::{
     DifficultyKind, DifficultySpec, PluginCapability, PluginManager, PluginManifest,
 };
-use xcpc_storage::Workspace;
+use xcpc_storage::{Workspace, WorkspaceIndex};
 
 use crate::error::Result;
 
@@ -59,6 +61,65 @@ impl DifficultyBook {
             }
         }
         self
+    }
+
+    /// Adds library problems' `problem.toml` difficulty from `(id, difficulty, sources)` entries
+    /// without requiring full [`ProblemMeta`] structs.
+    pub fn with_library_entries<'a>(
+        mut self,
+        entries: impl IntoIterator<Item = (&'a str, Option<Difficulty>, &'a [ProblemSource])>,
+    ) -> Self {
+        for (id, difficulty, sources) in entries {
+            let Some(d) = difficulty else {
+                continue;
+            };
+            self.library_by_id.insert(id.to_owned(), d);
+            for src in sources {
+                if src.platform.trim().is_empty() || src.id.trim().is_empty() {
+                    continue;
+                }
+                self.library_by_source
+                    .entry(training_key(&src.platform, &src.id))
+                    .or_insert(d);
+            }
+        }
+        self
+    }
+
+    /// Adds library problems' `problem.toml` difficulty from in-memory [`ProblemSummary`]
+    /// records (e.g. [`WorkspaceIndex::problems`]) without filesystem I/O.
+    pub fn with_library_summaries<'a>(
+        mut self,
+        problems: impl IntoIterator<Item = &'a ProblemSummary>,
+    ) -> Self {
+        for summary in problems {
+            let Some(d) = summary.difficulty else {
+                continue;
+            };
+            self.library_by_id.insert(summary.id.clone(), d);
+            for src in &summary.sources {
+                if src.platform.trim().is_empty() || src.id.trim().is_empty() {
+                    continue;
+                }
+                self.library_by_source
+                    .entry(training_key(&src.platform, &src.id))
+                    .or_insert(d);
+            }
+        }
+        self
+    }
+
+    /// Reads `training/difficulty.toml` and the library's difficulties from `workspace`,
+    /// reusing `index` in memory when provided.
+    pub fn from_workspace_with_index(
+        workspace: &Workspace,
+        index: Option<&WorkspaceIndex>,
+    ) -> Result<Self> {
+        if let Some(idx) = index {
+            let self_rated = workspace.read_training_difficulties()?;
+            return Ok(Self::new(self_rated).with_library_summaries(idx.problems()));
+        }
+        Self::from_workspace(workspace)
     }
 
     /// Reads `training/difficulty.toml` and the library's difficulties from `workspace`.

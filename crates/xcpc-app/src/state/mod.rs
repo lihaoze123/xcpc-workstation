@@ -58,7 +58,7 @@ pub(crate) struct ExportRecord {
 pub(crate) struct CoreState {
     pub(crate) workspace: Option<Workspace>,
     pub(crate) last_workspace_missing: bool,
-    pub(crate) index: WorkspaceIndex,
+    pub(crate) index: Arc<WorkspaceIndex>,
     pub(crate) watcher: Option<WorkspaceWatcher>,
     pub(crate) watch_session: Option<WatchSession>,
     pub(crate) watch_seq: u64,
@@ -67,6 +67,12 @@ pub(crate) struct CoreState {
     pub(crate) workspace_profile_active: bool,
     /// In-session PDF export fingerprints keyed by `(Target, Kind)`.
     pub(crate) exports: HashMap<(Target, Kind), ExportRecord>,
+}
+
+impl CoreState {
+    pub(crate) fn index_mut(&mut self) -> &mut WorkspaceIndex {
+        Arc::make_mut(&mut self.index)
+    }
 }
 
 /// Revision-scoped contest preview baseline cached in [`CompilerState`].
@@ -400,6 +406,12 @@ pub(crate) struct RuntimeServices {
     pub(crate) companion: crate::companion::CompanionService,
     /// Shared bounded LRU in-memory cache of parsed `BoardContestData` payloads across `InfoService` opens.
     pub(crate) board_mem_cache: Arc<xcpc_info::BoardMemoryCache>,
+    /// Cached plugin-derived [`xcpc_sync::DifficultyResolver`] keyed by effective `data_dir`.
+    /// Invalidated on plugin reload, install, uninstall, or mount sync.
+    #[allow(clippy::type_complexity)]
+    pub(crate) difficulty_resolver: Mutex<Option<(PathBuf, Arc<xcpc_sync::DifficultyResolver>)>>,
+    /// Single-slot reusable [`xcpc_sync::SyncDb`] checkout pool keyed by effective `data_dir`.
+    pub(crate) sync_db_pool: Mutex<Option<(PathBuf, xcpc_sync::SyncDb)>>,
 }
 
 pub struct State {
@@ -475,7 +487,7 @@ impl State {
                 core: Mutex::new(CoreState {
                     workspace: None,
                     last_workspace_missing,
-                    index: WorkspaceIndex::default(),
+                    index: Arc::new(WorkspaceIndex::default()),
                     watcher: None,
                     watch_session: None,
                     watch_seq: 0,
@@ -513,6 +525,8 @@ impl State {
                 plugin_watcher: Mutex::new(None),
                 companion: crate::companion::CompanionService::default(),
                 board_mem_cache: Arc::new(xcpc_info::BoardMemoryCache::new()),
+                difficulty_resolver: Mutex::new(None),
+                sync_db_pool: Mutex::new(None),
             },
         };
 

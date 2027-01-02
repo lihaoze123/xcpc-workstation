@@ -1,17 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use xcpc_domain::{
-    BOARD_PLATFORM, Difficulty, DifficultyDistribution, ProblemMeta, ProblemSource,
-    SyncedProblemStatus, TrainingLogEntry, TrainingLogStatus, TrainingStatus,
-    derive_training_status_with_timestamps, parse_contest_group_note,
+    BOARD_PLATFORM, Difficulty, DifficultyDistribution, ProblemSource, SyncedProblemStatus,
+    TrainingLogEntry, TrainingLogStatus, TrainingStatus, derive_training_status_with_timestamps,
+    parse_contest_group_note,
 };
-use xcpc_storage::Workspace;
+use xcpc_storage::{Workspace, WorkspaceIndex};
 
 use crate::config::SyncConfig;
-use crate::db::{CachedProblemMeta, CachedSubmission, SyncDb};
+use crate::db::{AggregatedProblemSubmission, CachedProblemMeta, CachedSubmission, SyncDb};
 use crate::difficulty::{DifficultyBook, DifficultyResolver};
 use crate::error::Result;
 
@@ -340,6 +341,19 @@ pub fn compute_training_dashboard_with_resolver(
     query: &TrainingDashboardQuery,
     resolver: &DifficultyResolver,
 ) -> Result<TrainingDashboard> {
+    compute_training_dashboard_with_index(db, config, workspace, None, query, resolver)
+}
+
+/// Computes the training dashboard, reusing an in-memory [`WorkspaceIndex`] when provided
+/// to avoid per-problem `problem.toml` filesystem scans.
+pub fn compute_training_dashboard_with_index(
+    db: &SyncDb,
+    config: &SyncConfig,
+    workspace: Option<&Workspace>,
+    index: Option<&WorkspaceIndex>,
+    query: &TrainingDashboardQuery,
+    resolver: &DifficultyResolver,
+) -> Result<TrainingDashboard> {
     let now_unix = query.now_unix.unwrap_or_else(crate::current_unix_secs);
     let today_day = now_unix.div_euclid(SECS_PER_DAY);
     let (current_year, _, _) = days_to_ymd(today_day);
@@ -356,17 +370,20 @@ pub fn compute_training_dashboard_with_resolver(
 
     let summary_solved_keys = build_summary_solved_set(&cached_summaries);
 
-    // Pre-scan workspace once if provided (for library_problem_id mapping, manual logs, and backlog).
+    // Pre-scan workspace once if provided (or reuse WorkspaceIndex with zero disk I/O).
     let ws_info = if let Some(ws) = workspace {
-        collect_workspace_training_info(db, ws)?
+        collect_workspace_training_info(db, ws, index)?
     } else {
         WorkspaceTrainingInfo::default()
     };
     let source_to_problem = ws_info.source_map;
     let problems_by_id = ws_info.problems_by_id;
     let book = match workspace {
-        Some(ws) => DifficultyBook::new(ws.read_training_difficulties()?)
-            .with_library(problems_by_id.iter().map(|(id, m)| (id.as_str(), m))),
+        Some(ws) => DifficultyBook::new(ws.read_training_difficulties()?).with_library_entries(
+            problems_by_id
+                .iter()
+                .map(|(id, m)| (id.as_str(), m.difficulty, m.sources.as_slice())),
+        ),
         None => DifficultyBook::default(),
     };
     let manual_logs = ws_info.logs;
@@ -394,6 +411,7 @@ pub fn compute_training_dashboard_with_resolver(
     let mut window_submissions = 0u64;
     let mut all_ac_set: HashSet<(String, String)> = HashSet::new();
     let mut all_ac_day_keys: BTreeMap<i64, HashSet<(String, String)>> = BTreeMap::new();
+    let mut oj_ac_days_by_key: HashMap<(String, String), Vec<i64>> = HashMap::new();
     let mut oj_earliest_ac: HashMap<(String, String), i64> = HashMap::new();
     let mut years_set: BTreeSet<i32> = BTreeSet::new();
     years_set.insert(current_year);
@@ -451,10 +469,16 @@ pub fn compute_training_dashboard_with_resolver(
                 .insert(k_lower.clone());
             all_ac_set.insert(pk.clone());
             if has_known_time {
-                all_ac_day_keys
+                if all_ac_day_keys
                     .entry(sub_day)
                     .or_default()
-                    .insert(pk.clone());
+                    .insert(pk.clone())
+                {
+                    oj_ac_days_by_key
+                        .entry(pk.clone())
+                        .or_default()
+                        .push(sub_day);
+                }
                 oj_earliest_ac
                     .entry(pk.clone())
                     .and_modify(|prev| *prev = (*prev).min(sub.submitted_at))
@@ -617,7 +641,8 @@ pub fn compute_training_dashboard_with_resolver(
     let mut local_solved_count = 0u64;
 
     if !manual_logs.is_empty() {
-        let resolved_manual = resolve_manual_log_problems(
+        let resolved_manual = resolve_manual_log_problems_cached(
+            workspace,
             &manual_logs,
             &problems_by_id,
             &source_to_problem,
@@ -681,10 +706,17 @@ pub fn compute_training_dashboard_with_resolver(
                         .is_none_or(|&oj_at| at < oj_at)
                 {
                     years_set.insert(ac_year);
-                    // Remove from later OJ AC days so the problem is counted once at its earliest AC.
-                    for (&day, keys) in all_ac_day_keys.iter_mut() {
-                        if day > ac_day {
-                            keys.remove(&effective_key);
+                    // Remove from later recorded OJ AC days so the problem is counted once at its earliest AC.
+                    if let Some(oj_days) = oj_ac_days_by_key.get(&effective_key) {
+                        for &day in oj_days {
+                            if day > ac_day {
+                                if let Some(keys) = all_ac_day_keys.get_mut(&day) {
+                                    keys.remove(&effective_key);
+                                }
+                                if let Some(cell) = heatmap_days.get_mut(&day) {
+                                    cell.ac_keys.remove(&effective_key);
+                                }
+                            }
                         }
                     }
                     all_ac_day_keys
@@ -692,11 +724,6 @@ pub fn compute_training_dashboard_with_resolver(
                         .or_default()
                         .insert(effective_key.clone());
 
-                    for (&day, cell) in heatmap_days.iter_mut() {
-                        if day > ac_day {
-                            cell.ac_keys.remove(&effective_key);
-                        }
-                    }
                     let in_heatmap = match query.heatmap_year {
                         Some(y) => ac_year == y,
                         None => ac_day >= rolling_heatmap_start && ac_day <= today_day,
@@ -1026,6 +1053,18 @@ pub fn query_submissions_with_resolver(
     query: &SubmissionsQuery,
     resolver: &DifficultyResolver,
 ) -> Result<SubmissionsPage> {
+    query_submissions_with_index(db, workspace, None, query, resolver)
+}
+
+/// Queries synced submissions, reusing an in-memory [`WorkspaceIndex`] when provided
+/// to avoid per-problem `problem.toml` filesystem scans.
+pub fn query_submissions_with_index(
+    db: &SyncDb,
+    workspace: Option<&Workspace>,
+    index: Option<&WorkspaceIndex>,
+    query: &SubmissionsQuery,
+    resolver: &DifficultyResolver,
+) -> Result<SubmissionsPage> {
     let platform_filter = query
         .platform
         .as_deref()
@@ -1149,7 +1188,7 @@ pub fn query_submissions_with_resolver(
             .collect();
 
         if push_pagination_to_sql {
-            enrich_submission_rows(&mut rows, workspace, None, resolver)?;
+            enrich_submission_rows(&mut rows, workspace, index, None, resolver)?;
             return Ok(SubmissionsPage {
                 total: sql_total,
                 offset,
@@ -1159,7 +1198,7 @@ pub fn query_submissions_with_resolver(
         }
 
         if needs_enrichment_before_filter {
-            enrich_submission_rows(&mut rows, workspace, None, resolver)?;
+            enrich_submission_rows(&mut rows, workspace, index, None, resolver)?;
         }
 
         let filtered: Vec<SubmissionViewRow> = rows
@@ -1181,7 +1220,7 @@ pub fn query_submissions_with_resolver(
             filtered.into_iter().skip(offset).take(limit).collect();
 
         if !needs_enrichment_before_filter {
-            enrich_submission_rows(&mut page_items, workspace, None, resolver)?;
+            enrich_submission_rows(&mut page_items, workspace, index, None, resolver)?;
         }
 
         return Ok(SubmissionsPage {
@@ -1193,65 +1232,84 @@ pub fn query_submissions_with_resolver(
     }
 
     // Per-problem deduplicated mode (`query.by_problem == true`):
-    // Do not push `verdict`, `limit`, or `offset` into SQLite because per-problem aggregation
-    // sets `verdict` to `"AC"` whenever any submission for the problem is AC.
-    let (submissions, _) = db.query_submissions_page(
+    // Aggregate OJ submissions directly in SQLite per `(LOWER(TRIM(platform)), LOWER(TRIM(problem_key)))`.
+    let manual_logs = if let Some(ws) = workspace {
+        ws.read_training_logs_arc()?
+    } else {
+        Arc::new(Vec::new())
+    };
+
+    let push_by_problem_to_sql = manual_logs.is_empty()
+        && !query.unsolved_only
+        && verdict_filter.is_none()
+        && tag_filter.is_none()
+        && !needs_enrichment_before_filter;
+
+    let (agg_rows, sql_total) = db.query_submissions_by_problem_page(
         platform_filter.as_deref(),
         problem_key_filter.as_deref(),
-        None,
-        None,
-        None,
+        push_by_problem_to_sql.then_some(limit),
+        push_by_problem_to_sql.then_some(offset),
     )?;
     let summaries = db.list_summaries()?;
     let mut solved_set = build_summary_solved_set(&summaries);
-    for sub in &submissions {
-        if is_ac_verdict(&sub.verdict) {
+    for agg in &agg_rows {
+        if agg.any_ac {
             solved_set.insert((
-                sub.platform.trim().to_ascii_lowercase(),
-                sub.problem_key.trim().to_ascii_lowercase(),
+                agg.platform.trim().to_ascii_lowercase(),
+                agg.problem_key.trim().to_ascii_lowercase(),
             ));
         }
     }
 
-    let manual_logs = if let Some(ws) = workspace {
-        ws.read_training_logs_arc()?
-    } else {
-        std::sync::Arc::from([])
-    };
+    if push_by_problem_to_sql {
+        let mut rows: Vec<SubmissionViewRow> = agg_rows
+            .into_iter()
+            .map(|agg| aggregated_to_view_row(agg, &solved_set))
+            .collect();
+        enrich_submission_rows(&mut rows, workspace, index, None, resolver)?;
+        return Ok(SubmissionsPage {
+            total: sql_total,
+            offset,
+            limit,
+            items: rows,
+        });
+    }
 
-    let mut rows = aggregate_submissions_by_problem(&submissions, &solved_set);
-    let mut loaded_maps = None;
-
-    if !manual_logs.is_empty() {
-        let mut oj_known_keys: HashSet<(String, String)> = solved_set.clone();
-        let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
-        for sub in &submissions {
-            let pk = (
-                sub.platform.trim().to_ascii_lowercase(),
-                sub.problem_key.trim().to_ascii_lowercase(),
-            );
-            oj_known_keys.insert(pk.clone());
-            if let Some(ref url) = sub.problem_url {
-                let norm = normalize_url(url);
-                if !norm.is_empty() {
-                    oj_url_to_key.entry(norm).or_insert_with(|| pk.clone());
-                }
+    let mut oj_known_keys: HashSet<(String, String)> = solved_set.clone();
+    let mut oj_url_to_key: HashMap<String, (String, String)> = HashMap::new();
+    let mut rows: Vec<SubmissionViewRow> = Vec::with_capacity(agg_rows.len());
+    for agg in agg_rows {
+        let pk = (
+            agg.platform.trim().to_ascii_lowercase(),
+            agg.problem_key.trim().to_ascii_lowercase(),
+        );
+        oj_known_keys.insert(pk.clone());
+        if let Some(ref url) = agg.problem_url {
+            let norm = normalize_url(url);
+            if !norm.is_empty() {
+                oj_url_to_key.entry(norm).or_insert_with(|| pk.clone());
             }
         }
+        rows.push(aggregated_to_view_row(agg, &solved_set));
+    }
+    let mut loaded_maps: Option<WorkspaceProblemMaps> = None;
 
-        let (problems_by_id, source_map) = if let Some(ws) = workspace {
-            load_workspace_problem_maps(ws)?
+    if !manual_logs.is_empty() {
+        let maps = if let Some(ws) = workspace {
+            WorkspaceProblemMaps::load(ws, index)?
         } else {
-            (HashMap::new(), HashMap::new())
+            WorkspaceProblemMaps::default()
         };
-        let resolved_manual = resolve_manual_log_problems(
+        let resolved_manual = resolve_manual_log_problems_cached(
+            workspace,
             &manual_logs,
-            &problems_by_id,
-            &source_map,
+            &maps.problems_by_id,
+            &maps.source_map,
             &oj_known_keys,
             &oj_url_to_key,
         );
-        loaded_maps = Some((problems_by_id, source_map));
+        loaded_maps = Some(maps);
 
         let mut existing_idx: HashMap<(String, String), usize> = HashMap::new();
         for (i, row) in rows.iter().enumerate() {
@@ -1342,7 +1400,7 @@ pub fn query_submissions_with_resolver(
     }
 
     if needs_enrichment_before_filter {
-        enrich_submission_rows(&mut rows, workspace, loaded_maps.take(), resolver)?;
+        enrich_submission_rows(&mut rows, workspace, index, loaded_maps.take(), resolver)?;
     }
 
     let filtered: Vec<SubmissionViewRow> = rows
@@ -1364,7 +1422,7 @@ pub fn query_submissions_with_resolver(
         filtered.into_iter().skip(offset).take(limit).collect();
 
     if !needs_enrichment_before_filter {
-        enrich_submission_rows(&mut page_items, workspace, loaded_maps, resolver)?;
+        enrich_submission_rows(&mut page_items, workspace, index, loaded_maps, resolver)?;
     }
 
     Ok(SubmissionsPage {
@@ -1375,27 +1433,67 @@ pub fn query_submissions_with_resolver(
     })
 }
 
-#[allow(clippy::type_complexity)]
+fn aggregated_to_view_row(
+    agg: AggregatedProblemSubmission,
+    solved_set: &HashSet<(String, String)>,
+) -> SubmissionViewRow {
+    let key = (
+        agg.platform.trim().to_ascii_lowercase(),
+        agg.problem_key.trim().to_ascii_lowercase(),
+    );
+    let solved = agg.any_ac || solved_set.contains(&key);
+    let verdict = if solved {
+        "AC".to_string()
+    } else {
+        agg.verdict
+    };
+    SubmissionViewRow {
+        platform: agg.platform,
+        submission_id: agg.submission_id,
+        handle: agg.handle,
+        contest_id: agg.contest_id,
+        problem_index: agg.problem_index,
+        problem_key: agg.problem_key,
+        display_key: String::new(),
+        problem_title: agg.problem_title,
+        problem_url: agg.problem_url,
+        raw_rating: agg.raw_rating,
+        normalized_rating: agg.normalized_rating,
+        difficulty: None,
+        difficulty_label: None,
+        difficulty_label_en: None,
+        difficulty_color: None,
+        tags: agg.tags,
+        verdict,
+        language: agg.language,
+        submitted_at: agg.submitted_at,
+        attempt_count: agg.attempt_count,
+        solved,
+        library_problem_id: None,
+    }
+}
+
 fn enrich_submission_rows(
     rows: &mut [SubmissionViewRow],
     workspace: Option<&Workspace>,
-    loaded_maps: Option<(
-        HashMap<String, ProblemMeta>,
-        HashMap<(String, String), String>,
-    )>,
+    index: Option<&WorkspaceIndex>,
+    loaded_maps: Option<WorkspaceProblemMaps>,
     resolver: &DifficultyResolver,
 ) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
     let (source_map, book) = if let Some(ws) = workspace {
-        let (p_map, s_map) = match loaded_maps {
+        let maps = match loaded_maps {
             Some(maps) => maps,
-            None => load_workspace_problem_maps(ws)?,
+            None => WorkspaceProblemMaps::load(ws, index)?,
         };
-        let book = DifficultyBook::new(ws.read_training_difficulties()?)
-            .with_library(p_map.iter().map(|(id, m)| (id.as_str(), m)));
-        (s_map, book)
+        let book = DifficultyBook::new(ws.read_training_difficulties()?).with_library_entries(
+            maps.problems_by_id
+                .iter()
+                .map(|(id, m)| (id.as_str(), m.difficulty, m.sources.as_slice())),
+        );
+        (maps.source_map, book)
     } else {
         (HashMap::new(), DifficultyBook::default())
     };
@@ -1614,6 +1712,88 @@ impl PracticeSyncSnapshot {
     }
 }
 
+/// Result of a single-pass scan over `training/logs.jsonl` for 训练 → 做题,
+/// combining board activity / clear indexes and resolved non-VP practice items while
+/// parsing each RFC 3339 timestamp once.
+#[derive(Debug, Default)]
+pub struct PracticeLogsPass {
+    pub items: Vec<PracticeLogItem>,
+    pub board_activity: HashMap<String, i64>,
+    pub latest_board_event: HashMap<String, (TrainingLogStatus, Option<i64>)>,
+    pub cleared_at: HashMap<(String, String), i64>,
+}
+
+/// Builds both the VP/board log index and non-VP [`PracticeLogItem`] list in a single
+/// pass over `logs`, reusing preloaded [`WorkspaceProblemMaps`] and [`PracticeSyncSnapshot`].
+pub fn build_practice_logs_single_pass(
+    snapshot: &PracticeSyncSnapshot,
+    maps: &WorkspaceProblemMaps,
+    logs: &[TrainingLogEntry],
+) -> PracticeLogsPass {
+    let mut board_activity: HashMap<String, i64> = HashMap::new();
+    let mut latest_board_event: HashMap<String, (TrainingLogStatus, Option<i64>)> = HashMap::new();
+    let mut cleared_at: HashMap<(String, String), i64> = HashMap::new();
+    let mut resolved: HashMap<(String, String), ResolvedManualProblem> = HashMap::new();
+
+    for entry in logs {
+        let raw_ts = parse_rfc3339_to_unix_secs(&entry.at);
+        if let Some(ref src) = entry.source {
+            let plat = src.platform.trim().to_ascii_lowercase();
+            let id = src.id.trim().to_ascii_lowercase();
+            let clear_key = (plat.clone(), id.clone());
+            if entry.status == TrainingLogStatus::Clear {
+                cleared_at.insert(clear_key, raw_ts.unwrap_or(0));
+            } else {
+                cleared_at.remove(&clear_key);
+            }
+            if plat == BOARD_PLATFORM && !id.is_empty() {
+                latest_board_event.insert(id, (entry.status, raw_ts.filter(|&t| t > 0)));
+            }
+            if let Some((contest, _)) = src.board_parts()
+                && let Some(ts) = raw_ts
+            {
+                board_activity
+                    .entry(contest.to_owned())
+                    .and_modify(|prev| *prev = (*prev).max(ts))
+                    .or_insert(ts);
+            }
+        }
+
+        let Some(ctx) = resolve_manual_entry_context(
+            entry,
+            &maps.problems_by_id,
+            &maps.source_map,
+            &snapshot.oj_known_keys,
+            &snapshot.oj_url_to_key,
+            ManualTagMergeMode::Override,
+        ) else {
+            continue;
+        };
+        if ctx.canonical_key.0 == BOARD_PLATFORM {
+            continue;
+        }
+        let ts = raw_ts.unwrap_or(0);
+        let contest_group = entry.note.as_deref().and_then(parse_contest_group_note);
+        apply_resolved_manual_entry(&mut resolved, ctx, entry.status, ts, contest_group);
+    }
+
+    let items = resolved_map_to_practice_items(
+        resolved,
+        &snapshot.solved_set,
+        &snapshot.latest_ac_at,
+        &snapshot.latest_sub_at,
+        &snapshot.oj_known_keys,
+        &maps.source_map,
+    );
+
+    PracticeLogsPass {
+        items,
+        board_activity,
+        latest_board_event,
+        cleared_at,
+    }
+}
+
 /// Lists the non-VP problems currently in 做题 (latest event is not `clear`), newest first,
 /// reusing a preloaded [`PracticeSyncSnapshot`] and `logs` slice.
 pub fn practice_log_items_with_snapshot(
@@ -1624,7 +1804,7 @@ pub fn practice_log_items_with_snapshot(
     if logs.is_empty() {
         return Ok(Vec::new());
     }
-    let (problems_by_id, source_map) = load_workspace_problem_maps(workspace)?;
+    let maps = WorkspaceProblemMaps::load(workspace, None)?;
     Ok(build_practice_log_items(
         logs,
         &snapshot.solved_set,
@@ -1632,8 +1812,8 @@ pub fn practice_log_items_with_snapshot(
         &snapshot.latest_sub_at,
         &snapshot.oj_known_keys,
         &snapshot.oj_url_to_key,
-        &problems_by_id,
-        &source_map,
+        &maps.problems_by_id,
+        &maps.source_map,
     ))
 }
 
@@ -1644,7 +1824,7 @@ pub fn practice_log_items(db: &SyncDb, workspace: &Workspace) -> Result<Vec<Prac
     if logs.is_empty() {
         return Ok(Vec::new());
     }
-    let r = PracticeResolution::load(db, workspace)?;
+    let r = PracticeResolution::load(db, workspace, None)?;
     Ok(build_practice_log_items(
         &logs,
         &r.solved_set,
@@ -1665,7 +1845,7 @@ fn build_practice_log_items(
     latest_sub_at: &HashMap<(String, String), i64>,
     oj_known_keys: &HashSet<(String, String)>,
     oj_url_to_key: &HashMap<String, (String, String)>,
-    problems_by_id: &HashMap<String, ProblemMeta>,
+    problems_by_id: &HashMap<String, WorkspaceProblemInfo>,
     source_map: &HashMap<(String, String), String>,
 ) -> Vec<PracticeLogItem> {
     let resolved = resolve_manual_log_problems(
@@ -1675,7 +1855,24 @@ fn build_practice_log_items(
         oj_known_keys,
         oj_url_to_key,
     );
+    resolved_map_to_practice_items(
+        resolved,
+        solved_set,
+        latest_ac_at,
+        latest_sub_at,
+        oj_known_keys,
+        source_map,
+    )
+}
 
+fn resolved_map_to_practice_items(
+    resolved: HashMap<(String, String), ResolvedManualProblem>,
+    solved_set: &HashSet<(String, String)>,
+    latest_ac_at: &HashMap<(String, String), i64>,
+    latest_sub_at: &HashMap<(String, String), i64>,
+    oj_known_keys: &HashSet<(String, String)>,
+    source_map: &HashMap<(String, String), String>,
+) -> Vec<PracticeLogItem> {
     let mut items: Vec<PracticeLogItem> = resolved
         .into_values()
         .filter(|rec| rec.canonical_key.0 != BOARD_PLATFORM)
@@ -1740,12 +1937,12 @@ struct PracticeResolution {
     latest_sub_at: HashMap<(String, String), i64>,
     oj_known_keys: HashSet<(String, String)>,
     oj_url_to_key: HashMap<String, (String, String)>,
-    problems_by_id: HashMap<String, ProblemMeta>,
+    problems_by_id: HashMap<String, WorkspaceProblemInfo>,
     source_map: HashMap<(String, String), String>,
 }
 
 impl PracticeResolution {
-    fn load(db: &SyncDb, workspace: &Workspace) -> Result<Self> {
+    fn load(db: &SyncDb, workspace: &Workspace, index: Option<&WorkspaceIndex>) -> Result<Self> {
         let submissions = db.list_submissions(None)?;
         let summaries = db.list_summaries()?;
         let mut solved_set = build_summary_solved_set(&summaries);
@@ -1779,15 +1976,15 @@ impl PracticeResolution {
                 }
             }
         }
-        let (problems_by_id, source_map) = load_workspace_problem_maps(workspace)?;
+        let maps = WorkspaceProblemMaps::load(workspace, index)?;
         Ok(Self {
             solved_set,
             latest_ac_at,
             latest_sub_at,
             oj_known_keys,
             oj_url_to_key,
-            problems_by_id,
-            source_map,
+            problems_by_id: maps.problems_by_id,
+            source_map: maps.source_map,
         })
     }
 }
@@ -1805,7 +2002,7 @@ pub fn set_practice_status(
         return Err(xcpc_storage::Error::ReadOnly.into());
     }
     let logs = workspace.read_training_logs_arc()?;
-    let r = PracticeResolution::load(db, workspace)?;
+    let r = PracticeResolution::load(db, workspace, None)?;
     let key = key.trim();
     let latest = logs.iter().rev().find(|entry| {
         resolve_manual_entry_context(
@@ -2076,7 +2273,6 @@ fn build_summary_solved_set(summaries: &[crate::db::CachedSummary]) -> HashSet<(
     set
 }
 
-/// Aggregates raw submissions (assumed sorted newest-first) into one row per `(platform, problem_key)`.
 fn aggregate_submissions_by_problem(
     submissions: &[CachedSubmission],
     solved_set: &HashSet<(String, String)>,
@@ -2174,29 +2370,101 @@ fn aggregate_submissions_by_problem(
     out
 }
 
-#[allow(clippy::type_complexity)]
-fn load_workspace_problem_maps(
-    workspace: &Workspace,
-) -> Result<(
-    HashMap<String, ProblemMeta>,
-    HashMap<(String, String), String>,
-)> {
-    let mut problems_by_id = HashMap::new();
-    let mut source_map = HashMap::new();
-    for id in workspace.list_problems()? {
-        let Ok(meta) = workspace.load_problem_meta(&id) else {
-            continue;
-        };
-        for src in &meta.sources {
-            let p = src.platform.trim().to_ascii_lowercase();
-            let k = src.id.trim().to_ascii_lowercase();
-            if !p.is_empty() && !k.is_empty() {
-                source_map.entry((p, k)).or_insert_with(|| id.clone());
+/// Lightweight projection of a workspace problem's training-relevant metadata.
+#[derive(Debug, Clone)]
+pub struct WorkspaceProblemInfo {
+    pub title: String,
+    pub difficulty: Option<Difficulty>,
+    pub tags: Vec<String>,
+    pub sources: Vec<ProblemSource>,
+}
+
+/// Unified workspace problem lookup maps (`problem_id -> info` and `(platform, key) -> problem_id`),
+/// constructed directly from [`WorkspaceIndex`] when available or via a single fallback disk scan.
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceProblemMaps {
+    pub problems_by_id: HashMap<String, WorkspaceProblemInfo>,
+    pub source_map: HashMap<(String, String), String>,
+}
+
+impl WorkspaceProblemMaps {
+    /// Projects problem metadata directly from an in-memory [`WorkspaceIndex`] with zero disk I/O.
+    pub fn from_index(index: &WorkspaceIndex) -> Self {
+        let summaries = index.problems();
+        let mut problems_by_id = HashMap::with_capacity(summaries.len());
+        let mut source_map = HashMap::new();
+        for summary in summaries {
+            for src in &summary.sources {
+                let p = src.platform.trim().to_ascii_lowercase();
+                let k = src.id.trim().to_ascii_lowercase();
+                if !p.is_empty() && !k.is_empty() {
+                    source_map
+                        .entry((p, k))
+                        .or_insert_with(|| summary.id.clone());
+                }
             }
+            problems_by_id.insert(
+                summary.id.clone(),
+                WorkspaceProblemInfo {
+                    title: summary.title.clone(),
+                    difficulty: summary.difficulty,
+                    tags: summary.tags.clone(),
+                    sources: summary.sources.clone(),
+                },
+            );
         }
-        problems_by_id.insert(id, meta);
+        Self {
+            problems_by_id,
+            source_map,
+        }
     }
-    Ok((problems_by_id, source_map))
+
+    /// Loads problem metadata from `index` if provided, otherwise falls back to a single
+    /// workspace disk scan via `list_problems` + `load_problem_meta`.
+    pub fn load(workspace: &Workspace, index: Option<&WorkspaceIndex>) -> Result<Self> {
+        if let Some(idx) = index {
+            return Ok(Self::from_index(idx));
+        }
+        let ids = workspace.list_problems()?;
+        let mut problems_by_id = HashMap::with_capacity(ids.len());
+        let mut source_map = HashMap::new();
+        for id in ids {
+            let Ok(meta) = workspace.load_problem_meta(&id) else {
+                continue;
+            };
+            for src in &meta.sources {
+                let p = src.platform.trim().to_ascii_lowercase();
+                let k = src.id.trim().to_ascii_lowercase();
+                if !p.is_empty() && !k.is_empty() {
+                    source_map.entry((p, k)).or_insert_with(|| id.clone());
+                }
+            }
+            problems_by_id.insert(
+                id,
+                WorkspaceProblemInfo {
+                    title: meta.title,
+                    difficulty: meta.difficulty,
+                    tags: meta.tags,
+                    sources: meta.sources,
+                },
+            );
+        }
+        Ok(Self {
+            problems_by_id,
+            source_map,
+        })
+    }
+
+    /// Builds a [`DifficultyBook`] using `training/difficulty.toml` and this library snapshot.
+    pub fn difficulty_book(&self, workspace: &Workspace) -> Result<DifficultyBook> {
+        Ok(
+            DifficultyBook::new(workspace.read_training_difficulties()?).with_library_entries(
+                self.problems_by_id
+                    .iter()
+                    .map(|(id, m)| (id.as_str(), m.difficulty, m.sources.as_slice())),
+            ),
+        )
+    }
 }
 
 fn manual_status_verdict(status: TrainingLogStatus) -> &'static str {
@@ -2250,7 +2518,7 @@ struct ResolvedManualProblem {
 
 pub(crate) fn resolve_manual_entry_context(
     entry: &TrainingLogEntry,
-    problems_by_id: &HashMap<String, ProblemMeta>,
+    problems_by_id: &HashMap<String, WorkspaceProblemInfo>,
     source_map: &HashMap<(String, String), String>,
     oj_known_keys: &HashSet<(String, String)>,
     oj_url_to_key: &HashMap<String, (String, String)>,
@@ -2266,7 +2534,7 @@ pub(crate) fn resolve_manual_entry_context(
         .as_ref()
         .filter(|s| !s.platform.trim().is_empty() && !s.id.trim().is_empty());
 
-    let ws_prob: Option<(&String, &ProblemMeta)> = entry_pid
+    let ws_prob: Option<(&String, &WorkspaceProblemInfo)> = entry_pid
         .and_then(|pid| problems_by_id.get_key_value(pid))
         .or_else(|| {
             entry_src.and_then(|src| {
@@ -2411,9 +2679,315 @@ pub(crate) fn resolve_manual_entry_context(
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct RawLogIdentity {
+    problem_id: Option<String>,
+    source: Option<(String, String)>,
+    url: Option<String>,
+    title: Option<String>,
+}
+
+/// Compact pre-aggregated manual log rollup cached on [`Workspace`] keyed by `FileStamp`.
+///
+/// Parses each RFC 3339 timestamp and contest-group note once per file modification and
+/// collapses repeated status updates sharing the exact same raw identity into one group.
+struct CachedManualLogRollup {
+    groups: Vec<RawLogGroup>,
+}
+
+struct RawLogGroup {
+    representative: TrainingLogEntry,
+    contest_group: Option<(String, String, String)>,
+    latest_status: TrainingLogStatus,
+    latest_at: i64,
+    added_at: Option<i64>,
+    effective_ac_at: Option<i64>,
+    attempt_count: u64,
+}
+
+fn raw_log_identity(entry: &TrainingLogEntry) -> Option<RawLogIdentity> {
+    let problem_id = entry
+        .problem_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let source = entry
+        .source
+        .as_ref()
+        .filter(|s| !s.platform.trim().is_empty() && !s.id.trim().is_empty())
+        .map(|s| {
+            (
+                s.platform.trim().to_ascii_lowercase(),
+                s.id.trim().to_ascii_lowercase(),
+            )
+        });
+    let url = if problem_id.is_none() && source.is_none() {
+        entry
+            .url
+            .as_deref()
+            .map(normalize_url)
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    let title = if problem_id.is_none() && source.is_none() && url.is_none() {
+        entry
+            .title
+            .as_deref()
+            .map(|t| t.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    if problem_id.is_none() && source.is_none() && url.is_none() && title.is_none() {
+        return None;
+    }
+    Some(RawLogIdentity {
+        problem_id,
+        source,
+        url,
+        title,
+    })
+}
+
+fn build_manual_log_rollup(logs: &[TrainingLogEntry]) -> CachedManualLogRollup {
+    let mut index_by_id: HashMap<RawLogIdentity, usize> = HashMap::new();
+    let mut groups: Vec<RawLogGroup> = Vec::new();
+
+    for entry in logs {
+        let Some(raw_id) = raw_log_identity(entry) else {
+            continue;
+        };
+        let ts = parse_rfc3339_to_unix_secs(&entry.at).unwrap_or(0);
+        let contest_group = entry.note.as_deref().and_then(parse_contest_group_note);
+        let is_ac = entry.status == TrainingLogStatus::Ac;
+
+        if let Some(&idx) = index_by_id.get(&raw_id) {
+            let grp = &mut groups[idx];
+            if entry
+                .title
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty())
+            {
+                grp.representative.title = entry.title.clone();
+            }
+            if entry
+                .url
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty())
+            {
+                grp.representative.url = entry.url.clone();
+            }
+            if entry.difficulty.is_some() {
+                grp.representative.difficulty = entry.difficulty;
+            }
+            if !entry.tags.is_empty() {
+                grp.representative.tags = entry.tags.clone();
+            }
+            if grp
+                .representative
+                .platform
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(|p| p.is_empty() || p.eq_ignore_ascii_case("local"))
+                && entry
+                    .platform
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|p| !p.is_empty() && !p.eq_ignore_ascii_case("local"))
+            {
+                grp.representative.platform = entry.platform.clone();
+            }
+            if contest_group.is_some() {
+                grp.contest_group = contest_group;
+            }
+            grp.latest_status = entry.status;
+            grp.latest_at = ts;
+            if entry.status == TrainingLogStatus::Clear {
+                grp.effective_ac_at = None;
+                grp.added_at = None;
+                grp.contest_group = None;
+            } else {
+                grp.added_at.get_or_insert(ts);
+                grp.attempt_count += 1;
+                grp.effective_ac_at = is_ac.then_some(ts);
+            }
+        } else {
+            let idx = groups.len();
+            index_by_id.insert(raw_id, idx);
+            let mut grp = RawLogGroup {
+                representative: entry.clone(),
+                contest_group: if entry.status == TrainingLogStatus::Clear {
+                    None
+                } else {
+                    contest_group
+                },
+                latest_status: entry.status,
+                latest_at: ts,
+                added_at: None,
+                effective_ac_at: None,
+                attempt_count: 0,
+            };
+            if entry.status != TrainingLogStatus::Clear {
+                grp.added_at = Some(ts);
+                grp.attempt_count = 1;
+                grp.effective_ac_at = is_ac.then_some(ts);
+            }
+            groups.push(grp);
+        }
+    }
+
+    CachedManualLogRollup { groups }
+}
+
+fn resolve_manual_log_problems_cached(
+    workspace: Option<&Workspace>,
+    logs: &[TrainingLogEntry],
+    problems_by_id: &HashMap<String, WorkspaceProblemInfo>,
+    source_map: &HashMap<(String, String), String>,
+    oj_known_keys: &HashSet<(String, String)>,
+    oj_url_to_key: &HashMap<String, (String, String)>,
+) -> HashMap<(String, String), ResolvedManualProblem> {
+    let Some(ws) = workspace else {
+        return resolve_manual_log_problems(
+            logs,
+            problems_by_id,
+            source_map,
+            oj_known_keys,
+            oj_url_to_key,
+        );
+    };
+    let Ok(rollup) = ws.cached_training_log_rollup(build_manual_log_rollup) else {
+        return resolve_manual_log_problems(
+            logs,
+            problems_by_id,
+            source_map,
+            oj_known_keys,
+            oj_url_to_key,
+        );
+    };
+
+    let mut map: HashMap<(String, String), ResolvedManualProblem> =
+        HashMap::with_capacity(rollup.groups.len());
+    for grp in &rollup.groups {
+        let Some(ctx) = resolve_manual_entry_context(
+            &grp.representative,
+            problems_by_id,
+            source_map,
+            oj_known_keys,
+            oj_url_to_key,
+            ManualTagMergeMode::Override,
+        ) else {
+            continue;
+        };
+        if map.contains_key(&ctx.canonical_key) {
+            // Two distinct raw identities mapped to the same canonical key (e.g. a `problem_id`
+            // log and a `source` log for the same library problem). Fall back to exact replay
+            // so chronological `Clear` / field-override interleaving is 100% preserved.
+            return resolve_manual_log_problems(
+                logs,
+                problems_by_id,
+                source_map,
+                oj_known_keys,
+                oj_url_to_key,
+            );
+        }
+        map.insert(
+            ctx.canonical_key.clone(),
+            ResolvedManualProblem {
+                canonical_key: ctx.canonical_key,
+                problem_id: ctx.problem_id,
+                display_platform: ctx.display_platform,
+                display_key: ctx.display_key,
+                title: ctx.title,
+                url: ctx.url,
+                difficulty: ctx.difficulty,
+                tags: ctx.tags,
+                contest_group: grp.contest_group.clone(),
+                latest_status: grp.latest_status,
+                latest_at: grp.latest_at,
+                added_at: grp.added_at,
+                effective_ac_at: grp.effective_ac_at,
+                attempt_count: grp.attempt_count,
+            },
+        );
+    }
+    map
+}
+
+fn apply_resolved_manual_entry(
+    map: &mut HashMap<(String, String), ResolvedManualProblem>,
+    ctx: ManualEntryContext,
+    status: TrainingLogStatus,
+    ts: i64,
+    contest_group: Option<(String, String, String)>,
+) {
+    let is_ac = status == TrainingLogStatus::Ac;
+    let rec = map
+        .entry(ctx.canonical_key.clone())
+        .or_insert_with(|| ResolvedManualProblem {
+            canonical_key: ctx.canonical_key,
+            problem_id: ctx.problem_id.clone(),
+            display_platform: ctx.display_platform.clone(),
+            display_key: ctx.display_key.clone(),
+            title: ctx.title.clone(),
+            url: ctx.url.clone(),
+            difficulty: ctx.difficulty,
+            tags: ctx.tags.clone(),
+            contest_group: contest_group.clone(),
+            latest_status: status,
+            latest_at: ts,
+            added_at: None,
+            effective_ac_at: None,
+            attempt_count: 0,
+        });
+
+    if rec.problem_id.is_none() && ctx.problem_id.is_some() {
+        rec.problem_id = ctx.problem_id;
+    }
+    if ctx.title.is_some() {
+        rec.title = ctx.title;
+    }
+    if ctx.url.is_some() {
+        rec.url = ctx.url;
+    }
+    if ctx.difficulty.is_some() {
+        rec.difficulty = ctx.difficulty;
+    }
+    if !ctx.tags.is_empty() {
+        rec.tags = ctx.tags;
+    }
+    if contest_group.is_some() {
+        rec.contest_group = contest_group;
+    }
+    if rec.display_platform == "local" && ctx.display_platform != "local" {
+        rec.display_platform = ctx.display_platform;
+    }
+
+    rec.latest_status = status;
+    rec.latest_at = ts;
+
+    if status == TrainingLogStatus::Clear {
+        rec.effective_ac_at = None;
+        rec.added_at = None;
+        rec.contest_group = None;
+    } else {
+        rec.added_at.get_or_insert(ts);
+        rec.attempt_count += 1;
+        if is_ac {
+            rec.effective_ac_at = Some(ts);
+        } else {
+            rec.effective_ac_at = None;
+        }
+    }
+}
+
 fn resolve_manual_log_problems(
     logs: &[TrainingLogEntry],
-    problems_by_id: &HashMap<String, ProblemMeta>,
+    problems_by_id: &HashMap<String, WorkspaceProblemInfo>,
     source_map: &HashMap<(String, String), String>,
     oj_known_keys: &HashSet<(String, String)>,
     oj_url_to_key: &HashMap<String, (String, String)>,
@@ -2432,66 +3006,8 @@ fn resolve_manual_log_problems(
             continue;
         };
         let ts = parse_rfc3339_to_unix_secs(&entry.at).unwrap_or(0);
-        let is_ac = entry.status == TrainingLogStatus::Ac;
         let contest_group = entry.note.as_deref().and_then(parse_contest_group_note);
-
-        let rec = map
-            .entry(ctx.canonical_key.clone())
-            .or_insert_with(|| ResolvedManualProblem {
-                canonical_key: ctx.canonical_key,
-                problem_id: ctx.problem_id.clone(),
-                display_platform: ctx.display_platform.clone(),
-                display_key: ctx.display_key.clone(),
-                title: ctx.title.clone(),
-                url: ctx.url.clone(),
-                difficulty: ctx.difficulty,
-                tags: ctx.tags.clone(),
-                contest_group: contest_group.clone(),
-                latest_status: entry.status,
-                latest_at: ts,
-                added_at: None,
-                effective_ac_at: None,
-                attempt_count: 0,
-            });
-
-        if rec.problem_id.is_none() && ctx.problem_id.is_some() {
-            rec.problem_id = ctx.problem_id;
-        }
-        if ctx.title.is_some() {
-            rec.title = ctx.title;
-        }
-        if ctx.url.is_some() {
-            rec.url = ctx.url;
-        }
-        if ctx.difficulty.is_some() {
-            rec.difficulty = ctx.difficulty;
-        }
-        if !ctx.tags.is_empty() {
-            rec.tags = ctx.tags;
-        }
-        if contest_group.is_some() {
-            rec.contest_group = contest_group;
-        }
-        if rec.display_platform == "local" && ctx.display_platform != "local" {
-            rec.display_platform = ctx.display_platform;
-        }
-
-        rec.latest_status = entry.status;
-        rec.latest_at = ts;
-
-        if entry.status == TrainingLogStatus::Clear {
-            rec.effective_ac_at = None;
-            rec.added_at = None;
-            rec.contest_group = None;
-        } else {
-            rec.added_at.get_or_insert(ts);
-            rec.attempt_count += 1;
-            if is_ac {
-                rec.effective_ac_at = Some(ts);
-            } else {
-                rec.effective_ac_at = None;
-            }
-        }
+        apply_resolved_manual_entry(&mut map, ctx, entry.status, ts, contest_group);
     }
 
     map
@@ -2510,8 +3026,8 @@ fn lookup_library_problem_id(
 #[derive(Default)]
 struct WorkspaceTrainingInfo {
     source_map: HashMap<(String, String), String>,
-    problems_by_id: HashMap<String, ProblemMeta>,
-    logs: std::sync::Arc<[TrainingLogEntry]>,
+    problems_by_id: HashMap<String, WorkspaceProblemInfo>,
+    logs: Arc<Vec<TrainingLogEntry>>,
     board_bindings: HashMap<(String, String), (String, String)>,
     backlog: Vec<WorkspaceBacklogItem>,
     todo_count: u64,
@@ -2521,26 +3037,11 @@ struct WorkspaceTrainingInfo {
 fn collect_workspace_training_info(
     db: &SyncDb,
     workspace: &Workspace,
+    index: Option<&WorkspaceIndex>,
 ) -> Result<WorkspaceTrainingInfo> {
-    let ids = workspace.list_problems()?;
-    let mut problems: Vec<(String, ProblemMeta)> = Vec::with_capacity(ids.len());
-    let mut source_map: HashMap<(String, String), String> = HashMap::new();
-
-    for id in ids {
-        let Ok(meta) = workspace.load_problem_meta(&id) else {
-            continue;
-        };
-        for src in &meta.sources {
-            let p = src.platform.trim().to_ascii_lowercase();
-            let k = src.id.trim().to_ascii_lowercase();
-            if !p.is_empty() && !k.is_empty() {
-                source_map.entry((p, k)).or_insert_with(|| id.clone());
-            }
-        }
-        problems.push((id, meta));
-    }
-
-    let lookup_items: Vec<(&str, &[ProblemSource])> = problems
+    let maps = WorkspaceProblemMaps::load(workspace, index)?;
+    let lookup_items: Vec<(&str, &[ProblemSource])> = maps
+        .problems_by_id
         .iter()
         .map(|(id, meta)| (id.as_str(), meta.sources.as_slice()))
         .collect();
@@ -2565,7 +3066,7 @@ fn collect_workspace_training_info(
     }
     let derived = Workspace::derive_problem_training_statuses(
         &logs,
-        problems.iter().map(|(id, meta)| {
+        maps.problems_by_id.iter().map(|(id, meta)| {
             (
                 id.as_str(),
                 meta.sources.as_slice(),
@@ -2578,9 +3079,8 @@ fn collect_workspace_training_info(
     let mut todo_count = 0u64;
     let mut attempted_count = 0u64;
 
-    let mut problems_by_id: HashMap<String, ProblemMeta> = HashMap::with_capacity(problems.len());
-    for (id, meta) in problems {
-        let status = derived.get(&id).copied().unwrap_or_default();
+    for (id, meta) in &maps.problems_by_id {
+        let status = derived.get(id).copied().unwrap_or_default();
         match status {
             TrainingStatus::Todo => {
                 todo_count += 1;
@@ -2606,7 +3106,6 @@ fn collect_workspace_training_info(
             }
             TrainingStatus::None | TrainingStatus::Ac => {}
         }
-        problems_by_id.insert(id, meta);
     }
 
     backlog.sort_by(|a, b| {
@@ -2621,8 +3120,8 @@ fn collect_workspace_training_info(
     });
 
     Ok(WorkspaceTrainingInfo {
-        source_map,
-        problems_by_id,
+        source_map: maps.source_map,
+        problems_by_id: maps.problems_by_id,
         logs,
         board_bindings,
         backlog,

@@ -40,6 +40,7 @@ impl State {
     }
 
     pub fn refresh_plugin_watcher(&self) {
+        self.invalidate_difficulty_resolver();
         if let Ok(slot) = self.services.plugin_watcher.lock()
             && let Some(ref w) = *slot
         {
@@ -51,6 +52,70 @@ impl State {
         if let Ok(mut slot) = self.services.plugin_watcher.lock() {
             drop(slot.take());
         }
+    }
+
+    /// Snapshots the open workspace and its in-memory [`WorkspaceIndex`] in O(1) without
+    /// holding `session.core` across disk or SQLite I/O.
+    pub(crate) fn workspace_and_index(&self) -> (Option<Workspace>, Option<Arc<WorkspaceIndex>>) {
+        let core = self.session.core.lock().unwrap();
+        match core.workspace.clone() {
+            Some(ws) => (Some(ws), Some(Arc::clone(&core.index))),
+            None => (None, None),
+        }
+    }
+
+    /// Returns a cached plugin-derived [`xcpc_sync::DifficultyResolver`] for `dir`, building it
+    /// once and reusing it until invalidated by plugin reloads or mutations.
+    pub(crate) fn difficulty_resolver(&self, dir: &Path) -> Arc<xcpc_sync::DifficultyResolver> {
+        if let Ok(guard) = self.services.difficulty_resolver.lock()
+            && let Some((cached_dir, resolver)) = guard.as_ref()
+            && cached_dir == dir
+        {
+            return Arc::clone(resolver);
+        }
+        let resolver = Arc::new(xcpc_sync::DifficultyResolver::from_data_dir(dir));
+        if let Ok(mut guard) = self.services.difficulty_resolver.lock() {
+            *guard = Some((dir.to_path_buf(), Arc::clone(&resolver)));
+        }
+        resolver
+    }
+
+    /// Invalidates the cached [`xcpc_sync::DifficultyResolver`] after plugin reload/install/uninstall.
+    pub(crate) fn invalidate_difficulty_resolver(&self) {
+        if let Ok(mut guard) = self.services.difficulty_resolver.lock() {
+            *guard = None;
+        }
+    }
+
+    /// Checks out a reusable [`xcpc_sync::SyncDb`] handle for `dir` without holding the pool
+    /// mutex across SQLite queries. Concurrent callers open a fresh WAL connection cleanly.
+    pub(crate) fn with_sync_db<T, E>(
+        &self,
+        dir: &Path,
+        map_open_err: impl FnOnce(xcpc_sync::SyncError) -> E,
+        f: impl FnOnce(&xcpc_sync::SyncDb) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let pooled = self.services.sync_db_pool.lock().ok().and_then(|mut slot| {
+            if slot
+                .as_ref()
+                .is_some_and(|(cached_dir, _)| cached_dir == dir)
+            {
+                slot.take().map(|(_, db)| db)
+            } else {
+                None
+            }
+        });
+        let db = match pooled {
+            Some(db) => db,
+            None => xcpc_sync::SyncDb::open(dir).map_err(map_open_err)?,
+        };
+        let res = f(&db);
+        if let Ok(mut slot) = self.services.sync_db_pool.lock()
+            && slot.is_none()
+        {
+            *slot = Some((dir.to_path_buf(), db));
+        }
+        res
     }
 
     pub fn workspace_root(&self) -> Option<PathBuf> {
@@ -132,7 +197,7 @@ impl State {
             } else {
                 core.prefs.mark_workspace_closed();
                 core.prefs.persist(self.data_dir.as_deref());
-                core.index = WorkspaceIndex::default();
+                core.index = Arc::new(WorkspaceIndex::default());
                 core.workspace = None;
                 core.workspace_profile_active = false;
                 core.last_workspace_missing = false;
@@ -172,7 +237,7 @@ impl State {
             return None;
         }
 
-        let (tracked_ws, new_watcher, new_session_rx) = match ws.watch() {
+        let (tracked_ws, new_watcher, new_session_rx) = match ws.watch_deferred() {
             Ok((tracked, watcher, rx)) => (tracked, Some(watcher), Some(rx)),
             Err(_) => (ws, None, None),
         };
@@ -218,7 +283,7 @@ impl State {
                 });
                 core.prefs.remember_workspace(&root);
                 core.prefs.persist(self.data_dir.as_deref());
-                core.index = new_index;
+                core.index = Arc::new(new_index);
                 let installed_ws = tracked_ws.clone();
                 core.workspace = Some(tracked_ws);
                 core.last_workspace_missing = false;
@@ -276,7 +341,7 @@ impl State {
                     };
                 };
                 for p in &paths {
-                    let _ = core.index.refresh_path(&ws, p);
+                    let _ = core.index_mut().refresh_path(&ws, p);
                 }
                 WatchEventJs {
                     kind: "changed".into(),
@@ -323,7 +388,7 @@ impl State {
                             .as_ref()
                             .is_some_and(|cur| cur.root() == ws.root())
                     {
-                        core.index = idx;
+                        core.index = Arc::new(idx);
                     }
                 }
                 WatchEventJs {
@@ -460,7 +525,7 @@ impl State {
             Ok(hash) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_path(&ws, &path);
+                    let _ = core.index_mut().refresh_path(&ws, &path);
                 }
                 // Avoid redundant recompile when `save()` flushes the exact Markdown text
                 // that is already compiled in `snapshot`/`cached`.

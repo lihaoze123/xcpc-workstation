@@ -165,6 +165,27 @@ pub struct CachedSubmission {
     pub submitted_at: i64,
 }
 
+/// One per-problem aggregated row computed in SQLite over `oj_submissions`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AggregatedProblemSubmission {
+    pub platform: String,
+    pub submission_id: String,
+    pub handle: String,
+    pub contest_id: Option<String>,
+    pub problem_index: Option<String>,
+    pub problem_key: String,
+    pub problem_title: Option<String>,
+    pub problem_url: Option<String>,
+    pub raw_rating: Option<i64>,
+    pub normalized_rating: Option<i64>,
+    pub tags: Vec<String>,
+    pub verdict: String,
+    pub language: Option<String>,
+    pub submitted_at: i64,
+    pub attempt_count: u64,
+    pub any_ac: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachedContest {
     pub platform: String,
@@ -1262,6 +1283,167 @@ impl SyncDb {
             let total = out.len();
             Ok((out, total))
         }
+    }
+
+    /// Aggregates `oj_submissions` per `(LOWER(TRIM(platform)), LOWER(TRIM(problem_key)))`
+    /// directly in SQLite, computing latest submission metadata, `attempt_count`, and
+    /// `any_ac` without deserializing `tags_json` for non-representative rows.
+    ///
+    /// Rows are ordered by `submitted_at DESC, platform ASC, problem_key ASC`.
+    /// When `limit` or `offset` is `Some`, SQLite applies `LIMIT`/`OFFSET` directly and
+    /// returns the total count of distinct problems matching the filters.
+    pub fn query_submissions_by_problem_page(
+        &self,
+        platform: Option<&str>,
+        problem_key: Option<&str>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<(Vec<AggregatedProblemSubmission>, usize)> {
+        let (where_clause, filter_params) =
+            build_submissions_where_clause(platform, problem_key, None);
+        let paginated = limit.is_some() || offset.is_some();
+
+        let total_opt = if paginated {
+            let count_sql = format!(
+                "SELECT COUNT(*) FROM (
+                    SELECT 1
+                    FROM oj_submissions{where_clause}
+                    GROUP BY LOWER(TRIM(platform)), LOWER(TRIM(problem_key))
+                 )"
+            );
+            let total_i64: i64 =
+                self.conn
+                    .query_row(&count_sql, params_from_iter(filter_params.iter()), |row| {
+                        row.get(0)
+                    })?;
+            let total = total_i64.max(0) as usize;
+            let eff_offset = offset.unwrap_or(0);
+            if total == 0 || limit == Some(0) || eff_offset >= total {
+                return Ok((Vec::new(), total));
+            }
+            Some(total)
+        } else {
+            None
+        };
+
+        let mut params = filter_params;
+        let mut pagination_clause = String::new();
+        if let Some(lim) = limit {
+            params.push(Value::Integer(lim.min(i64::MAX as usize) as i64));
+            pagination_clause.push_str(&format!(" LIMIT ?{}", params.len()));
+            if let Some(off) = offset.filter(|&v| v > 0) {
+                params.push(Value::Integer(off.min(i64::MAX as usize) as i64));
+                pagination_clause.push_str(&format!(" OFFSET ?{}", params.len()));
+            }
+        } else if let Some(off) = offset.filter(|&v| v > 0) {
+            params.push(Value::Integer(off.min(i64::MAX as usize) as i64));
+            pagination_clause.push_str(&format!(" LIMIT -1 OFFSET ?{}", params.len()));
+        }
+
+        let select_sql = format!(
+            "WITH filtered AS (
+                SELECT
+                    platform,
+                    submission_id,
+                    handle,
+                    contest_id,
+                    problem_index,
+                    problem_key,
+                    problem_title,
+                    problem_url,
+                    raw_rating,
+                    normalized_rating,
+                    tags_json,
+                    verdict,
+                    language,
+                    submitted_at,
+                    LOWER(TRIM(platform)) AS pk_p,
+                    LOWER(TRIM(problem_key)) AS pk_k
+                FROM oj_submissions{where_clause}
+            ),
+            ranked AS (
+                SELECT
+                    *,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY pk_p, pk_k
+                        ORDER BY submitted_at DESC, platform ASC, problem_key ASC, submission_id DESC
+                    ) AS rn
+                FROM filtered
+            ),
+            agg AS (
+                SELECT
+                    pk_p,
+                    pk_k,
+                    COUNT(*) AS attempt_count,
+                    MAX(CASE WHEN UPPER(TRIM(verdict)) IN ('AC', 'OK') THEN 1 ELSE 0 END) AS any_ac,
+                    MAX(problem_title) AS fb_title,
+                    MAX(problem_url) AS fb_url,
+                    MAX(raw_rating) AS fb_raw_rating,
+                    MAX(normalized_rating) AS fb_norm_rating,
+                    MAX(contest_id) AS fb_contest_id,
+                    MAX(problem_index) AS fb_problem_index,
+                    MAX(CASE WHEN tags_json IS NOT NULL AND tags_json != '' AND tags_json != '[]' THEN tags_json END) AS fb_tags_json
+                FROM filtered
+                GROUP BY pk_p, pk_k
+            )
+            SELECT
+                r.platform,
+                r.submission_id,
+                r.handle,
+                COALESCE(r.contest_id, a.fb_contest_id),
+                COALESCE(r.problem_index, a.fb_problem_index),
+                r.problem_key,
+                COALESCE(r.problem_title, a.fb_title),
+                COALESCE(r.problem_url, a.fb_url),
+                COALESCE(r.raw_rating, a.fb_raw_rating),
+                COALESCE(r.normalized_rating, a.fb_norm_rating),
+                CASE
+                    WHEN r.tags_json IS NOT NULL AND r.tags_json != '' AND r.tags_json != '[]'
+                    THEN r.tags_json
+                    ELSE COALESCE(a.fb_tags_json, '[]')
+                END,
+                r.verdict,
+                r.language,
+                r.submitted_at,
+                a.attempt_count,
+                a.any_ac
+            FROM ranked r
+            JOIN agg a ON r.pk_p = a.pk_p AND r.pk_k = a.pk_k
+            WHERE r.rn = 1
+            ORDER BY r.submitted_at DESC, r.platform ASC, r.problem_key ASC{pagination_clause}"
+        );
+
+        let mut stmt = self.conn.prepare(&select_sql)?;
+        let rows = stmt.query_map(params_from_iter(params.iter()), |row| {
+            let tags_json: String = row.get(10)?;
+            let tags = serde_json::from_str(&tags_json).unwrap_or_default();
+            let attempt_count: i64 = row.get(14)?;
+            let any_ac: i64 = row.get(15)?;
+            Ok(AggregatedProblemSubmission {
+                platform: row.get(0)?,
+                submission_id: row.get(1)?,
+                handle: row.get(2)?,
+                contest_id: row.get(3)?,
+                problem_index: row.get(4)?,
+                problem_key: row.get(5)?,
+                problem_title: row.get(6)?,
+                problem_url: row.get(7)?,
+                raw_rating: row.get(8)?,
+                normalized_rating: row.get(9)?,
+                tags,
+                verdict: row.get(11)?,
+                language: row.get(12)?,
+                submitted_at: row.get(13)?,
+                attempt_count: attempt_count.max(1) as u64,
+                any_ac: any_ac != 0,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        let total = total_opt.unwrap_or(out.len());
+        Ok((out, total))
     }
 
     /// Checks which `(platform, problem_key)` pairs have at least one AC/OK submission in
