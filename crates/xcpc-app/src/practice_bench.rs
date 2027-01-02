@@ -742,7 +742,19 @@ impl State {
         opts.define_local = resolved.define_local;
         opts.extra_flags = resolved.extra_flags;
         opts.cxx_override = self.cxx_override();
-        opts.snippets_dir = self.practice_include_dirs().into_iter().next();
+        if let Some(ws) = self.practice_ws() {
+            let _ =
+                xcpc_judge::sync_snippets_header_checked(&ws, opts.cxx_override.as_deref(), None);
+            let snippets = ws.root().join("snippets");
+            if snippets.is_dir()
+                || ws
+                    .root()
+                    .join(xcpc_storage::SNIPPETS_HEADER_REL_PATH)
+                    .is_file()
+            {
+                opts.snippets_dir = Some(snippets);
+            }
+        }
         let _ = xcpc_judge::setup_editor_configs(&opts);
     }
 
@@ -1985,14 +1997,15 @@ pub fn apply_3tier_practice_template(
     config.skeleton_default = resolved.content;
 }
 
-/// Collects deduplicated `#include` search directories, syncing `<workspace>/snippets/snippets.h`
-/// and appending `<workspace>/snippets` when a workspace is open.
+/// Collects deduplicated `#include` search directories, syncing
+/// `<workspace>/.xcpc/cache/snippets-header/snippets.h` and appending both
+/// `<workspace>/.xcpc/cache/snippets-header` and `<workspace>/snippets` when a workspace is open.
 pub fn collect_practice_include_dirs(
     user_dirs: &[PathBuf],
     ws: Option<&Workspace>,
     cxx_override: Option<&Path>,
 ) -> Vec<PathBuf> {
-    let mut dirs = Vec::with_capacity(user_dirs.len() + 1);
+    let mut dirs = Vec::with_capacity(user_dirs.len() + 2);
     let mut seen = std::collections::HashSet::new();
     for dir in user_dirs {
         if seen.insert(dir.clone()) {
@@ -2002,6 +2015,15 @@ pub fn collect_practice_include_dirs(
     if let Some(ws) = ws {
         // `#include "snippets.h"` needs the aggregate header up to date before compiling.
         let _ = xcpc_judge::sync_snippets_header_checked(ws, cxx_override, None);
+        let header_dir = ws.root().join(xcpc_storage::SNIPPETS_HEADER_DIR_REL_PATH);
+        if ws
+            .root()
+            .join(xcpc_storage::SNIPPETS_HEADER_REL_PATH)
+            .is_file()
+            && seen.insert(header_dir.clone())
+        {
+            dirs.push(header_dir);
+        }
         let snippets = ws.root().join("snippets");
         if snippets.is_dir() && seen.insert(snippets.clone()) {
             dirs.push(snippets);

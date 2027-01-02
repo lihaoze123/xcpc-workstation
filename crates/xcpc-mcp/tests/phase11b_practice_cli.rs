@@ -685,7 +685,8 @@ fn run_in_workspace_brings_snippets_header_up_to_date_and_bundles_used_snippets(
 
     let (code, v, err) = run_xcpc_json(&dir, &data_dir, &cache_dir, &["-w", w, "run", "--bundle"]);
     assert_eq!(code, Some(0), "{v} / {err}");
-    assert!(ws.join("snippets/snippets.h").is_file());
+    assert!(ws.join(".xcpc/cache/snippets-header/snippets.h").is_file());
+    assert!(!ws.join("snippets/snippets.h").exists());
     let bundled = v["bundled"]["code"].as_str().unwrap();
     assert!(
         bundled.contains("struct DSU") && !bundled.contains("Fenwick"),

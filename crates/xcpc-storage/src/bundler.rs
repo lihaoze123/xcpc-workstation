@@ -596,6 +596,13 @@ impl<'a> BundlerCtx<'a> {
         for dir in &self.include_dirs {
             candidates.push(dir.join(raw_inc));
         }
+        if let Some(ws) = self.ws {
+            candidates.push(
+                ws.root()
+                    .join(crate::SNIPPETS_HEADER_DIR_REL_PATH)
+                    .join(raw_inc),
+            );
+        }
         if let Some(ref snippets_dir) = self.snippets_dir {
             candidates.push(snippets_dir.join(raw_inc));
         }

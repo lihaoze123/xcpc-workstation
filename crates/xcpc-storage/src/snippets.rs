@@ -61,8 +61,9 @@ impl Workspace {
 
     // ---- Snippets CRUD -----------------------------------------------------------------
 
-    /// Brings `snippets/snippets.h` (the aggregate header: the standard library, then every
-    /// snippet) up to date, writing only when it changed. Returns whether it was written.
+    /// Brings `.xcpc/cache/snippets-header/snippets.h` (the aggregate header: the standard
+    /// library, then every snippet) up to date, writing only when it changed. Returns whether
+    /// it was written.
     pub fn sync_snippets_header(&self) -> Result<bool> {
         if self.is_read_only() {
             return Ok(false);
@@ -79,8 +80,9 @@ impl Workspace {
         self.write_snippets_header_filtered(&slugs, &[])
     }
 
-    /// Writes `snippets/snippets.h` for `included` snippets (noting any `skipped` ones in
-    /// trailing comments), writing only when the text changed. Returns whether it was written.
+    /// Writes `.xcpc/cache/snippets-header/snippets.h` for `included` snippets (noting any
+    /// `skipped` ones in trailing comments), writing only when the text changed. Returns
+    /// whether it was written.
     pub fn write_snippets_header_filtered(
         &self,
         included: &[String],
@@ -90,6 +92,7 @@ impl Workspace {
             return Ok(false);
         }
         let text = snippets_header_text_with_skipped(included, skipped);
+        let _lock = self.lock_scope("snippets-header")?;
         if self
             .read_optional_text(SNIPPETS_HEADER_REL_PATH)?
             .as_deref()
@@ -335,7 +338,6 @@ impl Workspace {
         if let Some(n) = notes {
             self.write(&format!("snippets/{slug}/notes.md"), n.as_bytes())?;
         }
-        let _ = self.sync_snippets_header();
         self.load_snippet(slug)
     }
 
@@ -380,9 +382,6 @@ impl Workspace {
             let rel = format!("snippets/{slug}/{name}");
             self.write(&rel, content.as_bytes())?;
         }
-        if files.contains_key("code.hpp") {
-            let _ = self.sync_snippets_header();
-        }
         self.load_snippet(slug)
     }
 
@@ -402,7 +401,6 @@ impl Workspace {
             return Err(Error::PathEscape(dir_rel));
         }
         fs::remove_dir_all(&abs).map_err(|e| io(&dir_rel, e))?;
-        let _ = self.sync_snippets_header();
         Ok(())
     }
 
@@ -1465,8 +1463,11 @@ fn rewrite_trd_chapters(doc: &mut DocumentMut, chapters: &[TrdChapter]) {
         .insert("chapter", Item::ArrayOfTables(aot));
 }
 
-/// Workspace-relative path of the aggregate snippet header.
-pub const SNIPPETS_HEADER_REL_PATH: &str = "snippets/snippets.h";
+/// Workspace-relative cache directory holding the generated aggregate snippet header.
+pub const SNIPPETS_HEADER_DIR_REL_PATH: &str = ".xcpc/cache/snippets-header";
+
+/// Workspace-relative path of the generated aggregate snippet header.
+pub const SNIPPETS_HEADER_REL_PATH: &str = ".xcpc/cache/snippets-header/snippets.h";
 
 /// The aggregate header for `slugs`: `#include "snippets.h"` brings in the standard library
 /// and every snippet, so the whole of it can be one precompiled header.

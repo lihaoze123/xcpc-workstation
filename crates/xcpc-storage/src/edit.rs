@@ -83,6 +83,29 @@ impl Workspace {
         self.update_workspace_templates(&Patch::Keep, editorial_template, options)
     }
 
+    /// Atomically reads, mutates, validates, and writes `workspace.toml` under the
+    /// `workspace-toml` lock (refused when read-only without creating `.xcpc/cache/locks/`).
+    fn update_workspace_toml_locked<T, F>(&self, mutate: F) -> Result<T>
+    where
+        F: FnOnce(&mut DocumentMut) -> Result<T>,
+    {
+        self.check_writable(WORKSPACE_FILE)?;
+        let _lock = self.lock_scope("workspace-toml")?;
+        let raw = match self.read_text(WORKSPACE_FILE) {
+            Ok(s) => s,
+            Err(Error::NotFound(_)) => String::new(),
+            Err(e) => return Err(e),
+        };
+        let mut doc = parse_doc(WORKSPACE_FILE, &raw)?;
+        let out = mutate(&mut doc)?;
+        let rendered = doc.to_string();
+        if rendered != raw {
+            let _: toml::Table = parse_toml(WORKSPACE_FILE, &rendered)?;
+            self.write(WORKSPACE_FILE, rendered.as_bytes())?;
+        }
+        Ok(out)
+    }
+
     /// Partially updates `workspace.toml`'s `template`, `editorial-template`, and
     /// `[template-options.<tpl>]` via `toml_edit`.
     pub fn update_workspace_templates(
@@ -91,83 +114,47 @@ impl Workspace {
         editorial_template: &Patch<String>,
         options: &BTreeMap<String, TemplateOptionsPatch>,
     ) -> Result<()> {
-        self.check_writable(WORKSPACE_FILE)?;
-        let raw = match self.read_text(WORKSPACE_FILE) {
-            Ok(s) => s,
-            Err(Error::NotFound(_)) => String::new(),
-            Err(e) => return Err(e),
-        };
-        let mut doc = parse_doc(WORKSPACE_FILE, &raw)?;
-        let root = doc.as_table_mut();
+        self.update_workspace_toml_locked(|doc| {
+            let root = doc.as_table_mut();
 
-        match template {
-            Patch::Keep => {}
-            Patch::Set(name) => {
-                let trimmed = name.trim();
-                if trimmed.is_empty() {
+            match template {
+                Patch::Keep => {}
+                Patch::Set(name) => {
+                    let trimmed = name.trim();
+                    if trimmed.is_empty() {
+                        root.remove("template");
+                    } else {
+                        check_template_ref(trimmed)?;
+                        set_scalar(root, "template", Value::from(trimmed));
+                    }
+                }
+                Patch::Clear => {
                     root.remove("template");
-                } else {
-                    check_template_ref(trimmed)?;
-                    set_scalar(root, "template", Value::from(trimmed));
                 }
             }
-            Patch::Clear => {
-                root.remove("template");
-            }
-        }
-        match editorial_template {
-            Patch::Keep => {}
-            Patch::Set(name) => {
-                let trimmed = name.trim();
-                if trimmed.is_empty() {
+            match editorial_template {
+                Patch::Keep => {}
+                Patch::Set(name) => {
+                    let trimmed = name.trim();
+                    if trimmed.is_empty() {
+                        root.remove("editorial-template");
+                    } else {
+                        check_template_ref(trimmed)?;
+                        set_scalar(root, "editorial-template", Value::from(trimmed));
+                    }
+                }
+                Patch::Clear => {
                     root.remove("editorial-template");
-                } else {
-                    check_template_ref(trimmed)?;
-                    set_scalar(root, "editorial-template", Value::from(trimmed));
                 }
             }
-            Patch::Clear => {
-                root.remove("editorial-template");
+            if !options.is_empty() {
+                apply_template_options_patch(root, "template-options", options, None)?;
             }
-        }
-        if !options.is_empty() {
-            apply_template_options_patch(root, "template-options", options, None)?;
-        }
-
-        let rendered = doc.to_string();
-        let _: toml::Table = parse_toml(WORKSPACE_FILE, &rendered)?;
-        self.write(WORKSPACE_FILE, rendered.as_bytes())
+            Ok(())
+        })
     }
 
     // ---- Persistent problem groups -----------------------------------------------------
-
-    /// Updates `groups = [...]` in `workspace.toml` via `toml_edit`, preserving comments,
-    /// key order, `[template-options]`, and unknown fields. Removes the key when `groups`
-    /// is empty.
-    pub(crate) fn write_workspace_groups(&self, groups: &[String]) -> Result<()> {
-        self.check_writable(WORKSPACE_FILE)?;
-        let raw = match self.read_text(WORKSPACE_FILE) {
-            Ok(s) => s,
-            Err(Error::NotFound(_)) => String::new(),
-            Err(e) => return Err(e),
-        };
-        let mut doc = parse_doc(WORKSPACE_FILE, &raw)?;
-        let root = doc.as_table_mut();
-
-        if groups.is_empty() {
-            root.remove("groups");
-        } else {
-            let mut arr = Array::new();
-            for group in groups {
-                arr.push(group.as_str());
-            }
-            set_scalar(root, "groups", Value::Array(arr));
-        }
-
-        let rendered = doc.to_string();
-        let _: toml::Table = parse_toml(WORKSPACE_FILE, &rendered)?;
-        self.write(WORKSPACE_FILE, rendered.as_bytes())
-    }
 
     /// Lists all persistent groups (declared groups in `workspace.toml` order, followed by
     /// undeclared groups referenced in `problem.toml` in lexicographical order) along with
@@ -218,27 +205,29 @@ impl Workspace {
     /// Validates `name` and idempotently appends it to `workspace.toml`'s `groups` list.
     pub fn ensure_group_registered(&self, name: &str) -> Result<String> {
         let norm = normalize_group_name(name)?;
-        self.check_writable(WORKSPACE_FILE)?;
-        let mut groups = self.workspace_groups();
-        if !groups.iter().any(|g| g == &norm) {
-            groups.push(norm.clone());
-            self.write_workspace_groups(&groups)?;
-        }
-        Ok(norm)
+        self.update_workspace_toml_locked(|doc| {
+            let mut groups = workspace_groups_from_doc(doc);
+            if !groups.iter().any(|g| g == &norm) {
+                groups.push(norm.clone());
+                set_workspace_groups_in_doc(doc, &groups);
+            }
+            Ok(norm)
+        })
     }
 
     /// Creates a new declared group in `workspace.toml`. Returns
     /// [`Error::GroupAlreadyExists`] if a group with the same normalized name already exists.
     pub fn create_group(&self, name: &str) -> Result<String> {
         let norm = normalize_group_name(name)?;
-        self.check_writable(WORKSPACE_FILE)?;
-        let mut groups = self.workspace_groups();
-        if groups.iter().any(|g| g == &norm) {
-            return Err(Error::GroupAlreadyExists(norm));
-        }
-        groups.push(norm.clone());
-        self.write_workspace_groups(&groups)?;
-        Ok(norm)
+        self.update_workspace_toml_locked(|doc| {
+            let mut groups = workspace_groups_from_doc(doc);
+            if groups.iter().any(|g| g == &norm) {
+                return Err(Error::GroupAlreadyExists(norm));
+            }
+            groups.push(norm.clone());
+            set_workspace_groups_in_doc(doc, &groups);
+            Ok(norm)
+        })
     }
 
     /// Renames `old_name` to `new_name` in-place in `workspace.toml` (preserving order)
@@ -248,7 +237,6 @@ impl Workspace {
         let new_norm = normalize_group_name(new_name)?;
         self.check_writable(WORKSPACE_FILE)?;
 
-        let mut declared = self.workspace_groups();
         let mut member_ids = Vec::new();
         let mut new_in_problems = false;
 
@@ -273,19 +261,22 @@ impl Workspace {
             }
         }
 
-        let old_in_declared = declared.iter().any(|g| g == &old_norm);
-        if !old_in_declared && member_ids.is_empty() {
-            return Err(Error::NotFound(format!("group {old_norm:?}")));
-        }
-        let new_in_declared = declared.iter().any(|g| g == &new_norm);
-        if new_in_declared || new_in_problems {
-            return Err(Error::GroupAlreadyExists(new_norm));
-        }
-
-        if let Some(slot) = declared.iter_mut().find(|g| **g == old_norm) {
-            *slot = new_norm.clone();
-            self.write_workspace_groups(&declared)?;
-        }
+        self.update_workspace_toml_locked(|doc| {
+            let mut declared = workspace_groups_from_doc(doc);
+            let old_in_declared = declared.iter().any(|g| g == &old_norm);
+            if !old_in_declared && member_ids.is_empty() {
+                return Err(Error::NotFound(format!("group {old_norm:?}")));
+            }
+            let new_in_declared = declared.iter().any(|g| g == &new_norm);
+            if new_in_declared || new_in_problems {
+                return Err(Error::GroupAlreadyExists(new_norm.clone()));
+            }
+            if let Some(slot) = declared.iter_mut().find(|g| **g == old_norm) {
+                *slot = new_norm.clone();
+                set_workspace_groups_in_doc(doc, &declared);
+            }
+            Ok(())
+        })?;
 
         let patch = ProblemMetaPatch {
             group: Patch::Set(new_norm.clone()),
@@ -308,7 +299,6 @@ impl Workspace {
         let norm = normalize_group_name(name)?;
         self.check_writable(WORKSPACE_FILE)?;
 
-        let mut declared = self.workspace_groups();
         let mut member_ids = Vec::new();
         for id in self.list_problems()? {
             let rel = format!("problems/{id}/problem.toml");
@@ -329,16 +319,19 @@ impl Workspace {
             }
         }
 
-        let before_len = declared.len();
-        declared.retain(|g| g != &norm);
-        let was_declared = declared.len() != before_len;
-        if !was_declared && member_ids.is_empty() {
-            return Err(Error::NotFound(format!("group {norm:?}")));
-        }
-
-        if was_declared {
-            self.write_workspace_groups(&declared)?;
-        }
+        self.update_workspace_toml_locked(|doc| {
+            let mut declared = workspace_groups_from_doc(doc);
+            let before_len = declared.len();
+            declared.retain(|g| g != &norm);
+            let was_declared = declared.len() != before_len;
+            if !was_declared && member_ids.is_empty() {
+                return Err(Error::NotFound(format!("group {norm:?}")));
+            }
+            if was_declared {
+                set_workspace_groups_in_doc(doc, &declared);
+            }
+            Ok(())
+        })?;
 
         let patch = ProblemMetaPatch {
             group: Patch::Clear,
@@ -357,28 +350,27 @@ impl Workspace {
     /// Reorders declared groups in `workspace.toml` to match `ordered` (must be a strict
     /// permutation of [`Self::workspace_groups`]).
     pub fn reorder_groups(&self, ordered: &[String]) -> Result<Vec<String>> {
-        self.check_writable(WORKSPACE_FILE)?;
-        let current = self.workspace_groups();
         let mut norm_ordered = Vec::with_capacity(ordered.len());
         for g in ordered {
             norm_ordered.push(normalize_group_name(g)?);
         }
-
-        let current_set: HashSet<&str> = current.iter().map(String::as_str).collect();
-        let next_set: HashSet<&str> = norm_ordered.iter().map(String::as_str).collect();
-        if norm_ordered.len() != current.len()
-            || next_set.len() != norm_ordered.len()
-            || current_set != next_set
-        {
-            return Err(Error::Invalid {
-                path: WORKSPACE_FILE.to_owned(),
-                message: "reorder list must be a permutation of the workspace's current groups"
-                    .to_owned(),
-            });
-        }
-
-        self.write_workspace_groups(&norm_ordered)?;
-        Ok(norm_ordered)
+        self.update_workspace_toml_locked(|doc| {
+            let current = workspace_groups_from_doc(doc);
+            let current_set: HashSet<&str> = current.iter().map(String::as_str).collect();
+            let next_set: HashSet<&str> = norm_ordered.iter().map(String::as_str).collect();
+            if norm_ordered.len() != current.len()
+                || next_set.len() != norm_ordered.len()
+                || current_set != next_set
+            {
+                return Err(Error::Invalid {
+                    path: WORKSPACE_FILE.to_owned(),
+                    message: "reorder list must be a permutation of the workspace's current groups"
+                        .to_owned(),
+                });
+            }
+            set_workspace_groups_in_doc(doc, &norm_ordered);
+            Ok(norm_ordered)
+        })
     }
 
     /// Assigns `id` to `group` (registering `group` in `workspace.toml` if needed) or
@@ -2293,6 +2285,36 @@ fn classify_snapshot_file(rel: &str, declared_attachments: &BTreeSet<&str>) -> O
         Some(DiffKind::PackageChanged)
     } else {
         None
+    }
+}
+
+fn workspace_groups_from_doc(doc: &DocumentMut) -> Vec<String> {
+    let Some(arr) = doc.get("groups").and_then(|item| item.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for val in arr.iter() {
+        if let Some(s) = val.as_str()
+            && let Ok(norm) = normalize_group_name(s)
+            && seen.insert(norm.clone())
+        {
+            out.push(norm);
+        }
+    }
+    out
+}
+
+fn set_workspace_groups_in_doc(doc: &mut DocumentMut, groups: &[String]) {
+    let root = doc.as_table_mut();
+    if groups.is_empty() {
+        root.remove("groups");
+    } else {
+        let mut arr = Array::new();
+        for group in groups {
+            arr.push(group.as_str());
+        }
+        set_scalar(root, "groups", Value::Array(arr));
     }
 }
 

@@ -446,9 +446,18 @@ fn compile_practice_cpp_with(
         && !include_dirs
             .iter()
             .any(|d| d.join(SNIPPETS_HEADER).is_file())
-        && let Some(dir) = fallback_snippets_dir(opts.pch_cache_root.as_deref())
     {
-        include_dirs.push(dir);
+        if let Some(cached_dir) = include_dirs.iter().find_map(|d| {
+            (d.file_name().and_then(|n| n.to_str()) == Some("snippets"))
+                .then(|| d.parent())
+                .flatten()
+                .map(|ws_root| ws_root.join(xcpc_storage::SNIPPETS_HEADER_DIR_REL_PATH))
+                .filter(|dir| dir.join(SNIPPETS_HEADER).is_file())
+        }) {
+            include_dirs.insert(0, cached_dir);
+        } else if let Some(dir) = fallback_snippets_dir(opts.pch_cache_root.as_deref()) {
+            include_dirs.push(dir);
+        }
     }
     let pch_include_dir = if !opts.use_pch {
         None
@@ -457,7 +466,13 @@ fn compile_practice_cpp_with(
             .iter()
             .find(|d| d.join(SNIPPETS_HEADER).is_file())
             .and_then(|d| {
-                ensure_snippets_pch(compiler, &pch_spec, d, opts.pch_cache_root.as_deref())
+                ensure_snippets_pch(
+                    compiler,
+                    &pch_spec,
+                    d,
+                    &include_dirs,
+                    opts.pch_cache_root.as_deref(),
+                )
             })
     } else {
         resolve_pch_include_dir(compiler, &pch_spec, opts.pch_cache_root.as_deref())
@@ -2041,7 +2056,9 @@ int main() {
         );
         assert!(res.skipped.iter().any(|(slug, _)| slug == "dsu-alt"));
 
-        let header = fs::read_to_string(ws_root.join("snippets/snippets.h")).unwrap();
+        let header =
+            fs::read_to_string(ws_root.join(xcpc_storage::SNIPPETS_HEADER_REL_PATH)).unwrap();
+        assert!(!ws_root.join("snippets/snippets.h").exists());
         assert!(header.contains("#include \"dsu/code.hpp\""));
         assert!(!header.contains("#include \"binary-search-int/code.hpp\""));
         assert!(!header.contains("#include \"dsu-alt/code.hpp\""));

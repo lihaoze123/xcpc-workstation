@@ -5224,7 +5224,8 @@ fn practice_copy_expands_only_the_snippets_main_uses() {
         code.contains("struct DSU") && !code.contains("Fenwick") && !code.contains("snippets.h"),
         "{code}"
     );
-    assert!(ws.0.join("snippets/snippets.h").is_file());
+    assert!(ws.0.join(xcpc_storage::SNIPPETS_HEADER_REL_PATH).is_file());
+    assert!(!ws.0.join("snippets/snippets.h").exists());
 
     // An operator the names miss: the trimmed file does not compile, so everything is expanded.
     std::fs::write(&main, "#include \"snippets.h\"\nusing namespace std;\nint main() { cout << pair<int, int>(1, 2) << '\\n'; }\n").unwrap();
