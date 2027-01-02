@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use super::{self as publish, Kind, MergedBookOptions, Report, Target};
 use anyhow::Context as _;
 use base64::Engine as _;
-use xcpc_convert::publish::{self, Kind, MergedBookOptions, Report, Target};
 use xcpc_domain::{
     CheckStage, Language, PresetInfo, ProblemSummary, SearchQuery, TemplateInfo,
     TemplateOptionValue,
@@ -355,7 +355,7 @@ pub fn compile_export_pdf_base64(
 }
 
 /// Lists all available templates (built-in, workspace, plugin) and built-in presets.
-pub fn list_templates(ws: &Workspace, font_opts: &FontOptions) -> TemplateListOutcome {
+pub fn list_templates_with_fonts(ws: &Workspace, font_opts: &FontOptions) -> TemplateListOutcome {
     let engine = engine_with_plugins(ws, font_opts);
     let templates = publish::list_templates(ws, &engine);
     let presets = xcpc_engine::list_presets();
@@ -374,7 +374,7 @@ pub fn list_templates(ws: &Workspace, font_opts: &FontOptions) -> TemplateListOu
 }
 
 /// Inspects a workspace, built-in, or plugin template by name.
-pub fn inspect_template(
+pub fn inspect_template_with_fonts(
     ws: &Workspace,
     font_opts: &FontOptions,
     name: &str,
@@ -403,18 +403,9 @@ pub fn add_preset_template(
     Ok((id, rel))
 }
 
-/// Forks an existing template into `templates/<new_name>.typ`.
-pub fn fork_template(
-    ws: &Workspace,
-    source: &str,
-    new_name: &str,
-) -> Result<String, xcpc_storage::Error> {
-    publish::fork_template(ws, source, new_name)
-}
-
 /// Ejects a plugin template into the workspace `templates/` directory.
-/// Returns `(normalized_source, ejected_id, workspace_rel_path)`.
-pub fn eject_plugin_template(
+/// Returns `(ejected_id, workspace_rel_path)`.
+pub fn eject_plugin_template_with_fonts(
     ws: &Workspace,
     font_opts: &FontOptions,
     plugin_id: &str,

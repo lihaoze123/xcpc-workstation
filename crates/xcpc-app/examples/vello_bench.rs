@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use kurbo::Affine;
 use peniko::color::AlphaColor;
-use xcpc_convert::publish::{self, Kind, Target};
+use xcpc_app::publish::{self, Kind, Target};
 use xcpc_engine::vello::{CachedVelloPage, VelloSceneCache, VelloViewportRenderer};
 use xcpc_engine::{Compiled, Engine, FontOptions};
 use xcpc_storage::Workspace;

@@ -826,7 +826,7 @@ impl State {
         else {
             return Vec::new();
         };
-        let Ok(entries) = xcpc_convert::list_problem_assets(&ws, &problem_dir) else {
+        let Ok(entries) = crate::assets::list_problem_assets(&ws, &problem_dir) else {
             return Vec::new();
         };
         entries
@@ -957,7 +957,7 @@ impl State {
             Ok(v) => v,
             Err(err) => return err,
         };
-        match xcpc_convert::rename_problem_asset(&ws, &problem_dir, old_name, new_name) {
+        match crate::assets::rename_problem_asset(&ws, &problem_dir, old_name, new_name) {
             Ok(_) => {
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -979,7 +979,7 @@ impl State {
             Ok(v) => v,
             Err(err) => return err,
         };
-        match xcpc_convert::delete_problem_asset(&ws, &problem_dir, name) {
+        match crate::assets::delete_problem_asset(&ws, &problem_dir, name) {
             Ok(_) => {
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -1007,7 +1007,7 @@ impl State {
                 };
             }
         };
-        match xcpc_convert::clean_unused_problem_assets(&ws, &problem_dir) {
+        match crate::assets::clean_unused_problem_assets(&ws, &problem_dir) {
             Ok(res) => {
                 if !res.removed.is_empty() {
                     self.invalidate_cache();
@@ -1072,7 +1072,7 @@ impl State {
                 "图片宽度百分比必须在 10% 到 100% 之间。",
             );
         }
-        match xcpc_convert::set_problem_asset_width(
+        match crate::assets::set_problem_asset_width(
             &ws,
             &problem_dir,
             asset_name,

@@ -128,6 +128,70 @@ impl SseParser {
     }
 }
 
+use super::http::redact_secrets;
+use super::types::{CancelToken, ClientError};
+use futures_util::StreamExt;
+use std::time::Duration;
+
+/// Drives a streaming SSE `reqwest::Response`, applying cancellation, per-chunk stall timeout,
+/// secret redaction on transport errors, and final `SseParser::finish` flushing.
+///
+/// The `on_event` callback returns `Ok(true)` to stop reading early (e.g., on `[DONE]` or
+/// `response.completed`).
+pub(crate) async fn drive_sse_stream<F>(
+    response: reqwest::Response,
+    stall_timeout_secs: u64,
+    cancel: &CancelToken,
+    secrets: &[String],
+    mut on_event: F,
+) -> Result<(), ClientError>
+where
+    F: FnMut(&SseEvent) -> Result<bool, ClientError>,
+{
+    let stall_timeout = Duration::from_secs(stall_timeout_secs.max(1));
+    let mut byte_stream = response.bytes_stream();
+    let mut parser = SseParser::new();
+
+    loop {
+        let next_chunk = tokio::select! {
+            biased;
+            _ = cancel.notified() => return Err(ClientError::Cancelled),
+            _ = tokio::time::sleep(stall_timeout) => {
+                return Err(ClientError::Timeout(format!(
+                    "no SSE data received for {stall_timeout_secs}s"
+                )));
+            }
+            chunk = byte_stream.next() => chunk,
+        };
+
+        match next_chunk {
+            Some(Ok(bytes)) => {
+                for ev in parser.push_bytes(&bytes) {
+                    if on_event(&ev)? {
+                        return Ok(());
+                    }
+                }
+            }
+            Some(Err(e)) => {
+                return Err(ClientError::Network(redact_secrets(
+                    &e.to_string(),
+                    secrets,
+                )));
+            }
+            None => {
+                for ev in parser.finish() {
+                    if on_event(&ev)? {
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

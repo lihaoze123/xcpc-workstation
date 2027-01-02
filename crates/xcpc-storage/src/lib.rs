@@ -32,7 +32,7 @@ use xcpc_domain::{
 
 pub mod assets;
 pub mod bundler;
-pub mod code_hash;
+pub use xcpc_domain::code_hash;
 pub mod edit;
 pub mod example;
 mod example_en;

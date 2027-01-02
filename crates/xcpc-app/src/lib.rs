@@ -6,6 +6,7 @@
 //! the optional `nsh` feature for desktop bindings), `nsh-base`, GTK, or QuickJS.
 
 pub mod ai_types;
+pub mod assets;
 pub mod cache;
 pub mod cli_install;
 pub mod clipboard;
@@ -91,8 +92,8 @@ impl Drop for AppController {
 impl AppController {
     #[allow(clippy::new_without_default)] // the JS constructor
     /// Opens the workspace named by `XCPC_WORKSPACE`, else the one containing the current
-    /// directory, else the most recent workspace recorded in `<dataDir>/prefs.json` (or
-    /// legacy `last-workspace`). Pass `process.dataDir` for persistence; `null` disables it.
+    /// directory, else the most recent workspace recorded in `<dataDir>/prefs.json`.
+    /// Pass `process.dataDir` for persistence; `null` disables it.
     pub fn new(data_dir: Option<String>) -> Self {
         let data_dir = data_dir.map(|passed| {
             std::env::var_os("XCPC_DATA_DIR")

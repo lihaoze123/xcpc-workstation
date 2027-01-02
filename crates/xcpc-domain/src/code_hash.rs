@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use xcpc_domain::{CodeHashBlock, PrintedSnippetCode, check_id};
+use crate::{CodeHashBlock, PrintedSnippetCode, check_id};
 
 /// Computes the 128-bit RFC 1321 MD5 digest of `input`.
 pub fn md5_digest(input: &[u8]) -> [u8; 16] {
@@ -306,7 +306,7 @@ fn is_posix_space(b: u8) -> bool {
 }
 
 /// Checks if a trimmed line is `#pragma once` (ignoring trailing comments).
-pub(crate) fn is_pragma_once_line(trimmed: &str) -> bool {
+pub fn is_pragma_once_line(trimmed: &str) -> bool {
     let Some(rest) = trimmed.strip_prefix('#') else {
         return false;
     };
@@ -326,7 +326,7 @@ pub(crate) fn is_pragma_once_line(trimmed: &str) -> bool {
 }
 
 /// Parses a `#include "..."` directive on a single trimmed line, returning the quoted path.
-pub(crate) fn parse_local_include_line(trimmed: &str) -> Option<&str> {
+pub fn parse_local_include_line(trimmed: &str) -> Option<&str> {
     let rest = trimmed.strip_prefix('#')?.trim_start();
     let rest = rest.strip_prefix("include")?.trim_start();
     let rest = rest.strip_prefix('"')?;
@@ -337,7 +337,7 @@ pub(crate) fn parse_local_include_line(trimmed: &str) -> Option<&str> {
 
 /// Parses a `#include <...>` directive on a single trimmed line, returning the full header
 /// token inside angle brackets (e.g. `"vector"`).
-pub(crate) fn parse_system_include_line(trimmed: &str) -> Option<&str> {
+pub fn parse_system_include_line(trimmed: &str) -> Option<&str> {
     let rest = trimmed.strip_prefix('#')?.trim_start();
     let rest = rest.strip_prefix("include")?.trim_start();
     let rest = rest.strip_prefix('<')?;

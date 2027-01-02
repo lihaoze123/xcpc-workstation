@@ -108,19 +108,14 @@ export type SettingsSection =
   | "appearance"
   | "shortcuts"
   | "about";
-/** Accepted by `goSettings`: includes legacy `"sidebar"` -> `"navigation"` and `"editor"` -> `"appearance"` aliases. */
-export type SettingsSectionTarget = SettingsSection | "sidebar" | "editor";
-
 export function firstVisibleSettingsSection(): SettingsSection {
   return "workspace";
 }
 
 export function resolveSettingsSection(
-  section: SettingsSectionTarget,
+  section: SettingsSection,
   authoringHidden = spaceHidden("authoring"),
 ): SettingsSection {
-  if (section === "sidebar") return "navigation";
-  if (section === "editor") return "appearance";
   if (section === "layout" && authoringHidden) return firstVisibleSettingsSection();
   return section;
 }
@@ -196,7 +191,7 @@ export function openExtensions(filter: ExtFilter = "all") {
 }
 
 /** Navigates directly to a specific settings section. */
-export function goSettings(section: SettingsSectionTarget, opts?: { expandAdvanced?: boolean }) {
+export function goSettings(section: SettingsSection, opts?: { expandAdvanced?: boolean }) {
   if (opts?.expandAdvanced) toolchainAdvancedOpen.set(true);
   settingsSection.set(resolveSettingsSection(section));
   goSpace("settings");

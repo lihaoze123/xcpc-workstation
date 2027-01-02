@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use xcpc_convert::publish;
+use crate::publish;
 use xcpc_domain::{
     BundleOptions, BundleResult, LibraryCheckerConfig, SnippetDetail, SnippetMeta,
     SnippetMetaPatch, SnippetSummary, SnippetVerifyReport, SnippetVerifyStatus, TemplateKind,

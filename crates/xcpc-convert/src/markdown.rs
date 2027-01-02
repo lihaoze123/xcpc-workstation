@@ -219,7 +219,7 @@ pub(crate) fn convert(body: Body, out: &mut Out, diagnostics: &mut Vec<Diagnosti
                                 body.text,
                                 range.start,
                                 true,
-                                Some(xcpc_lint::code::MISSING_IMAGE),
+                                Some(xcpc_domain::LINT_CODE_MISSING_IMAGE),
                                 message,
                             ));
                             String::new()
@@ -590,7 +590,7 @@ pub(crate) fn parse_image_width_attr(text: &str) -> Option<(String, usize)> {
 
 /// A picture's path for Typst: relative to the problem's directory, and in it.
 fn picture(dir: &str, url: &str) -> Result<String, String> {
-    xcpc_lint::resolve_image_path(dir, url).map(|rel| format!("/{rel}"))
+    xcpc_domain::resolve_image_path(dir, url).map(|rel| format!("/{rel}"))
 }
 
 /// Converts a LaTeX math expression into modernized Typst math code via `mitex`.

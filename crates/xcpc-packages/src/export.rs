@@ -11,8 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use xcpc_convert::publish;
-use xcpc_convert::{Book, Entry};
+use xcpc_convert::{Book, Document, Entry};
 use xcpc_domain::{
     ContestItem, ContestMeta, Language, Problem, ProblemMeta, SubtaskScoring, SubtaskSpec,
     check_id, parse_plugin_template_ref,
@@ -1270,24 +1269,7 @@ fn compile_problem_pdf(
     doc.extra_font_dirs = extra_font_dirs;
     doc.snapshot_scope = snapshot_scope;
     engine.reset_files();
-    let (compiled, report) = publish::compile(engine, &doc);
-    let Some(compiled) = compiled else {
-        let msg = report
-            .diagnostics
-            .iter()
-            .filter(|d| d.is_error())
-            .map(|d| d.display())
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(PackageError::PdfCompileFailed {
-            slug: prep.problem.id.clone(),
-            detail: if msg.is_empty() {
-                "unknown Typst compilation error".to_owned()
-            } else {
-                msg
-            },
-        });
-    };
+    let compiled = compile_document(engine, &doc, &prep.problem.id)?;
 
     compiled.pdf().map_err(|errs| {
         let msg = errs
@@ -1300,6 +1282,87 @@ fn compile_problem_pdf(
             detail: msg,
         }
     })
+}
+
+fn format_diag_location(
+    file: Option<&str>,
+    line: Option<usize>,
+    column: Option<usize>,
+    message: &str,
+) -> String {
+    match (file, line, column) {
+        (Some(f), Some(l), Some(c)) => format!("{f}:{l}:{c}: {message}"),
+        (Some(f), Some(l), None) => format!("{f}:{l}: {message}"),
+        (Some(f), None, _) => format!("{f}: {message}"),
+        _ => message.to_owned(),
+    }
+}
+
+fn compile_document(
+    engine: &mut Engine,
+    doc: &Document,
+    slug: &str,
+) -> Result<xcpc_engine::Compiled> {
+    if let Some(pid) = doc.active_plugin_id.as_deref() {
+        engine.activate_plugin_fonts(Some(pid));
+    } else if let Some(key) = doc.extra_font_key.as_deref()
+        && !doc.extra_font_dirs.is_empty()
+    {
+        engine.activate_extra_font_dirs(key, &doc.extra_font_dirs);
+    } else {
+        engine.activate_plugin_fonts(None);
+    }
+    engine.set_main(&doc.source);
+    engine.set_snapshot_scope(doc.snapshot_scope.clone());
+
+    let mut result = engine.compile();
+    if let Ok(ref compiled) = result
+        && compiled
+            .warnings
+            .iter()
+            .any(|w| w.message.starts_with("unknown font family:"))
+        && engine.ensure_full_system_fonts()
+    {
+        result = engine.compile();
+    }
+    engine.set_snapshot_scope(None);
+
+    match result {
+        Ok(compiled) => Ok(compiled),
+        Err(e) => {
+            let mut details: Vec<String> = doc
+                .diagnostics
+                .iter()
+                .filter(|d| d.error)
+                .map(|d| {
+                    format_diag_location(Some(&d.file), Some(d.line), Some(d.column), &d.message)
+                })
+                .collect();
+            for d in &e.errors {
+                if !d.error {
+                    continue;
+                }
+                let (file, line, column) = if d.file.as_deref() == Some("/main.typ") {
+                    match d.offset.and_then(|o| doc.map.locate(o)) {
+                        Some((f, l, c)) => (Some(f), Some(l), Some(c)),
+                        None => (None, None, None),
+                    }
+                } else {
+                    (d.file.as_deref(), d.line, d.column)
+                };
+                details.push(format_diag_location(file, line, column, &d.message));
+            }
+            let detail = if details.is_empty() {
+                "unknown Typst compilation error".to_owned()
+            } else {
+                details.join("; ")
+            };
+            Err(PackageError::PdfCompileFailed {
+                slug: slug.to_owned(),
+                detail,
+            })
+        }
+    }
 }
 
 fn read_effective_testlib(testlib_root: &Path, prob_dir: &Path) -> Vec<u8> {

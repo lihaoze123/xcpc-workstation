@@ -39,8 +39,7 @@ pub(crate) struct StoredPrefs {
 }
 
 impl StoredPrefs {
-    /// Loads `<data_dir>/prefs.json`, falling back to legacy `<data_dir>/last-workspace`
-    /// if `prefs.json` does not exist yet.
+    /// Loads `<data_dir>/prefs.json`, returning defaults when absent or unreadable.
     pub(crate) fn load(data_dir: Option<&Path>) -> Self {
         let Some(dir) = data_dir else {
             return Self::default();
@@ -50,11 +49,7 @@ impl StoredPrefs {
         {
             return parsed;
         }
-        let mut prefs = Self::default();
-        if let Some(last) = read_legacy_last_workspace(dir) {
-            prefs.remember_workspace(&last);
-        }
-        prefs
+        Self::default()
     }
 
     /// Atomically writes `<data_dir>/prefs.json`.
@@ -388,12 +383,6 @@ fn prefs_file(data_dir: &Path) -> PathBuf {
 /// Cold-start preview snapshot directory (`<dataDir>/snapshots`).
 pub(crate) fn snapshots_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("snapshots")
-}
-
-fn read_legacy_last_workspace(data_dir: &Path) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(data_dir.join("last-workspace")).ok()?;
-    let trimmed = text.trim_end_matches(['\r', '\n']);
-    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
 }
 
 fn normalize_language_pref(raw: Option<&str>) -> Option<String> {

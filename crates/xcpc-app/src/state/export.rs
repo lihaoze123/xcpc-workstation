@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime};
 
-use xcpc_convert::publish::{self, Kind, MergedBookOptions, Target};
+use crate::publish::{self, Kind, MergedBookOptions, Target};
 use xcpc_domain::{Language, check_id};
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_storage::{Workspace, WorkspaceIndex, content_hash};

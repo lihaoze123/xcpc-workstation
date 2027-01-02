@@ -44,7 +44,7 @@ pub(crate) fn run_template(cli: &Cli, action: &TemplateCommand) -> Result<ExitCo
     let ws = open_workspace(cli)?;
     match action {
         TemplateCommand::List => {
-            let outcome = xcpc_app::publish::list_templates(&ws, &fonts(cli));
+            let outcome = xcpc_app::publish::list_templates_with_fonts(&ws, &fonts(cli));
             if cli.json {
                 println!(
                     "{}",
@@ -92,7 +92,7 @@ pub(crate) fn run_template(cli: &Cli, action: &TemplateCommand) -> Result<ExitCo
             Ok(ExitCode::SUCCESS)
         }
         TemplateCommand::Schema { name } => {
-            let info = xcpc_app::publish::inspect_template(&ws, &fonts(cli), name)?;
+            let info = xcpc_app::publish::inspect_template_with_fonts(&ws, &fonts(cli), name)?;
             if cli.json {
                 println!(
                     "{}",
@@ -173,7 +173,7 @@ pub(crate) fn run_template(cli: &Cli, action: &TemplateCommand) -> Result<ExitCo
                     exit_code: 2,
                 });
             };
-            let (ejected_id, rel) = xcpc_app::publish::eject_plugin_template(
+            let (ejected_id, rel) = xcpc_app::publish::eject_plugin_template_with_fonts(
                 &ws,
                 &fonts(cli),
                 pid,

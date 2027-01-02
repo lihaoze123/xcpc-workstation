@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
-use xcpc_convert::publish::{Kind, Target};
+use xcpc_app::publish::{Kind, Target};
 use xcpc_domain::{Difficulty, Language, Patch, TemplateOptionValue, TemplateOptionsPatch};
 
 use super::ToolCallOutcome;

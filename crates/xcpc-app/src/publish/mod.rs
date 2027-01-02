@@ -22,7 +22,10 @@ use xcpc_engine::{Compiled, Engine, PluginMount, SnapshotScope};
 use xcpc_judge::{AuditOptions, ProblemAuditRow, SelfTestAuditStatus};
 use xcpc_storage::{Error, SnapshotTemplateArchive, SnapshotTemplateMeta, Workspace};
 
-use crate::{Book, Document, Entry, TrdBook, TrdChapterInput};
+mod workflows;
+pub use workflows::*;
+
+use xcpc_convert::{Book, Document, Entry, TrdBook, TrdChapterInput, fold_contest_meta_options};
 
 /// Diagnostic code emitted when the resolved `.typ` template file does not exist on disk.
 pub const MISSING_TEMPLATE: &str = "missing_template";
@@ -152,7 +155,7 @@ fn resolve_workspace_template_for(
     book: &mut Book,
     contest_meta: Option<&ContestMeta>,
     diag_file: String,
-) -> (Option<String>, Option<crate::Diagnostic>) {
+) -> (Option<String>, Option<xcpc_convert::Diagnostic>) {
     let ws_template_opts = ws.workspace_template_options();
     let merge_book_options = |tpl_name: &str, contest_opts: Option<&TemplateOptionsMap>| {
         let mut merged: BTreeMap<String, TemplateOptionValue> =
@@ -197,7 +200,7 @@ fn resolve_workspace_template_for(
                 Some(format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry));
             let mut opts = merge_book_options(&name, contest_meta.map(|m| &m.template_options));
             if let Some(meta) = contest_meta {
-                fold_legacy_contest_options(meta, &mut opts);
+                fold_contest_meta_options(meta, &mut opts);
             }
             book.template_options = opts;
             (Some(mount.plugin_id.clone()), None)
@@ -206,7 +209,7 @@ fn resolve_workspace_template_for(
             book.template_import = None;
             (
                 None,
-                Some(crate::Diagnostic {
+                Some(xcpc_convert::Diagnostic {
                     error: true,
                     code: Some(PLUGIN_TEMPLATE_NOT_FOUND.into()),
                     message: format!(
@@ -223,7 +226,7 @@ fn resolve_workspace_template_for(
         book.template_import = Some(format!("/templates/{name}.typ"));
         let mut opts = merge_book_options(&name, contest_meta.map(|m| &m.template_options));
         if let Some(meta) = contest_meta {
-            fold_legacy_contest_options(meta, &mut opts);
+            fold_contest_meta_options(meta, &mut opts);
         }
         book.template_options = opts;
         (None, None)
@@ -232,7 +235,7 @@ fn resolve_workspace_template_for(
         book.template_import = None;
         (
             None,
-            Some(crate::Diagnostic {
+            Some(xcpc_convert::Diagnostic {
                 error: true,
                 code: Some(MISSING_TEMPLATE.into()),
                 message: format!(
@@ -252,7 +255,7 @@ struct ResolvedContestBook {
     extra_font_key: Option<String>,
     extra_font_dirs: Vec<PathBuf>,
     snapshot_scope: Option<SnapshotScope>,
-    template_err: Option<crate::Diagnostic>,
+    template_err: Option<xcpc_convert::Diagnostic>,
 }
 
 fn resolve_contest_book(
@@ -373,7 +376,7 @@ fn resolve_contest_book(
                 None
             } else {
                 book.template_import = None;
-                Some(crate::Diagnostic {
+                Some(xcpc_convert::Diagnostic {
                     error: true,
                     code: Some(MISSING_TEMPLATE.into()),
                     message: format!(
@@ -403,7 +406,7 @@ fn resolve_contest_book(
             .get("local")
             .cloned()
             .unwrap_or_default();
-        fold_legacy_contest_options(&contest.meta, &mut opts);
+        fold_contest_meta_options(&contest.meta, &mut opts);
         book.template_options = opts;
         book.preamble = ws.load_preamble();
         None
@@ -510,8 +513,8 @@ pub fn document_with_engine(
             );
             let entries = [Entry::single(&problem)];
             let mut doc = match kind {
-                Kind::Statements => crate::statements(&book, &entries),
-                Kind::Editorial => crate::editorials(&book, &entries),
+                Kind::Statements => xcpc_convert::statements(&book, &entries),
+                Kind::Editorial => xcpc_convert::editorials(&book, &entries),
             };
             doc.active_plugin_id = active_plugin_id;
             if let Some(d) = err {
@@ -542,8 +545,8 @@ pub fn document_with_engine(
                 })
                 .collect();
             let mut doc = match kind {
-                Kind::Statements => crate::statements(&resolved.book, &entries),
-                Kind::Editorial => crate::editorials(&resolved.book, &entries),
+                Kind::Statements => xcpc_convert::statements(&resolved.book, &entries),
+                Kind::Editorial => xcpc_convert::editorials(&resolved.book, &entries),
             };
             doc.active_plugin_id = resolved.active_plugin_id;
             doc.extra_font_key = resolved.extra_font_key;
@@ -554,25 +557,6 @@ pub fn document_with_engine(
             }
             Ok(doc)
         }
-    }
-}
-
-fn fold_legacy_contest_options(
-    meta: &ContestMeta,
-    opts: &mut BTreeMap<String, TemplateOptionValue>,
-) {
-    if let Some(cover) = meta.cover {
-        opts.entry("cover".into()).or_insert_with(|| {
-            TemplateOptionValue::String(if cover { "on" } else { "off" }.into())
-        });
-    }
-    if meta.blank_pages {
-        opts.entry("blank-pages".into())
-            .or_insert(TemplateOptionValue::Bool(true));
-    }
-    if !meta.show_metadata {
-        opts.entry("show-metadata".into())
-            .or_insert(TemplateOptionValue::Bool(false));
     }
 }
 
@@ -810,7 +794,7 @@ pub fn document_problems_with_engine(
         } else {
             book.template_name = tpl_name.clone();
             book.template_import = None;
-            Some(crate::Diagnostic {
+            Some(xcpc_convert::Diagnostic {
                 error: true,
                 code: Some(PLUGIN_TEMPLATE_NOT_FOUND.into()),
                 message: format!(
@@ -839,7 +823,7 @@ pub fn document_problems_with_engine(
     } else {
         book.template_name = tpl_name.clone();
         book.template_import = None;
-        Some(crate::Diagnostic {
+        Some(xcpc_convert::Diagnostic {
             error: true,
             code: Some(MISSING_TEMPLATE.into()),
             message: format!(
@@ -873,8 +857,8 @@ pub fn document_problems_with_engine(
         .collect();
 
     let mut doc = match opts.kind {
-        Kind::Statements => crate::statements(&book, &entries),
-        Kind::Editorial => crate::editorials(&book, &entries),
+        Kind::Statements => xcpc_convert::statements(&book, &entries),
+        Kind::Editorial => xcpc_convert::editorials(&book, &entries),
     };
     doc.active_plugin_id = active_plugin_id;
     if let Some(d) = missing_tpl_diag {
@@ -1221,13 +1205,13 @@ pub struct ContestPreviewBaseline {
     pub language: Option<Language>,
     problems: Vec<(ContestItem, xcpc_domain::Problem)>,
     book: Option<Book>,
-    header: Option<crate::DocumentHeader>,
-    fragments: Vec<crate::ProblemFragment>,
+    header: Option<xcpc_convert::DocumentHeader>,
+    fragments: Vec<xcpc_convert::ProblemFragment>,
     active_plugin_id: Option<String>,
     extra_font_key: Option<String>,
     extra_font_dirs: Vec<PathBuf>,
     snapshot_scope: Option<SnapshotScope>,
-    template_err: Option<crate::Diagnostic>,
+    template_err: Option<xcpc_convert::Diagnostic>,
     lint: xcpc_lint::ContestLintBaseline,
 }
 
@@ -1251,8 +1235,8 @@ impl ContestPreviewBaseline {
                         problem: &edited,
                     };
                     let frag = match self.kind {
-                        Kind::Statements => crate::statement_fragment(book, &entry),
-                        Kind::Editorial => crate::editorial_fragment(book, &entry),
+                        Kind::Statements => xcpc_convert::statement_fragment(book, &entry),
+                        Kind::Editorial => xcpc_convert::editorial_fragment(book, &entry),
                     };
                     overrides.push((idx, frag));
                 }
@@ -1261,7 +1245,8 @@ impl ContestPreviewBaseline {
                 return None;
             }
         }
-        let mut doc = crate::splice_document_with_overrides(header, &self.fragments, &overrides);
+        let mut doc =
+            xcpc_convert::splice_document_with_overrides(header, &self.fragments, &overrides);
         doc.active_plugin_id = self.active_plugin_id.clone();
         doc.extra_font_key = self.extra_font_key.clone();
         doc.extra_font_dirs = self.extra_font_dirs.clone();
@@ -1319,14 +1304,14 @@ pub fn build_contest_preview_baseline(
         })
         .collect();
     let header = match kind {
-        Kind::Statements => crate::statements_header(&resolved.book, &entries),
-        Kind::Editorial => crate::editorials_header(&resolved.book, &entries),
+        Kind::Statements => xcpc_convert::statements_header(&resolved.book, &entries),
+        Kind::Editorial => xcpc_convert::editorials_header(&resolved.book, &entries),
     };
     let fragments = entries
         .iter()
         .map(|entry| match kind {
-            Kind::Statements => crate::statement_fragment(&resolved.book, entry),
-            Kind::Editorial => crate::editorial_fragment(&resolved.book, entry),
+            Kind::Statements => xcpc_convert::statement_fragment(&resolved.book, entry),
+            Kind::Editorial => xcpc_convert::editorial_fragment(&resolved.book, entry),
         })
         .collect();
 
@@ -1759,7 +1744,7 @@ fn build_contest_prefreeze_scope(
             .get("local")
             .cloned()
             .unwrap_or_default();
-        fold_legacy_contest_options(&contest.meta, &mut opts);
+        fold_contest_meta_options(&contest.meta, &mut opts);
         collect_book_image_option_paths(
             ws,
             engine,
@@ -1802,7 +1787,7 @@ fn build_contest_prefreeze_scope(
                 opts.insert(k.clone(), v.clone());
             }
         }
-        fold_legacy_contest_options(&contest.meta, &mut opts);
+        fold_contest_meta_options(&contest.meta, &mut opts);
         if let Some((pid, tid)) = parse_plugin_template_ref(&eff) {
             if let Some((mount, tpl_entry)) = engine.find_plugin_template(pid, tid) {
                 scope.allowed_plugin_id = Some(mount.plugin_id.clone());
@@ -2081,7 +2066,7 @@ pub fn prepare_freeze_contest_with_stage(
                 (eff, format!("/{rel}"), parts.custom_template_bytes, opts)
             }
         };
-    fold_legacy_contest_options(&contest.meta, &mut merged_opts);
+    fold_contest_meta_options(&contest.meta, &mut merged_opts);
 
     // Archive any `image`-typed book options into `snapshot/assets/` and rewrite paths.
     let empty_reserved = BTreeMap::new();
@@ -2164,7 +2149,7 @@ pub fn prepare_freeze_contest_with_stage(
                 }
                 (format!("/{rel}"), parts.custom_template_bytes)
             };
-        fold_legacy_contest_options(&contest.meta, &mut ed_opts);
+        fold_contest_meta_options(&contest.meta, &mut ed_opts);
 
         let ed_assets = archive_book_image_assets(
             ws,
@@ -2871,7 +2856,7 @@ fn is_builtin_trd_preset(name: &str) -> bool {
 
 /// Infers whether a TRD or snippet should use Chinese or English UI labels in templates.
 fn infer_trd_language(text: &str) -> Language {
-    if text.chars().any(crate::is_cjk) {
+    if text.chars().any(xcpc_convert::is_cjk) {
         Language::Chinese
     } else {
         Language::English
@@ -2910,7 +2895,7 @@ pub fn document_trd_with_engine(
     template_override: Option<&str>,
 ) -> Result<Document, Error> {
     let trd = ws.load_trd(trd_id)?;
-    let mut missing_diags: Vec<crate::Diagnostic> = Vec::new();
+    let mut missing_diags: Vec<xcpc_convert::Diagnostic> = Vec::new();
     let chapters_owned: Vec<(String, Vec<xcpc_domain::SnippetDetail>)> = if trd.meta.frozen {
         ws.trd_snippets(&trd)?
     } else {
@@ -2921,7 +2906,7 @@ pub fn document_trd_with_engine(
                 match ws.load_snippet_raw(slug) {
                     Ok(detail) => items.push(detail),
                     Err(xcpc_storage::Error::NotFound(_)) => {
-                        missing_diags.push(crate::Diagnostic {
+                        missing_diags.push(xcpc_convert::Diagnostic {
                             error: false,
                             code: Some("missing_snippet".into()),
                             message: format!("未找到模板「{slug}」"),
@@ -2956,7 +2941,7 @@ pub fn document_trd_with_engine(
         merged
     };
 
-    let mut missing_tpl_diag: Option<crate::Diagnostic> = None;
+    let mut missing_tpl_diag: Option<xcpc_convert::Diagnostic> = None;
     let mut active_plugin_id: Option<String> = None;
     let mut extra_font_key: Option<String> = None;
     let mut extra_font_dirs: Vec<PathBuf> = Vec::new();
@@ -3007,7 +2992,7 @@ pub fn document_trd_with_engine(
                 book.template_options = merge_trd_opts(&name);
             } else {
                 book.template_import = None;
-                missing_tpl_diag = Some(crate::Diagnostic {
+                missing_tpl_diag = Some(xcpc_convert::Diagnostic {
                     error: true,
                     code: Some(MISSING_TEMPLATE.into()),
                     message: format!(
@@ -3041,7 +3026,7 @@ pub fn document_trd_with_engine(
                 active_plugin_id = Some(mount.plugin_id.clone());
             } else {
                 book.template_import = None;
-                missing_tpl_diag = Some(crate::Diagnostic {
+                missing_tpl_diag = Some(xcpc_convert::Diagnostic {
                     error: true,
                     code: Some(PLUGIN_TEMPLATE_NOT_FOUND.into()),
                     message: format!(
@@ -3060,7 +3045,7 @@ pub fn document_trd_with_engine(
             book.template_options = merge_trd_opts(&name);
         } else {
             book.template_import = None;
-            missing_tpl_diag = Some(crate::Diagnostic {
+            missing_tpl_diag = Some(xcpc_convert::Diagnostic {
                 error: true,
                 code: Some(MISSING_TEMPLATE.into()),
                 message: format!(
@@ -3081,7 +3066,7 @@ pub fn document_trd_with_engine(
         })
         .collect();
 
-    let mut doc = crate::render_trd(&book, &chapter_inputs);
+    let mut doc = xcpc_convert::render_trd(&book, &chapter_inputs);
     doc.active_plugin_id = active_plugin_id;
     doc.extra_font_key = extra_font_key;
     doc.extra_font_dirs = extra_font_dirs;
@@ -3222,7 +3207,7 @@ pub fn document_snippet_preview_with_engine(
                     active_plugin_id = Some(mount.plugin_id.clone());
                 } else {
                     book.template_import = None;
-                    missing_tpl_diag = Some(crate::Diagnostic {
+                    missing_tpl_diag = Some(xcpc_convert::Diagnostic {
                         error: true,
                         code: Some(PLUGIN_TEMPLATE_NOT_FOUND.into()),
                         message: format!(
@@ -3254,7 +3239,7 @@ pub fn document_snippet_preview_with_engine(
                 active_plugin_id = Some(mount.plugin_id.clone());
             } else {
                 book.template_import = None;
-                missing_tpl_diag = Some(crate::Diagnostic {
+                missing_tpl_diag = Some(xcpc_convert::Diagnostic {
                     error: true,
                     code: Some(PLUGIN_TEMPLATE_NOT_FOUND.into()),
                     message: format!(
@@ -3271,7 +3256,7 @@ pub fn document_snippet_preview_with_engine(
             book.template_import = Some(format!("/xcpc/{tpl_name}.typ"));
         } else {
             book.template_import = None;
-            missing_tpl_diag = Some(crate::Diagnostic {
+            missing_tpl_diag = Some(xcpc_convert::Diagnostic {
                 error: true,
                 code: Some(MISSING_TEMPLATE.into()),
                 message: format!(
@@ -3288,7 +3273,7 @@ pub fn document_snippet_preview_with_engine(
         title: String::new(),
         items: vec![&snippet],
     }];
-    let mut doc = crate::render_trd(&book, &chapters);
+    let mut doc = xcpc_convert::render_trd(&book, &chapters);
     doc.active_plugin_id = active_plugin_id;
     if let Some(d) = missing_tpl_diag {
         doc.diagnostics.push(d);

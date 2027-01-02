@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Instant, SystemTime};
 
-use xcpc_convert::publish;
+use crate::publish;
 use xcpc_domain::Patch;
 use xcpc_engine::Engine;
 use xcpc_storage::Workspace;

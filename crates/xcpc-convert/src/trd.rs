@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use xcpc_domain::{Language, PrintedSnippetCode, SnippetDetail, TemplateOptionValue, TrdMeta};
-use xcpc_storage::{preprocess_printed_code, strip_cpp_comments};
+use xcpc_domain::{
+    Language, PrintedSnippetCode, SnippetDetail, TemplateOptionValue, TrdMeta,
+    preprocess_printed_code, strip_cpp_comments,
+};
 
 use crate::{Document, Out, markdown, string, typst_options_dict, typst_string_array};
 

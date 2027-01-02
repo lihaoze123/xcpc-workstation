@@ -1,7 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { en, zhCN } from "./i18n";
 import { groupedSettingsNavItems, orderedSettingsNavItems, searchSettingsEntries } from "./SettingsView";
-import { goSettings, navHidden, resolveSettingsSection, setSpaceHidden, settingsSection } from "./store/navigation";
+import { navHidden, resolveSettingsSection, setSpaceHidden, settingsSection } from "./store/navigation";
 import { THEME_PRESETS } from "./theme";
 
 describe("SettingsView AppearancePane theme presets (Phase 8G-3)", () => {
@@ -163,9 +163,7 @@ describe("SettingsView workflow grouping & quick search", () => {
     expect(ids).not.toContain("layout");
   });
 
-  test("maps legacy sidebar -> navigation, editor -> appearance, and falls back from layout when authoring is hidden", () => {
-    expect(resolveSettingsSection("sidebar", false)).toBe("navigation");
-    expect(resolveSettingsSection("editor", false)).toBe("appearance");
+  test("falls back from layout to workspace when authoring is hidden", () => {
     expect(resolveSettingsSection("layout", false)).toBe("layout");
     expect(resolveSettingsSection("layout", true)).toBe("workspace");
 
@@ -173,12 +171,6 @@ describe("SettingsView workflow grouping & quick search", () => {
     const prevSection = settingsSection();
     try {
       navHidden.set([]);
-      goSettings("editor");
-      expect(settingsSection()).toBe("appearance");
-
-      goSettings("sidebar");
-      expect(settingsSection()).toBe("navigation");
-
       settingsSection.set("layout");
       setSpaceHidden("authoring", true);
       expect(settingsSection()).toBe("workspace");

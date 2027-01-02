@@ -30,7 +30,7 @@ use xcpc_storage::{Contest, Error, Workspace};
 /// Stable machine-readable lint rule codes.
 pub mod code {
     pub const MISSING_PROBLEM: &str = "missing_problem";
-    pub const MISSING_IMAGE: &str = "missing_image";
+    pub const MISSING_IMAGE: &str = xcpc_domain::LINT_CODE_MISSING_IMAGE;
     pub const MISSING_ATTACHMENT: &str = "missing_attachment";
     pub const INVALID_ATTACHMENT: &str = "invalid_attachment";
     pub const SAMPLE_UNPAIRED: &str = "sample_unpaired";
@@ -38,7 +38,7 @@ pub mod code {
     pub const MISSING_IO_SECTION: &str = "missing_io_section";
     pub const MISSING_INTERACTION_SECTION: &str = "missing_interaction_section";
     pub const MISSING_SUBTASKS_SECTION: &str = "missing_subtasks_section";
-    pub const MISSING_EDITORIAL: &str = "missing_editorial";
+    pub const MISSING_EDITORIAL: &str = xcpc_domain::LINT_CODE_MISSING_EDITORIAL;
     pub const PACKAGE_UNVERIFIED: &str = "package_unverified";
     pub const PACKAGE_STALE: &str = "package_stale";
     pub const PACKAGE_FAILED: &str = "package_failed";
@@ -101,53 +101,7 @@ pub struct LintOptions<'a> {
     pub stage: CheckStage,
 }
 
-/// Validates and normalizes an image URL referenced inside `problem_dir` into a
-/// workspace-relative `/`-separated path (without a leading `/`).
-///
-/// Rejects empty paths, external/data URLs, absolute paths, backslashes, `..` escaping
-/// `problem_dir`, and paths pointing to `problem_dir` itself.
-pub fn resolve_image_path(problem_dir: &str, url: &str) -> Result<String, String> {
-    if url.trim().is_empty() {
-        return Err("picture path is empty".to_owned());
-    }
-    if url.contains("://") || url.starts_with("data:") {
-        return Err(format!(
-            "picture {url:?}: only files of the problem can be shown"
-        ));
-    }
-    if url.starts_with('/') {
-        return Err(format!(
-            "picture {url:?}: write a path relative to the problem"
-        ));
-    }
-    if url.contains('\\') {
-        return Err(format!(
-            "picture {url:?}: use '/' in relative picture paths"
-        ));
-    }
-    let mut parts: Vec<&str> = problem_dir.split('/').filter(|p| !p.is_empty()).collect();
-    let base = parts.len();
-    for part in url.split('/') {
-        match part {
-            "" | "." => {}
-            ".." if parts.len() > base => {
-                parts.pop();
-            }
-            ".." => {
-                return Err(format!(
-                    "picture {url:?} is outside the problem's directory"
-                ));
-            }
-            p => parts.push(p),
-        }
-    }
-    if parts.len() == base {
-        return Err(format!(
-            "picture {url:?}: write a file path inside the problem"
-        ));
-    }
-    Ok(parts.join("/"))
-}
+pub use xcpc_domain::resolve_image_path;
 
 /// Runs all problem-level lint rules on `problems/<id>`.
 ///

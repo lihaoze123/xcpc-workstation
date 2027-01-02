@@ -143,8 +143,8 @@ pub struct Preview {
 impl Preview {
     #[allow(clippy::new_without_default)] // the JS constructor
     /// Opens the workspace named by `XCPC_WORKSPACE`, else the one containing the current
-    /// directory, else the most recent workspace recorded in `<dataDir>/prefs.json` (or
-    /// legacy `last-workspace`). Pass `process.dataDir` for persistence; `null` disables it.
+    /// directory, else the most recent workspace recorded in `<dataDir>/prefs.json`.
+    /// Pass `process.dataDir` for persistence; `null` disables it.
     pub fn new(data_dir: Option<String>) -> Self {
         linux_chrome::strip_titlebar_icon_once();
         let app = xcpc_app::AppController::new(data_dir);

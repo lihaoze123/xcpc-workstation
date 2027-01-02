@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
-use xcpc_convert::publish;
+use xcpc_app::publish;
 use xcpc_domain::{
     BundleOptions, Patch, SnippetMeta, SnippetMetaPatch, SnippetVerifySpec, SnippetVerifyStatus,
     TrdChapter, TrdMetaPatch,

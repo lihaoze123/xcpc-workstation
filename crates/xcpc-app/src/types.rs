@@ -6,9 +6,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::publish::{self, Kind, Target};
 #[cfg(feature = "nsh")]
 use nsh_core::element::{JsHost, JsIn, JsKind, JsOwned, JsValue, PropError, TsTypes};
-use xcpc_convert::publish::{self, Kind, Target};
 use xcpc_domain::{
     BatchItemStatus, BatchReport, ContestMetaPatch, DiffKind, Language, Limits, LimitsPatch,
     OverridePatch, Patch, ProblemMetaPatch, Source, TemplateOptionValue, TemplateOptionsPatch,
@@ -190,8 +190,8 @@ pub struct WorkspaceInfo {
     /// Its directory; empty when none is open.
     pub root: String,
     pub read_only: bool,
-    /// True when startup tried to reopen the last remembered workspace (`prefs.json` or
-    /// legacy `last-workspace`) and its directory no longer exists or lacks `workspace.toml`.
+    /// True when startup tried to reopen the last remembered workspace (`prefs.json`)
+    /// and its directory no longer exists or lacks `workspace.toml`.
     /// False on a fresh launch with no history or once any workspace is opened/initialized.
     pub last_workspace_missing: bool,
     /// What could not be read, or why the folder picked is no workspace.

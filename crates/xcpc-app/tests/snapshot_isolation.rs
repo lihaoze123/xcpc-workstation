@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use xcpc_convert::publish::{self, Kind, Target};
+use xcpc_app::publish::{self, Kind, Target};
 use xcpc_domain::{ContestMetaPatch, Language, SnippetMeta, TrdChapter, TrdMetaPatch};
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_storage::{init_example_workspace_with_options, init_workspace};

@@ -1229,27 +1229,12 @@ fn fuzzy_jump_frecency_and_prefs_persistence() {
     let boosted_after_restart = restarted.fuzzy_jump("graph".into(), None);
     assert_eq!(boosted_after_restart[0].id, "graph-b");
 
-    // Legacy `last-workspace` migration when `prefs.json` is absent.
-    let legacy_data = TempDir::new("legacy-prefs");
-    std::fs::write(
-        legacy_data.0.join("last-workspace"),
-        format!("{}\n", ws.0.display()),
-    )
-    .unwrap();
-    let migrated = Preview::new(Some(legacy_data.0.display().to_string()));
-    assert_eq!(migrated.recent_workspaces().len(), 1);
-    let expected_ws = xcpc_storage::canonicalize_clean(&ws.0)
-        .unwrap_or_else(|_| ws.0.clone())
-        .display()
-        .to_string();
-    assert_eq!(migrated.recent_workspaces()[0], expected_ws);
-
     // Verify invalid split_ratio is safely clamped.
-    migrated.save_prefs(AppPrefsJs {
+    restarted.save_prefs(AppPrefsJs {
         split_ratio: f64::NAN,
         ..Default::default()
     });
-    assert!((migrated.load_prefs().split_ratio - 0.5).abs() < 1e-9);
+    assert!((restarted.load_prefs().split_ratio - 0.5).abs() < 1e-9);
 }
 
 #[test]
@@ -1469,23 +1454,13 @@ fn last_workspace_missing_flags_deleted_or_invalid_remembered_workspace() {
     assert!(invalid_info.root.is_empty());
     assert!(invalid_info.last_workspace_missing);
 
-    // 4. Legacy last-workspace pointing to a deleted path -> true; opening a valid workspace resets to false.
-    let legacy_data = TempDir::new("legacy-missing");
-    std::fs::write(
-        legacy_data.0.join("last-workspace"),
-        format!("{}\n", gone.display()),
-    )
-    .unwrap();
-    let legacy_state =
-        crate::state::State::new_with_sources(Some(legacy_data.0.clone()), None, &empty_cwd.0);
-    assert!(legacy_state.info().last_workspace_missing);
-
+    // 4. Opening a valid workspace resets last_workspace_missing to false.
     let valid_ws = TempDir::new("valid-reopen");
     let ws = xcpc_storage::init_workspace(&valid_ws.0).unwrap();
-    let old = legacy_state.install_workspace(ws);
+    let old = invalid_state.install_workspace(ws);
     drop(old);
-    assert!(!legacy_state.info().last_workspace_missing);
-    assert!(!legacy_state.info().root.is_empty());
+    assert!(!invalid_state.info().last_workspace_missing);
+    assert!(!invalid_state.info().root.is_empty());
 }
 
 #[test]

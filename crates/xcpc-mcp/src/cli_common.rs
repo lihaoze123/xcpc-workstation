@@ -9,7 +9,7 @@ use anyhow::Context as _;
 use clap::{Args, ValueEnum};
 use serde::Serialize;
 use serde_json::json;
-use xcpc_convert::publish::{Kind, Report, Target};
+use xcpc_app::publish::{Kind, Report, Target};
 use xcpc_domain::{BatchItemStatus, BatchReport, Difficulty, Language, Patch};
 use xcpc_engine::FontOptions;
 use xcpc_storage::Workspace;

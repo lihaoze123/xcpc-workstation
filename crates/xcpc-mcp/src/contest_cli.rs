@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use serde_json::json;
-use xcpc_convert::publish::Report;
+use xcpc_app::publish::Report;
 use xcpc_domain::{ContestMetaPatch, DiffKind, LimitsPatch, OverridePatch, Patch};
 
 use crate::Cli;
