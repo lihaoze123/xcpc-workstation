@@ -1,14 +1,17 @@
 // Space navigation, nav rail layout, settings routing, and global shell modals.
 
 import { batch, signal } from "nsh";
+import type { WorkspaceInfo } from "xcpc-workstation/native";
 import type { ExtCategory, ExtFilter } from "../extensionCategories";
 import { isPinnedSpace, orderedTopSpaces, spaceVisible, visibleSpaces, type NavOpts, type Space, type TopSpace } from "../logic";
+import { workspaceProfileStatus } from "../workspaceProfile";
 import { loadPrefs, savePrefs } from "./prefs";
 import {
   hasWorkspace,
   onWorkspaceProfileReload,
   onWorkspaceReset,
   onWorkspaceSnapshot,
+  onWorkspaceSwitched,
   setQuickStartNavigator,
 } from "./workspace";
 
@@ -223,6 +226,22 @@ onWorkspaceProfileReload(() => {
     navHidden.set(nextPrefs.navHidden ?? []);
     if (!spaceEnabled(space())) space.set(firstVisibleSpace());
   });
+});
+
+/** Reveals Authoring when switching to a workspace with problems or contests, unless `.xcpc/profile.toml` explicitly hides it. */
+export function maybeAutoRevealAuthoring(
+  next: Pick<WorkspaceInfo, "problems" | "contests">,
+  profileNavHidden?: readonly string[] | null,
+): boolean {
+  if (next.problems.length === 0 && next.contests.length === 0) return false;
+  if (!spaceHidden("authoring")) return false;
+  if (profileNavHidden?.includes("authoring")) return false;
+  setSpaceHidden("authoring", false);
+  return true;
+}
+
+onWorkspaceSwitched((next) => {
+  maybeAutoRevealAuthoring(next, workspaceProfileStatus().profileNavHidden);
 });
 
 setQuickStartNavigator((next) => {

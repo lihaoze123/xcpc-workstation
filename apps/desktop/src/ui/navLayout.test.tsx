@@ -1,6 +1,15 @@
 import { describe, expect, open, test } from "nsh/test";
 import { spaceVisible, visibleSpaces } from "./logic";
-import { navHidden, setSpaceHidden, settingsSection } from "./store/navigation";
+import {
+  authoringTab,
+  goAuthoring,
+  maybeAutoRevealAuthoring,
+  navHidden,
+  setSpaceHidden,
+  settingsSection,
+  space,
+  spaceHidden,
+} from "./store/navigation";
 
 describe("Settings → 外观 / 侧栏导航 (v0.12 §2.1)", () => {
   test("lists spaces in rail order, hides any top space including tools, and keeps the last one on", async () => {
@@ -50,5 +59,69 @@ describe("Settings → 外观 / 侧栏导航 (v0.12 §2.1)", () => {
     expect(spaceVisible("training", opts)).toBe(false);
     expect(spaceVisible("notes", opts)).toBe(false);
     expect(visibleSpaces(opts)).toEqual(["info", "tools", "settings"]);
+  });
+
+  test("auto-reveals authoring when switching to a workspace with problems or contests without leaving training", () => {
+    const prevHidden = navHidden();
+    const prevSpace = space();
+    try {
+      navHidden.set(["authoring"]);
+      space.set("training");
+
+      // Empty workspace keeps authoring hidden.
+      expect(maybeAutoRevealAuthoring({ problems: [], contests: [] }, null)).toBe(false);
+      expect(spaceHidden("authoring")).toBe(true);
+
+      // Explicit .xcpc/profile.toml nav_hidden containing "authoring" is respected.
+      expect(
+        maybeAutoRevealAuthoring(
+          { problems: [{ id: "p1" } as never], contests: [] },
+          ["authoring"],
+        ),
+      ).toBe(false);
+      expect(spaceHidden("authoring")).toBe(true);
+
+      // Workspace with problems or contests reveals authoring without switching away from training.
+      expect(
+        maybeAutoRevealAuthoring(
+          { problems: [{ id: "p1" } as never], contests: [] },
+          null,
+        ),
+      ).toBe(true);
+      expect(spaceHidden("authoring")).toBe(false);
+      expect(space()).toBe("training");
+
+      // Also works for contests-only workspaces.
+      navHidden.set(["authoring"]);
+      expect(
+        maybeAutoRevealAuthoring(
+          { problems: [], contests: [{ id: "c1" } as never] },
+          [],
+        ),
+      ).toBe(true);
+      expect(spaceHidden("authoring")).toBe(false);
+      expect(space()).toBe("training");
+    } finally {
+      navHidden.set(prevHidden);
+      space.set(prevSpace);
+    }
+  });
+
+  test("enabling authoring from recovery navigates to authoring problems tab", () => {
+    const prevHidden = navHidden();
+    const prevSpace = space();
+    const prevTab = authoringTab();
+    try {
+      navHidden.set(["authoring"]);
+      space.set("training");
+      setSpaceHidden("authoring", false);
+      goAuthoring("problems");
+      expect(spaceHidden("authoring")).toBe(false);
+      expect(authoringTab()).toBe("problems");
+    } finally {
+      navHidden.set(prevHidden);
+      space.set(prevSpace);
+      authoringTab.set(prevTab);
+    }
   });
 });

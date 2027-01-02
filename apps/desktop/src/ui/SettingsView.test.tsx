@@ -307,3 +307,29 @@ describe("SettingsView ToolchainPane environment assistant (Phase 11A, folded in
     await app.waitUntil(() => app.texts().some((line) => line.includes("已清理 1 个 PCH 缓存")));
   });
 });
+
+describe("Authoring recovery restores Layout settings section", () => {
+  test("unhiding authoring restores layout section and supports navigation settings jump", () => {
+    const prevHidden = navHidden();
+    const prevSection = settingsSection();
+    try {
+      navHidden.set(["authoring"]);
+      expect(resolveSettingsSection("layout")).toBe("workspace");
+      expect(
+        groupedSettingsNavItems(true).some((g) => g.items.some((it) => it.id === "layout")),
+      ).toBe(false);
+
+      goSettings("navigation");
+      expect(settingsSection()).toBe("navigation");
+
+      setSpaceHidden("authoring", false);
+      expect(resolveSettingsSection("layout")).toBe("layout");
+      expect(
+        groupedSettingsNavItems(false).some((g) => g.items.some((it) => it.id === "layout")),
+      ).toBe(true);
+    } finally {
+      navHidden.set(prevHidden);
+      settingsSection.set(prevSection);
+    }
+  });
+});

@@ -281,11 +281,12 @@ export function stdRatioWords(ratio: number | null | undefined): string {
 
 const UNCHECKED_CODES = new Set(["package_stale", "package_unverified"]);
 
-/** A contest problem's mark from its audit row (§3.1): error-level findings make a red dot. */
-export function markForAuditRow(row: ProblemAuditRowJs | undefined): StatusMarkKind {
+/** A contest problem's mark from its audit row (§3.1): error-level findings (and warnings when `failOn === "warning"`) make a red dot. */
+export function markForAuditRow(row: ProblemAuditRowJs | undefined, failOn?: string): StatusMarkKind {
   if (!row || row.verificationStatus === "statement_only") return "none";
   if (row.verificationStatus === "failed") return "issues";
   if (row.riskFlags.some((f) => f.level === "error" && !UNCHECKED_CODES.has(f.code))) return "issues";
+  if (failOn === "warning" && row.riskFlags.some((f) => f.level === "warning")) return "issues";
   if (row.verificationStatus === "stale" || row.verificationStatus === "unbuilt") return "unchecked";
   return "passed";
 }
@@ -312,6 +313,9 @@ export interface ContestStatusActions {
 /** The contest title bar's status slot (§3.2, §4): 「2 题有问题」「1 题未检查」「可以定稿」. */
 export function contestStatusModel(input: ContestStatusInput, actions: ContestStatusActions): StatusModel {
   const rows = (input.report?.problems ?? []).filter((r) => r.verificationStatus !== "statement_only");
+  const policy = input.report?.policyResult;
+  const failOn = policy?.failOn;
+  const policyFailed = policy?.passed === false;
   if (input.running) {
     return {
       mark: "running",
@@ -320,7 +324,7 @@ export function contestStatusModel(input: ContestStatusInput, actions: ContestSt
       reminders: [],
     };
   }
-  if (rows.length === 0 && !input.error) return { mark: "none", label: "", items: [], reminders: [] };
+  if (rows.length === 0 && !input.error && !policyFailed) return { mark: "none", label: "", items: [], reminders: [] };
   if (input.compilerMissing) {
     return {
       mark: "issues",
@@ -348,12 +352,17 @@ export function contestStatusModel(input: ContestStatusInput, actions: ContestSt
   let issueProblems = 0;
   let uncheckedProblems = 0;
   for (const r of rows) {
-    const mark = markForAuditRow(r);
+    const mark = markForAuditRow(r, failOn);
     const flags = r.riskFlags;
     if (mark === "issues") {
       issueProblems += 1;
       for (const f of flags.filter((f) => f.level === "error" && !UNCHECKED_CODES.has(f.code))) {
         items.push({ id: `${r.problemId}:${f.code}`, text: stripProblemPrefix(f.message), where: where(r), onGo: () => actions.goProblem(r.problemId) });
+      }
+      if (failOn === "warning") {
+        for (const f of flags.filter((f) => f.level === "warning")) {
+          items.push({ id: `${r.problemId}:${f.code}`, text: stripProblemPrefix(f.message), where: where(r), onGo: () => actions.goProblem(r.problemId) });
+        }
       }
     } else if (mark === "unchecked") {
       uncheckedProblems += 1;
@@ -364,8 +373,10 @@ export function contestStatusModel(input: ContestStatusInput, actions: ContestSt
         onGo: () => actions.goProblem(r.problemId),
       });
     }
-    for (const f of flags.filter((f) => f.level === "warning")) {
-      reminders.push({ id: `${r.problemId}:${f.code}`, text: stripProblemPrefix(f.message), where: where(r), onGo: () => actions.goProblem(r.problemId) });
+    if (failOn !== "warning") {
+      for (const f of flags.filter((f) => f.level === "warning")) {
+        reminders.push({ id: `${r.problemId}:${f.code}`, text: stripProblemPrefix(f.message), where: where(r), onGo: () => actions.goProblem(r.problemId) });
+      }
     }
   }
 
@@ -393,6 +404,19 @@ export function contestStatusModel(input: ContestStatusInput, actions: ContestSt
   }
   if (uncheckedProblems > 0) {
     return { mark: "unchecked", label: t("contestCheck.unchecked", { count: uncheckedProblems }), items: unchecked, reminders };
+  }
+  if (policyFailed) {
+    const levelLabel = failOn === "warning" ? t("contestCheck.policyLevel.warning") : t("contestCheck.policyLevel.error");
+    const violationItems: StatusItem[] = (policy?.violations ?? []).map((v, idx) => ({
+      id: `policy:${idx}`,
+      text: stripProblemPrefix(v),
+    }));
+    return {
+      mark: "issues",
+      label: t("contestCheck.policyBlocked", { level: levelLabel }),
+      items: violationItems,
+      reminders,
+    };
   }
   return { mark: "passed", label: t("contestCheck.ready"), items: [], reminders };
 }

@@ -1,7 +1,9 @@
 // Pure UI logic for Snippets and Living TRDs (no NSH / native imports so unit tests run headless).
 
 import type {
+  SnippetDetail,
   SnippetSummaryItem,
+  SnippetVerifySpec,
   SnippetVerifyStatus,
   TrdChapter,
   TrdPreflightIssue,
@@ -205,4 +207,163 @@ export function snippetMark(status: string, hasCode: boolean): "issues" | "none"
   if (!hasCode) return "none";
   if (status === "failed") return "issues";
   return "none";
+}
+
+export interface SnippetCodeFileEntry {
+  fileName: string;
+  existsOnDisk: boolean;
+}
+
+/** Extracts the basename (`verify.cpp`) from a workspace-relative path (`snippets/seg/verify.cpp`). */
+export function snippetFileNameFromPath(path: string): string {
+  const norm = path.replace(/\\/g, "/");
+  const idx = norm.lastIndexOf("/");
+  return idx >= 0 ? norm.slice(idx + 1) : norm;
+}
+
+/** Returns the editable C++ verification file referenced by a verify spec, if any. */
+export function verifySpecFileName(spec: SnippetVerifySpec): string | undefined {
+  const raw = spec.kind === "self" ? spec.file : spec.adapter;
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed || trimmed.includes("/") || trimmed.includes("\\")) return undefined;
+  return trimmed;
+}
+
+function isVerifyCodeFileName(name: string): boolean {
+  return name.endsWith(".cpp") || name.endsWith(".hpp") || name.endsWith(".h");
+}
+
+/**
+ * Collects the ordered inline file tabs for Snippet Studio's `Code` tab:
+ * `code.hpp`, `test.cpp` (when present, declared, or newly created), and every `.cpp` file
+ * present in `detail.verifyFiles` or declared in `detail.meta.verify` (plus `extraFiles`).
+ */
+export function collectSnippetCodeFiles(
+  detail: SnippetDetail | undefined,
+  extraFiles: Iterable<string> = [],
+): SnippetCodeFileEntry[] {
+  if (!detail) return [];
+  const onDisk = new Set<string>();
+  const out: SnippetCodeFileEntry[] = [];
+  const seen = new Set<string>();
+
+  const push = (fileName: string, existsOnDisk: boolean) => {
+    if (!fileName || seen.has(fileName)) return;
+    seen.add(fileName);
+    out.push({ fileName, existsOnDisk });
+  };
+
+  if (detail.code) {
+    onDisk.add("code.hpp");
+    push("code.hpp", true);
+  }
+  if (detail.testFile) {
+    onDisk.add("test.cpp");
+  }
+  for (const vf of detail.verifyFiles ?? []) {
+    const name = snippetFileNameFromPath(vf.path);
+    if (name && name !== "code.hpp" && name !== "notes.md") {
+      onDisk.add(name);
+    }
+  }
+
+  const declared: string[] = [];
+  for (const spec of detail.meta.verify ?? []) {
+    const name = verifySpecFileName(spec);
+    if (name && name !== "code.hpp" && isVerifyCodeFileName(name)) {
+      declared.push(name);
+    }
+  }
+
+  const extras = new Set<string>();
+  for (const name of extraFiles) {
+    if (name && name !== "code.hpp" && name !== "notes.md" && isVerifyCodeFileName(name)) {
+      extras.add(name);
+    }
+  }
+
+  if (onDisk.has("test.cpp") || declared.includes("test.cpp") || extras.has("test.cpp")) {
+    push("test.cpp", onDisk.has("test.cpp"));
+  }
+
+  for (const vf of detail.verifyFiles ?? []) {
+    const name = snippetFileNameFromPath(vf.path);
+    if (name && name !== "code.hpp" && name !== "notes.md" && name !== "test.cpp" && isVerifyCodeFileName(name)) {
+      push(name, true);
+    }
+  }
+
+  for (const name of declared) {
+    if (name !== "test.cpp") {
+      push(name, onDisk.has(name));
+    }
+  }
+
+  for (const name of extras) {
+    if (name !== "test.cpp") {
+      push(name, onDisk.has(name));
+    }
+  }
+
+  return out;
+}
+
+/** Builds the initial per-file text buffer map from a loaded `SnippetDetail`. */
+export function buildSnippetFileBuffers(detail: SnippetDetail | undefined): Record<string, string> {
+  if (!detail) return {};
+  const buffers: Record<string, string> = {};
+  buffers["code.hpp"] = detail.code?.text ?? "";
+  buffers["notes.md"] = detail.notes?.text ?? "";
+  if (detail.testFile) {
+    buffers["test.cpp"] = detail.testFile.text;
+  }
+  for (const vf of detail.verifyFiles ?? []) {
+    const name = snippetFileNameFromPath(vf.path);
+    if (name) buffers[name] = vf.text;
+  }
+  return buffers;
+}
+
+/** Merges freshly loaded disk content into `current`, preserving any file currently marked dirty. */
+export function mergeSnippetFileBuffers(
+  current: Readonly<Record<string, string>>,
+  dirtyFiles: ReadonlySet<string>,
+  detail: SnippetDetail | undefined,
+): Record<string, string> {
+  const loaded = buildSnippetFileBuffers(detail);
+  const next: Record<string, string> = { ...loaded };
+  for (const fileName of dirtyFiles) {
+    if (Object.prototype.hasOwnProperty.call(current, fileName)) {
+      next[fileName] = current[fileName];
+    }
+  }
+  return next;
+}
+
+/** Generates a minimal C++ starter template for a newly created verification file. */
+export function verifyFileStarterTemplate(fileName: string, spec?: SnippetVerifySpec): string {
+  if (spec && spec.kind !== "self") {
+    return [
+      '#include "code.hpp"',
+      "#include <iostream>",
+      "",
+      "int main() {",
+      "    std::ios::sync_with_stdio(false);",
+      "    std::cin.tie(nullptr);",
+      "    return 0;",
+      "}",
+      "",
+    ].join("\n");
+  }
+  void fileName;
+  return [
+    '#include "code.hpp"',
+    "#include <cassert>",
+    "",
+    "int main() {",
+    "    // Add assertions for this snippet",
+    "    return 0;",
+    "}",
+    "",
+  ].join("\n");
 }

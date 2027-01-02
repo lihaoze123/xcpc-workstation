@@ -21,6 +21,7 @@ import type {
 import { notesEnabled } from "./notesStore";
 import { preview } from "../store/bridge";
 import { revision } from "../store/workspace";
+import type { UiError } from "../errors";
 import type { PracticeView } from "../training/types";
 import type { NoteAssetImportResult, NoteLinkCandidates, NoteLinks, NoteView, NotesListResult } from "./types";
 
@@ -53,30 +54,45 @@ function host(): NotesBridgeHost {
   return override ?? (preview as unknown as NotesBridgeHost);
 }
 
-const EMPTY_LIST: NotesListResult = { notes: [], total: 0, all: 0, pinned: 0, tags: [], labels: {} };
 const EMPTY_DOC: FeedRenderDocJs = { blocks: [] };
 
 export type NotesListRequest = NotesListRequestJs;
+export type NotesListReadResult =
+  | { ok: true; data: NotesListResult }
+  | { ok: false; error: UiError };
 
-export function notesList(req: NotesListRequest): NotesListResult {
+function toNotesListReadResult(res: NotesListResultJs): NotesListReadResult {
+  if (res.ok && res.data) {
+    return { ok: true, data: res.data };
+  }
+  return {
+    ok: false,
+    error: {
+      code: res.code ?? undefined,
+      error: res.error ?? "failed to load notes",
+    },
+  };
+}
+
+export function notesList(req: NotesListRequest): NotesListReadResult {
   const fn = host().notesList;
-  if (typeof fn !== "function") return EMPTY_LIST;
+  if (typeof fn !== "function") {
+    return { ok: false, error: { code: "unavailable", error: "notesList unavailable" } };
+  }
   try {
-    const res = fn.call(host(), req);
-    return res.ok && res.data ? res.data : EMPTY_LIST;
-  } catch {
-    return EMPTY_LIST;
+    return toNotesListReadResult(fn.call(host(), req));
+  } catch (err) {
+    return { ok: false, error: { error: err instanceof Error ? err.message : String(err) } };
   }
 }
 
-export async function notesListAsync(req: NotesListRequest): Promise<NotesListResult> {
+export async function notesListAsync(req: NotesListRequest): Promise<NotesListReadResult> {
   const h = host();
   if (typeof h.notesListAsync === "function") {
     try {
-      const res = await h.notesListAsync(req);
-      return res.ok && res.data ? res.data : EMPTY_LIST;
-    } catch {
-      return EMPTY_LIST;
+      return toNotesListReadResult(await h.notesListAsync(req));
+    } catch (err) {
+      return { ok: false, error: { error: err instanceof Error ? err.message : String(err) } };
     }
   }
   return notesList(req);

@@ -49,10 +49,12 @@ import {
   goSpace,
   paletteOpen,
   requestNewWorkspace,
+  setSpaceHidden,
   authoringTab,
   navOpts,
   space,
   spaceEnabled,
+  spaceHidden,
 } from "./store/navigation";
 import { openToolPlugin, pluginsRevision } from "./store/plugins";
 import { sidebarOpen, toggleSidebar } from "./store/prefs";
@@ -298,6 +300,18 @@ function actions(): Action[] {
     { id: "a:space-snippets", category: "nav", icon: "codeXml", label: t("space.snippets"), keywords: ["snippets", "trd", "algorithms", "算法库", "模板册", "suanfaku"], shortcut: spaceShortcut("snippets"), run: () => goSpace("snippets"), when: () => hasWorkspace() && spaceEnabled("snippets") },
     { id: "a:space-problems", category: "nav", icon: "libraryBig", label: t("authoring.tab.problems"), keywords: ["problems", "library", "authoring", "题库", "出题", "tiku"], run: () => goAuthoring("problems"), when: () => hasWorkspace() && spaceEnabled("authoring") },
     { id: "a:space-contests", category: "nav", icon: "trophy", label: t("authoring.tab.contests"), keywords: ["contests", "authoring", "比赛", "出题", "bisai"], run: () => goAuthoring("contests"), when: () => hasWorkspace() && spaceEnabled("authoring") },
+    {
+      id: "a:enable-authoring",
+      category: "nav",
+      icon: "libraryBig",
+      label: t("palette.action.enableAuthoring"),
+      keywords: ["authoring", "problems", "contests", "show", "enable", "出题", "题库", "比赛", "显示", "开启", "chuti"],
+      run: () => {
+        setSpaceHidden("authoring", false);
+        goAuthoring("problems");
+      },
+      when: () => hasWorkspace() && spaceHidden("authoring"),
+    },
     // Source actions belong to 导航 / 动态 / 榜单, 「管理知识库」 to 百科 (Phase 9D §4.5); run from the
     // other segment (found by a query), they switch to where they act.
     { id: "a:info-refresh", category: "context", icon: "refreshCw", label: t("palette.action.infoRefresh"), keywords: ["info", "refresh", "sync", "feed", "刷新", "信息源", "同步", "shuaxin"], run: () => goInfo(infoSubTab() === "wiki" || infoSubTab() === "schedule" ? "nav" : undefined, { triggerSync: true }), when: () => spaceEnabled("info"), contextWhen: () => !inStudio && curSpace === "info" && infoSubTab() !== "wiki" && infoSubTab() !== "schedule" },
@@ -305,6 +319,7 @@ function actions(): Action[] {
     { id: "a:info-manage-wiki", category: "context", icon: "slidersHorizontal", label: t("palette.action.infoManageWiki"), keywords: ["info", "wiki", "knowledge", "pack", "library", "manage", "百科", "知识库", "知识包", "管理", "guanli", "zhishiku"], run: () => { goInfo("wiki"); wikiManagerOpen.set(true); }, when: () => spaceEnabled("info"), contextWhen: () => !inStudio && curSpace === "info" && infoSubTab() === "wiki" },
     { id: "a:space-tools", category: "nav", icon: "wrench", label: t("space.tools"), keywords: ["tools", "toolbox", "plugin", "extension", "工具", "扩展", "插件", "gongju"], shortcut: spaceShortcut("tools"), run: () => goSpace("tools"), when: () => spaceEnabled("tools") },
     { id: "a:space-settings", category: "nav", icon: "settings", label: t("space.settings"), keywords: ["settings", "preferences", "设置", "shezhi"], shortcut: spaceShortcut("settings"), run: () => goSpace("settings") },
+    { id: "a:navigation", category: "nav", icon: "panelLeft", label: t("palette.action.navigation"), keywords: ["navigation", "sidebar", "nav", "导航", "侧栏", "daohang", "celan"], run: () => goSettings("navigation") },
     { id: "a:appearance", category: "nav", icon: "palette", label: t("palette.action.appearance"), keywords: ["appearance", "theme", "dark", "light", "language", "sidebar", "nav", "外观", "主题", "语言", "侧栏", "导航", "waiguan", "yuyan", "celan"], run: () => goSettings("appearance") },
     { id: "a:editor", category: "nav", icon: "squareCode", label: t("palette.action.editorSettings"), keywords: ["editor", "font", "ligature", "编辑器", "字号", "行高", "连字", "bianjiqi"], run: () => goSettings("appearance") },
     { id: "a:toolchain", category: "nav", icon: "terminal", label: t("palette.action.toolchain"), keywords: ["toolchain", "compiler", "g++", "clang++", "cxx", "编译器", "工具链", "bianyiqi"], run: () => goSettings("toolchain") },
@@ -738,9 +753,9 @@ function PaletteBody(props: { anchored: boolean; width: number }) {
       ...(q ? { query: q } : {}),
     };
     const runFetch = () => {
-      void notesListAsync(req).then((parsed) => {
+      void notesListAsync(req).then((res) => {
         if (seq !== noteReqSeq) return;
-        noteHits.set(mapNotePaletteHits(parsed));
+        noteHits.set(res.ok ? mapNotePaletteHits(res.data) : []);
       });
     };
     if (!q) {

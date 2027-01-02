@@ -71,19 +71,25 @@ export function ContestCheckBar(props: {
     ),
   );
 
-  // Count shown on `[● 检查 N]`: number of problems with issues, or number unchecked when no issues.
+  // Count shown on `[● 检查 N]`: number of problems with issues, or number unchecked when no issues,
+  // or policy violations when the audit policy fails without per-problem issues.
   const badgeCount = computed(() => {
     if (compilerMissing() || (notice() ?? state()?.error)) return 0;
-    const rows = (state()?.report?.problems ?? []).filter((r) => r.verificationStatus !== "statement_only");
+    const report = state()?.report;
+    const failOn = report?.policyResult?.failOn;
+    const rows = (report?.problems ?? []).filter((r) => r.verificationStatus !== "statement_only");
     let issues = 0;
     let unchecked = 0;
     for (const r of rows) {
-      const m = markForAuditRow(r);
+      const m = markForAuditRow(r, failOn);
       if (m === "issues") issues += 1;
       else if (m === "unchecked") unchecked += 1;
     }
     if (issues > 0) return issues;
     if (unchecked > 0) return unchecked;
+    if (report?.policyResult?.passed === false) {
+      return Math.max(1, report.policyResult.violations.length);
+    }
     return 0;
   });
 

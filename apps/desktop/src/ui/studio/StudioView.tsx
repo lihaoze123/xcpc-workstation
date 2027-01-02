@@ -1025,7 +1025,10 @@ export function StudioView(props: { active: boolean }) {
     const b = contestBatch();
     if (b?.running && b.currentProblemId === problemId) return "running";
     const report = contestCheck()?.report;
-    return markForAuditRow(report?.problems.find((r) => r.problemId === problemId));
+    return markForAuditRow(
+      report?.problems.find((r) => r.problemId === problemId),
+      report?.policyResult?.failOn,
+    );
   }
 
   /** 「前往」 from the contest status popover: that problem's 出题 panel. */

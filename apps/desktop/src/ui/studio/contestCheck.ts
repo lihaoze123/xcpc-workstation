@@ -91,10 +91,19 @@ export function startContestCheck(
         } else {
           const rep = contestCheck()?.contestId === contestId ? contestCheck()?.report : undefined;
           const issues = rep ? rep.summary.failedCount : ev.snapshot.failed;
+          const policyFailed = rep?.policyResult?.passed === false;
           if (issues > 0 || ev.snapshot.failed > 0) {
             showToast({
               tone: "issues",
               text: t("toast.contestCheckIssues", { count: Math.max(issues, ev.snapshot.failed) }),
+              action: viewAction,
+            });
+          } else if (policyFailed) {
+            showToast({
+              tone: "issues",
+              text: t("toast.contestCheckPolicyBlocked", {
+                count: Math.max(1, rep?.policyResult?.violations.length ?? 0),
+              }),
               action: viewAction,
             });
           } else if (rep?.summary.readyForFreeze) {
