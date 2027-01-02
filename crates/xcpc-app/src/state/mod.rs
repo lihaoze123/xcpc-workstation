@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::SystemTime;
 
-use xcpc_convert::publish::{self, Kind, Target};
+use crate::publish::{self, Kind, Target};
 use xcpc_engine::{Compiled, Engine, FontOptions};
 use xcpc_storage::{WORKSPACE_FILE, WatchEvent, Workspace, WorkspaceIndex, WorkspaceWatcher};
 

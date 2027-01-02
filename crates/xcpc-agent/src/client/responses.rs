@@ -11,18 +11,16 @@
 //! - 0ms `CancelToken` abort and per-chunk stall timeout via `tokio::select!`
 
 use super::http::{
-    build_headers, build_http_client, format_error_body, normalize_base_url, read_text_with_cancel,
-    redact_secrets, send_with_cancel,
+    build_headers, build_http_client, ensure_success_response, normalize_base_url, redact_secrets,
+    send_with_cancel,
 };
-use super::sse::{SseEvent, SseParser};
+use super::sse::{SseEvent, drive_sse_stream};
 use super::types::{
     AgentStreamEvent, CancelToken, ClientConfig, ClientError, ContentPart, Message, MessageRole,
     ReasoningBlob, StreamResponse, ToolCall, ToolDefinition, Usage,
 };
-use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 /// Builds the JSON request body for `POST {base_url}/responses`.
 pub(crate) fn build_request_body(
@@ -227,57 +225,17 @@ where
     let req = client.post(&url).headers(headers).json(&body);
     let response = send_with_cancel(req, Some(cancel), &secrets).await?;
 
-    let status = response.status();
-    if !status.is_success() {
-        let err_body = read_text_with_cancel(response, Some(cancel), &secrets).await?;
-        return Err(ClientError::Http {
-            status: status.as_u16(),
-            message: format_error_body(status.as_u16(), &err_body, &secrets),
-        });
-    }
+    let response = ensure_success_response(response, Some(cancel), &secrets).await?;
 
-    let stall_timeout = Duration::from_secs(config.stall_timeout_secs.max(1));
-    let mut byte_stream = response.bytes_stream();
-    let mut parser = SseParser::new();
     let mut acc = ResponsesStreamAccumulator::default();
-
-    loop {
-        let next_chunk = tokio::select! {
-            biased;
-            _ = cancel.notified() => return Err(ClientError::Cancelled),
-            _ = tokio::time::sleep(stall_timeout) => {
-                return Err(ClientError::Timeout(format!(
-                    "no SSE data received for {}s",
-                    config.stall_timeout_secs
-                )));
-            }
-            chunk = byte_stream.next() => chunk,
-        };
-
-        match next_chunk {
-            Some(Ok(bytes)) => {
-                for ev in parser.push_bytes(&bytes) {
-                    if acc.process_sse_event(&ev, &secrets, &mut on_event)? {
-                        return Ok(acc.into_response());
-                    }
-                }
-            }
-            Some(Err(e)) => {
-                return Err(ClientError::Network(redact_secrets(
-                    &e.to_string(),
-                    &secrets,
-                )));
-            }
-            None => {
-                for ev in parser.finish() {
-                    if acc.process_sse_event(&ev, &secrets, &mut on_event)? {
-                        break;
-                    }
-                }
-                break;
-            }
-        }
-    }
+    drive_sse_stream(
+        response,
+        config.stall_timeout_secs,
+        cancel,
+        &secrets,
+        |ev| acc.process_sse_event(ev, &secrets, &mut on_event),
+    )
+    .await?;
 
     Ok(acc.into_response())
 }

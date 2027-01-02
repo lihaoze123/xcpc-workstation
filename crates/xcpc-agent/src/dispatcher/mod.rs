@@ -355,7 +355,7 @@ pub fn tool_schemas_for_group(group: &str) -> Vec<Value> {
 mod tests {
     use super::*;
     use std::fs;
-    use xcpc_convert::publish;
+    use xcpc_app::publish;
 
     fn sample_workspace(read_only: bool) -> (tempfile::TempDir, ToolDispatcher) {
         let dir = tempfile::tempdir().unwrap();

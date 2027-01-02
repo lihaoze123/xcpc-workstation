@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use xcpc_convert::{Document, publish};
+use xcpc_convert::Document;
+
+use crate::publish;
 use xcpc_engine::Compiled;
 
 use crate::types::{PreviewLayer, PreviewPage, PreviewRequest, PreviewResult, PreviewView};

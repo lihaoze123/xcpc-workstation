@@ -207,15 +207,8 @@ pub async fn fetch_models(
 
     let req = client.get(&url).headers(headers).timeout(total_timeout);
     let response = send_with_cancel(req, cancel, &secrets).await?;
-    let status = response.status();
+    let response = ensure_success_response(response, cancel, &secrets).await?;
     let body = read_text_with_cancel(response, cancel, &secrets).await?;
-
-    if !status.is_success() {
-        return Err(ClientError::Http {
-            status: status.as_u16(),
-            message: format_error_body(status.as_u16(), &body, &secrets),
-        });
-    }
 
     let parsed: Value = serde_json::from_str(&body).map_err(|e| {
         ClientError::Protocol(redact_secrets(
@@ -394,6 +387,23 @@ pub(crate) async fn send_with_cancel(
     } else {
         req.send().await.map_err(|e| map_reqwest_error(e, secrets))
     }
+}
+
+/// Ensures an HTTP response has a 2xx status; otherwise reads and formats the error body.
+pub(crate) async fn ensure_success_response(
+    response: reqwest::Response,
+    cancel: Option<&CancelToken>,
+    secrets: &[String],
+) -> Result<reqwest::Response, ClientError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = read_text_with_cancel(response, cancel, secrets).await?;
+    Err(ClientError::Http {
+        status: status.as_u16(),
+        message: format_error_body(status.as_u16(), &body, secrets),
+    })
 }
 
 /// Reads a response body as text while honoring an optional `CancelToken`.

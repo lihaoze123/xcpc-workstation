@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use xcpc_convert::publish;
+use xcpc_app::publish;
 use xcpc_domain::{Patch, TemplateKind, TemplateOptionValue, TrdMetaPatch};
 use xcpc_engine::FontOptions;
 use xcpc_storage::init_example_workspace;

@@ -24,15 +24,13 @@ use xcpc_storage::{CreateProblemOptions, Workspace};
 
 use crate::types::difficulty_from_js;
 use xcpc_sync::{
-    ContestsQuery, DifficultyResolver, ManualLogRequest, ProgressionOptions, SubmissionsQuery,
-    SyncConfig, SyncDb, SyncEngine, SyncOptions, TimeWindow, ToggleSheetItemAcRequest,
-    TrainingDashboardQuery, add_workspace_sheet_item, compute_progression,
-    compute_training_dashboard_with_resolver, create_workspace_sheet, current_unix_secs,
-    load_plugin_progression_packs, local_tz_offset_secs, log_training_record,
-    progression_workspace_key, query_contests, query_submissions_with_resolver,
-    read_progression_config, resolve_progression_definitions, save_workspace_sheet,
-    set_domain_skill_status, set_skill_node_manual_status, toggle_sheet_item_ac,
-    upsert_workspace_sheet_section,
+    ContestsQuery, DifficultyResolver, ManualLogRequest, SubmissionsQuery, SyncConfig, SyncDb,
+    SyncEngine, SyncOptions, TimeWindow, ToggleSheetItemAcRequest, TrainingDashboardQuery,
+    add_workspace_sheet_item, compute_progression, compute_training_dashboard_with_resolver,
+    create_workspace_sheet, load_plugin_progression_packs, log_training_record, query_contests,
+    query_submissions_with_resolver, read_progression_config, resolve_progression_definitions,
+    save_workspace_sheet, set_domain_skill_status, set_skill_node_manual_status,
+    toggle_sheet_item_ac, upsert_workspace_sheet_section,
 };
 
 use crate::state::State;
@@ -1091,20 +1089,6 @@ impl State {
 
     // ---- Phase 8: Training Progression (Skill Tree, Problem Sheets & Achievements) -----
 
-    fn vp_upsolve_keys(
-        &self,
-        ws: Option<&Workspace>,
-        db: &SyncDb,
-    ) -> std::collections::HashSet<(String, String)> {
-        let Some(ws) = ws else {
-            return std::collections::HashSet::new();
-        };
-        let Ok((_, svc)) = self.open_info_service() else {
-            return std::collections::HashSet::new();
-        };
-        crate::practice::vp_post_contest_ac_keys(&svc, ws, db)
-    }
-
     pub fn platform_display_table(&self) -> crate::training_types::PlatformDisplayTableResultJs {
         let table = xcpc_domain::platform_display_table();
         let platforms = table
@@ -1136,24 +1120,13 @@ impl State {
             let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
-        let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
-        let preset_override = preset
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
-        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
-        let vp_post_contest_ac_keys = self.vp_upsolve_keys(ws.as_ref(), &db);
-        let opts = ProgressionOptions {
-            preset_override,
-            workspace_key: Some(progression_workspace_key(ws.as_ref())),
-            plugin_presets,
-            plugin_overlays,
-            plugin_sheets,
-            tz_offset_secs: Some(local_tz_offset_secs()),
-            now_unix: Some(current_unix_secs()),
-            verified_snippets_override: None,
-            difficulty_resolver,
-            vp_post_contest_ac_keys,
-        };
+        let opts = crate::training::build_progression_options(
+            &dir,
+            ws.as_ref(),
+            &db,
+            preset.as_deref(),
+            None,
+        );
         compute_progression(&db, ws.as_ref(), &opts)
             .map_err(|err| Box::new(TrainingProgressionResultJs::from_sync_error(&err)))
     }
@@ -1195,6 +1168,57 @@ impl State {
         }
     }
 
+    #[allow(clippy::type_complexity)]
+    fn prepare_skill_mutation(
+        &self,
+        id: &str,
+        empty_msg: &str,
+        status: &str,
+    ) -> Result<
+        (
+            Workspace,
+            PathBuf,
+            SkillManualStatus,
+            crate::training::PluginProgressionPacks,
+            xcpc_sync::ResolvedProgressionDefs,
+        ),
+        Box<crate::training_types::TrainingProgressionResultJs>,
+    > {
+        use crate::training_types::TrainingProgressionResultJs;
+        if id.is_empty() {
+            return Err(Box::new(TrainingProgressionResultJs::err(
+                "invalid", empty_msg,
+            )));
+        }
+        let parsed_status = SkillManualStatus::from_str(status.trim())
+            .map_err(|err| Box::new(TrainingProgressionResultJs::err("invalid", err)))?;
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return Err(Box::new(TrainingProgressionResultJs::err(
+                "no_workspace",
+                "no workspace is open",
+            )));
+        };
+        if ws.is_read_only() {
+            return Err(Box::new(TrainingProgressionResultJs::err(
+                "read_only",
+                "the workspace is open read-only",
+            )));
+        }
+        let dir = self
+            .effective_data_dir()
+            .map_err(|err| Box::new(TrainingProgressionResultJs::err("data_dir", err)))?;
+        let packs = load_plugin_progression_packs(&dir);
+        let ws_config = read_progression_config(&ws)
+            .map_err(|err| Box::new(TrainingProgressionResultJs::from_sync_error(&err)))?;
+        let resolved = resolve_progression_definitions(None, &packs.0, &packs.1, &ws_config)
+            .map_err(|err| Box::new(TrainingProgressionResultJs::from_sync_error(&err)))?;
+        Ok((ws, dir, parsed_status, packs, resolved))
+    }
+
     pub fn training_skill_set(
         &self,
         node_id: &str,
@@ -1202,46 +1226,14 @@ impl State {
     ) -> crate::training_types::TrainingProgressionResultJs {
         use crate::training_types::{TrainingProgressionJs, TrainingProgressionResultJs};
         let node_id = node_id.trim();
-        if node_id.is_empty() {
-            return TrainingProgressionResultJs::err("invalid", "skill node ID cannot be empty");
-        }
-        let parsed_status = match SkillManualStatus::from_str(status.trim()) {
-            Ok(s) => s,
-            Err(err) => return TrainingProgressionResultJs::err("invalid", err),
-        };
-        let ws = {
-            let core = self.session.core.lock().unwrap();
-            core.workspace.clone()
-        };
-        let Some(ws) = ws else {
-            return TrainingProgressionResultJs::err("no_workspace", "no workspace is open");
-        };
-        if ws.is_read_only() {
-            return TrainingProgressionResultJs::err(
-                "read_only",
-                "the workspace is open read-only",
-            );
-        }
-        let dir = match self.effective_data_dir() {
-            Ok(d) => d,
-            Err(err) => return TrainingProgressionResultJs::err("data_dir", err),
-        };
-        let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
-        let ws_config = match read_progression_config(&ws) {
-            Ok(c) => c,
-            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
-        };
-        let resolved = match resolve_progression_definitions(
-            None,
-            &plugin_presets,
-            &plugin_overlays,
-            &ws_config,
-        ) {
-            Ok(r) => r,
-            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
-        };
+        let (ws, dir, parsed_status, packs, resolved) =
+            match self.prepare_skill_mutation(node_id, "skill node ID cannot be empty", status) {
+                Ok(v) => v,
+                Err(err) => return *err,
+            };
         let known_node = resolved.tree.nodes.iter().any(|n| n.id == node_id)
-            || plugin_presets
+            || packs
+                .0
                 .iter()
                 .any(|p| p.tree.nodes.iter().any(|n| n.id == node_id));
         if !known_node {
@@ -1259,19 +1251,14 @@ impl State {
             Ok(db) => db,
             Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
         };
-        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
-        let opts = ProgressionOptions {
-            preset_override: None,
-            workspace_key: Some(progression_workspace_key(Some(&ws))),
-            plugin_presets,
-            plugin_overlays,
-            plugin_sheets,
-            tz_offset_secs: Some(local_tz_offset_secs()),
-            now_unix: Some(current_unix_secs()),
-            verified_snippets_override: None,
-            difficulty_resolver,
-            vp_post_contest_ac_keys: self.vp_upsolve_keys(Some(&ws), &db),
-        };
+        let opts = crate::training::build_progression_options_with_packs(
+            &dir,
+            Some(&ws),
+            &db,
+            None,
+            packs,
+            None,
+        );
         match compute_progression(&db, Some(&ws), &opts) {
             Ok(progression) => {
                 TrainingProgressionResultJs::ok(TrainingProgressionJs::from(progression))
@@ -1287,44 +1274,12 @@ impl State {
     ) -> crate::training_types::TrainingProgressionResultJs {
         use crate::training_types::{TrainingProgressionJs, TrainingProgressionResultJs};
         let domain_id = domain_id.trim();
-        if domain_id.is_empty() {
-            return TrainingProgressionResultJs::err("invalid", "skill domain ID cannot be empty");
-        }
-        let parsed_status = match SkillManualStatus::from_str(status.trim()) {
-            Ok(s) => s,
-            Err(err) => return TrainingProgressionResultJs::err("invalid", err),
-        };
-        let ws = {
-            let core = self.session.core.lock().unwrap();
-            core.workspace.clone()
-        };
-        let Some(ws) = ws else {
-            return TrainingProgressionResultJs::err("no_workspace", "no workspace is open");
-        };
-        if ws.is_read_only() {
-            return TrainingProgressionResultJs::err(
-                "read_only",
-                "the workspace is open read-only",
-            );
-        }
-        let dir = match self.effective_data_dir() {
-            Ok(d) => d,
-            Err(err) => return TrainingProgressionResultJs::err("data_dir", err),
-        };
-        let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
-        let ws_config = match read_progression_config(&ws) {
-            Ok(c) => c,
-            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
-        };
-        let resolved = match resolve_progression_definitions(
-            None,
-            &plugin_presets,
-            &plugin_overlays,
-            &ws_config,
-        ) {
-            Ok(r) => r,
-            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
-        };
+        let (ws, dir, parsed_status, packs, resolved) =
+            match self.prepare_skill_mutation(domain_id, "skill domain ID cannot be empty", status)
+            {
+                Ok(v) => v,
+                Err(err) => return *err,
+            };
         if !resolved.tree.domains.iter().any(|d| d.id == domain_id) {
             return TrainingProgressionResultJs::err(
                 "not_found",
@@ -1336,19 +1291,14 @@ impl State {
             Ok(db) => db,
             Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
         };
-        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
-        let opts = ProgressionOptions {
-            preset_override: None,
-            workspace_key: Some(progression_workspace_key(Some(&ws))),
-            plugin_presets,
-            plugin_overlays,
-            plugin_sheets,
-            tz_offset_secs: Some(local_tz_offset_secs()),
-            now_unix: Some(current_unix_secs()),
-            verified_snippets_override: None,
-            difficulty_resolver,
-            vp_post_contest_ac_keys: self.vp_upsolve_keys(Some(&ws), &db),
-        };
+        let opts = crate::training::build_progression_options_with_packs(
+            &dir,
+            Some(&ws),
+            &db,
+            None,
+            packs,
+            None,
+        );
         let current_nodes = if parsed_status == SkillManualStatus::Proficient {
             match compute_progression(&db, Some(&ws), &opts) {
                 Ok(p) => Some(p.nodes),
@@ -1390,22 +1340,7 @@ impl State {
             let core = self.session.core.lock().unwrap();
             core.workspace.clone()
         };
-        let workspace_key = progression_workspace_key(ws.as_ref());
-        let now_unix = current_unix_secs();
-        let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
-        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
-        let opts = ProgressionOptions {
-            preset_override: None,
-            workspace_key: Some(workspace_key.clone()),
-            plugin_presets,
-            plugin_overlays,
-            plugin_sheets,
-            tz_offset_secs: Some(local_tz_offset_secs()),
-            now_unix: Some(now_unix),
-            verified_snippets_override: None,
-            difficulty_resolver,
-            vp_post_contest_ac_keys: self.vp_upsolve_keys(ws.as_ref(), &db),
-        };
+        let opts = crate::training::build_progression_options(&dir, ws.as_ref(), &db, None, None);
         let progression = match compute_progression(&db, ws.as_ref(), &opts) {
             Ok(p) => p,
             Err(err) => return ActionResult::err("sync_error", err.to_string()),
@@ -1415,7 +1350,9 @@ impl State {
             .iter()
             .map(|a| (a.id.clone(), a.current_tier))
             .collect();
-        match db.mark_achievements_seen(&workspace_key, &current_tiers, now_unix) {
+        let workspace_key = opts.workspace_key.as_deref().unwrap_or_default();
+        let now_unix = opts.now_unix.unwrap_or(0);
+        match db.mark_achievements_seen(workspace_key, &current_tiers, now_unix) {
             Ok(_) => ActionResult::ok(),
             Err(err) => ActionResult::err("sync_error", err.to_string()),
         }

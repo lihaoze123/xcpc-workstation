@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use xcpc_convert::publish::{self, FreezeOutcome};
+use crate::publish::{self, FreezeOutcome};
 use xcpc_domain::{
     AuditFailOn, BatchReport, CheckStage, ContestMeta, ContestMetaPatch, DeleteGroupReport,
     Difficulty, GroupSummary, OverridePatch, Patch, Problem, ProblemMeta, ProblemMetaPatch,

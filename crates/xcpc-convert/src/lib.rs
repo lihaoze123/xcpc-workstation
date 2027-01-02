@@ -14,15 +14,13 @@ use xcpc_domain::{
 
 pub mod assets;
 mod markdown;
-pub mod publish;
 pub mod rich_doc;
 mod spans;
 pub mod trd;
 
 pub use assets::{
-    AssetReference, clean_unused_problem_assets, delete_problem_asset, find_asset_references,
-    list_problem_assets, rename_problem_asset, rewrite_asset_reference,
-    set_asset_width_in_markdown, set_problem_asset_width, try_rewrite_asset_reference,
+    AssetReference, find_asset_references, rewrite_asset_reference, set_asset_width_in_markdown,
+    try_rewrite_asset_reference,
 };
 pub use markdown::{markdown_with_samples, math_to_typst};
 pub use spans::{Span, SpanKind, markdown_spans};
@@ -110,15 +108,15 @@ pub struct Document {
     /// The problems set, in order, with their label.
     pub problems: Vec<(String, String)>,
     /// When the document renders via a mounted template plugin, carries that plugin ID
-    /// so [`publish::compile`] activates its on-demand fonts.
+    /// so the compiler activates its on-demand fonts.
     pub active_plugin_id: Option<String>,
     /// Optional cache key + extra font directories (e.g. archived plugin fonts in a
-    /// frozen contest/TRD snapshot) activated on demand during [`publish::compile`].
+    /// frozen contest/TRD snapshot) activated on demand during compilation.
     pub extra_font_key: Option<String>,
     pub extra_font_dirs: Vec<std::path::PathBuf>,
-    /// Optional snapshot confinement scope applied on [`xcpc_engine::Engine`] during
-    /// [`publish::compile`] for frozen contests/TRDs and pre-freeze isolation checks.
-    pub snapshot_scope: Option<xcpc_engine::SnapshotScope>,
+    /// Optional snapshot confinement scope applied on the Typst engine during
+    /// compilation for frozen contests/TRDs and pre-freeze isolation checks.
+    pub snapshot_scope: Option<xcpc_domain::SnapshotScope>,
 }
 
 /// The book's running head, cover and switches.
@@ -226,23 +224,45 @@ pub struct ProblemFragment {
     included: bool,
 }
 
+/// Folds contest-level book switches (`cover`, `blank_pages`, `show_metadata`) into
+/// `opts` without overwriting explicit keys already present in `opts`.
+pub fn fold_contest_options(
+    cover: Option<bool>,
+    blank_pages: bool,
+    show_metadata: bool,
+    opts: &mut BTreeMap<String, TemplateOptionValue>,
+) {
+    if let Some(cover) = cover {
+        opts.entry("cover".into()).or_insert_with(|| {
+            TemplateOptionValue::String(if cover { "on" } else { "off" }.into())
+        });
+    }
+    if blank_pages {
+        opts.entry("blank-pages".into())
+            .or_insert(TemplateOptionValue::Bool(true));
+    }
+    if !show_metadata {
+        opts.entry("show-metadata".into())
+            .or_insert(TemplateOptionValue::Bool(false));
+    }
+}
+
+/// Folds [`ContestMeta`] top-level book switches into `opts` without overwriting
+/// explicit keys already present in `opts`.
+pub fn fold_contest_meta_options(
+    meta: &ContestMeta,
+    opts: &mut BTreeMap<String, TemplateOptionValue>,
+) {
+    fold_contest_options(meta.cover, meta.blank_pages, meta.show_metadata, opts);
+}
+
 /// Pre-renders the statements book header for incremental contest splicing.
 pub fn statements_header(book: &Book, entries: &[Entry]) -> DocumentHeader {
     let mut out = Out::new();
     let (pdf_title, pdf_author) = pdf_metadata(book, entries, false);
     let mut book_opts = book.template_options.clone();
-    if !book.single && !book_opts.contains_key("cover") && book.cover != (entries.len() >= 2) {
-        book_opts.insert(
-            "cover".into(),
-            TemplateOptionValue::String(if book.cover { "on" } else { "off" }.into()),
-        );
-    }
-    if book.blank_pages && !book_opts.contains_key("blank-pages") {
-        book_opts.insert("blank-pages".into(), TemplateOptionValue::Bool(true));
-    }
-    if !book.show_metadata && !book_opts.contains_key("show-metadata") {
-        book_opts.insert("show-metadata".into(), TemplateOptionValue::Bool(false));
-    }
+    let cover = (!book.single && book.cover != (entries.len() >= 2)).then_some(book.cover);
+    fold_contest_options(cover, book.blank_pages, book.show_metadata, &mut book_opts);
     render_head(
         &mut out,
         book,
@@ -288,12 +308,8 @@ pub fn editorials_header(book: &Book, entries: &[Entry]) -> DocumentHeader {
         ..book.clone()
     };
     let mut book_opts = book.template_options.clone();
-    if !book.single && !book_opts.contains_key("cover") && book.cover != (entries.len() >= 2) {
-        book_opts.insert(
-            "cover".into(),
-            TemplateOptionValue::String(if book.cover { "on" } else { "off" }.into()),
-        );
-    }
+    let cover = (!book.single && book.cover != (entries.len() >= 2)).then_some(book.cover);
+    fold_contest_options(cover, false, true, &mut book_opts);
     render_head(
         &mut out,
         book,
@@ -478,7 +494,7 @@ fn render_editorial_entry(
     let Some(editorial) = &entry.problem.editorial else {
         diagnostics.push(Diagnostic {
             error: false,
-            code: Some(xcpc_lint::code::MISSING_EDITORIAL.to_owned()),
+            code: Some(xcpc_domain::LINT_CODE_MISSING_EDITORIAL.to_owned()),
             message: format!(
                 "problem {} ({}) has no editorial",
                 entry.item.label, entry.problem.id
@@ -945,7 +961,7 @@ fn line_digits(buf: &str) -> bool {
     !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn is_cjk(c: char) -> bool {
+pub fn is_cjk(c: char) -> bool {
     matches!(c as u32,
         0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
 }

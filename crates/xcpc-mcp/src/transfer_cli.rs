@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::{Args, ValueEnum};
 use serde_json::json;
 use xcpc_app::packages::{ExportTarget, ImportXcpcOptions, OjFormat, PolygonImportOptions};
-use xcpc_convert::publish::Target;
+use xcpc_app::publish::Target;
 
 use crate::Cli;
 use crate::cli_common::{

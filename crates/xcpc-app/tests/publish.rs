@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use xcpc_convert::publish::{self, Kind, Report, Target};
+use xcpc_app::publish::{self, Kind, Report, Target};
 use xcpc_engine::FontOptions;
 use xcpc_storage::{Error as StorageError, Workspace};
 
@@ -17,8 +17,8 @@ fn fixture(name: &str) -> Workspace {
 }
 
 fn non_fallback_diagnostics(
-    diagnostics: &[xcpc_convert::publish::Diagnostic],
-) -> Vec<&xcpc_convert::publish::Diagnostic> {
+    diagnostics: &[xcpc_app::publish::Diagnostic],
+) -> Vec<&xcpc_app::publish::Diagnostic> {
     diagnostics
         .iter()
         .filter(|d| !d.message.starts_with("FounderType CJK font(s) missing;"))

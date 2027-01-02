@@ -22,8 +22,6 @@ use crate::workspace::WorkspaceReader;
 
 pub const OFFICIAL_PLUGIN_REPO_URL: &str =
     "https://github.com/lihaoze123/xcpc-plugins/releases/download/official-latest/index.json";
-pub const LEGACY_OFFICIAL_PLUGIN_REPO_URL: &str =
-    "https://raw.githubusercontent.com/lihaoze123/xcpc-plugins/main/index.json";
 /// Default China-accessible mirror proxy prefix for the official GitHub plugin repository.
 pub const OFFICIAL_PLUGIN_REPO_MIRROR_URL: &str = "https://ghfast.top/";
 pub const OFFICIAL_PLUGIN_REPO_MIRROR_ENV: &str = "XCPC_OFFICIAL_PLUGIN_REPO_MIRROR";
@@ -1203,29 +1201,7 @@ impl PluginManager {
         if raw.trim().is_empty() {
             return Ok(PluginReposFile::default());
         }
-        let mut file: PluginReposFile = serde_json::from_str(&raw)?;
-        let mut migrated = false;
-        let current_official = official_repo_url();
-        for repo in &mut file.repos {
-            if repo.url == LEGACY_OFFICIAL_PLUGIN_REPO_URL {
-                repo.url = current_official.clone();
-                if repo.name.is_none() {
-                    repo.name = Some(OFFICIAL_PLUGIN_REPO_NAME.to_string());
-                }
-                migrated = true;
-            }
-        }
-        if migrated {
-            // Deduplicate URLs in case both legacy and new official URL were present.
-            let mut deduped: Vec<PluginRepoConfig> = Vec::with_capacity(file.repos.len());
-            for repo in file.repos {
-                if !deduped.iter().any(|r| r.url == repo.url) {
-                    deduped.push(repo);
-                }
-            }
-            file.repos = deduped;
-            let _ = self.save_repos_file(&file);
-        }
+        let file: PluginReposFile = serde_json::from_str(&raw)?;
         Ok(file)
     }
 

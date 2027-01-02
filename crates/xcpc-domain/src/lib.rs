@@ -8,17 +8,118 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub mod code_hash;
 pub mod platform;
 pub mod presets;
 pub mod progression;
 mod progression_builtin;
 pub mod redact;
 pub mod snippet;
+pub use code_hash::{
+    compute_cpp_hash_6, extract_snippet_slug_from_include, md5_digest, md5_hex_6,
+    preprocess_printed_code, strip_cpp_comments,
+};
 pub use platform::*;
 pub use presets::*;
 pub use progression::*;
 pub use redact::*;
 pub use snippet::*;
+
+/// Stable lint rule code emitted when a referenced local image is invalid or missing.
+pub const LINT_CODE_MISSING_IMAGE: &str = "missing_image";
+/// Stable lint rule code emitted when a problem is missing `editorial.md`.
+pub const LINT_CODE_MISSING_EDITORIAL: &str = "missing_editorial";
+
+/// Validates and normalizes an image URL referenced inside `problem_dir` into a
+/// workspace-relative `/`-separated path (without a leading `/`).
+///
+/// Rejects empty paths, external/data URLs, absolute paths, backslashes, `..` escaping
+/// `problem_dir`, and paths pointing to `problem_dir` itself.
+pub fn resolve_image_path(problem_dir: &str, url: &str) -> Result<String, String> {
+    if url.trim().is_empty() {
+        return Err("picture path is empty".to_owned());
+    }
+    if url.contains("://") || url.starts_with("data:") {
+        return Err(format!(
+            "picture {url:?}: only files of the problem can be shown"
+        ));
+    }
+    if url.starts_with('/') {
+        return Err(format!(
+            "picture {url:?}: write a path relative to the problem"
+        ));
+    }
+    if url.contains('\\') {
+        return Err(format!(
+            "picture {url:?}: use '/' in relative picture paths"
+        ));
+    }
+    let mut parts: Vec<&str> = problem_dir.split('/').filter(|p| !p.is_empty()).collect();
+    let base = parts.len();
+    for part in url.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.len() > base => {
+                parts.pop();
+            }
+            ".." => {
+                return Err(format!(
+                    "picture {url:?} is outside the problem's directory"
+                ));
+            }
+            p => parts.push(p),
+        }
+    }
+    if parts.len() == base {
+        return Err(format!(
+            "picture {url:?}: write a file path inside the problem"
+        ));
+    }
+    Ok(parts.join("/"))
+}
+
+/// Confinement scope for frozen contest / TRD snapshot compilations and pre-freeze checks.
+///
+/// When active on the Typst engine, project disk reads first apply `prefix_remaps` in order,
+/// then canonicalize the resolved disk path and reject any path outside `snapshot_dir`
+/// (or `extra_allowed_paths` when validating before a freeze commits).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotScope {
+    /// Canonical directory on disk that project disk reads must stay inside.
+    pub snapshot_dir: std::path::PathBuf,
+    /// Ordered `(virtual_prefix, snapshot_prefix)` pairs applied before disk realization
+    /// (e.g. `("/problems/crc-check/", "/contests/welcome-round/snapshot/A/")`).
+    pub prefix_remaps: Vec<(String, String)>,
+    /// Additional canonical files or directories permitted during pre-freeze validation
+    /// (empty for frozen snapshots).
+    pub extra_allowed_paths: Vec<std::path::PathBuf>,
+    /// Optional plugin ID permitted under `/plugins/<id>/...` during pre-freeze validation
+    /// (`None` for frozen snapshots, which bundle plugins inside `snapshot_dir`).
+    pub allowed_plugin_id: Option<String>,
+}
+
+impl SnapshotScope {
+    /// Creates a strict snapshot scope confined to `snapshot_dir` with `prefix_remaps`.
+    pub fn new(snapshot_dir: std::path::PathBuf, prefix_remaps: Vec<(String, String)>) -> Self {
+        let snapshot_dir = snapshot_dir.canonicalize().unwrap_or(snapshot_dir);
+        Self {
+            snapshot_dir,
+            prefix_remaps,
+            extra_allowed_paths: Vec::new(),
+            allowed_plugin_id: None,
+        }
+    }
+
+    /// Remaps a virtual path if it matches any configured `prefix_remaps` entry.
+    pub fn remap_vpath(&self, vpath: &str) -> Option<String> {
+        for (from, to) in &self.prefix_remaps {
+            if let Some(rest) = vpath.strip_prefix(from.as_str()) {
+                return Some(format!("{to}{rest}"));
+            }
+        }
+        None
+    }
+}
 
 /// The languages a statement is set in: they pick the template's keywords.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]

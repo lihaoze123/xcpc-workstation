@@ -875,6 +875,80 @@ async fn zero_ms_cancellation_during_stalled_silent_sse_stream() {
     );
 }
 
+#[tokio::test]
+async fn zero_ms_cancellation_during_stalled_silent_responses_sse_stream() {
+    let server = MockServer::start(vec![MockResponse::SilentStall {
+        hold_for: Duration::from_secs(30),
+    }])
+    .await;
+
+    let config = ClientConfig::new(ClientProtocol::Responses, &server.base_url, "gpt-5");
+    let cancel = CancelToken::new();
+    let cancel_trigger = cancel.clone();
+
+    let cancel_time = Arc::new(Mutex::new(None::<Instant>));
+    let cancel_time_writer = Arc::clone(&cancel_time);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        *cancel_time_writer.lock().unwrap() = Some(Instant::now());
+        cancel_trigger.cancel();
+    });
+
+    let err = stream_responses(
+        &config,
+        None,
+        &[Message::user("think")],
+        &[],
+        &cancel,
+        |_| {},
+    )
+    .await
+    .expect_err("stalled responses stream should abort on cancel");
+
+    assert!(matches!(err, ClientError::Cancelled));
+    let elapsed_after_cancel = cancel_time
+        .lock()
+        .unwrap()
+        .expect("cancel was triggered")
+        .elapsed();
+    assert!(
+        elapsed_after_cancel < Duration::from_millis(100),
+        "cancellation took {:?}, expected < 100ms",
+        elapsed_after_cancel
+    );
+}
+
+#[tokio::test]
+async fn stall_timeout_during_silent_responses_sse_stream() {
+    let server = MockServer::start(vec![MockResponse::SilentStall {
+        hold_for: Duration::from_secs(30),
+    }])
+    .await;
+
+    let mut config = ClientConfig::new(ClientProtocol::Responses, &server.base_url, "gpt-5");
+    config.stall_timeout_secs = 0; // Clamped to 1s sleep while keeping 0s in error message.
+    let cancel = CancelToken::new();
+
+    let err = stream_responses(
+        &config,
+        None,
+        &[Message::user("think")],
+        &[],
+        &cancel,
+        |_| {},
+    )
+    .await
+    .expect_err("stalled responses stream should time out");
+
+    match err {
+        ClientError::Timeout(msg) => assert!(
+            msg.contains("no SSE data received for 0s"),
+            "unexpected timeout message: {msg}"
+        ),
+        other => panic!("expected ClientError::Timeout, got {other:?}"),
+    }
+}
+
 struct MockExecutor {
     calls: AtomicUsize,
 }

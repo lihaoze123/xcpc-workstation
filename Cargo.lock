@@ -7176,13 +7176,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "typst",
  "xcpc-domain",
- "xcpc-engine",
- "xcpc-judge",
- "xcpc-lint",
- "xcpc-storage",
- "xcpc-trace",
 ]
 
 [[package]]

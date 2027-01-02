@@ -210,17 +210,50 @@ pub fn log_training_record(
     Ok(xcpc_sync::log_training_record(ws, data_dir, None, req)?)
 }
 
-/// Computes skill-tree and achievement progression for the optional workspace.
-pub fn compute_training_progression(
+/// Preloaded plugin progression packs `(presets, overlays, sheets)`.
+pub type PluginProgressionPacks = (
+    Vec<xcpc_sync::PluginSkillTreePreset>,
+    Vec<xcpc_sync::PluginProgressionOverlay>,
+    Vec<xcpc_sync::PluginProblemSheet>,
+);
+
+/// Builds a complete [`ProgressionOptions`] for `data_dir`, optional `ws`, and `db`,
+/// loading plugin packs on demand and opening `InfoService` read-only when `info_svc` is `None`.
+pub fn build_progression_options(
     data_dir: &Path,
     ws: Option<&Workspace>,
+    db: &SyncDb,
     preset_override: Option<&str>,
-) -> Result<TrainingProgression, TrainingError> {
-    let db = SyncDb::open_read_only_or_empty(data_dir)?;
-    let (plugin_presets, plugin_overlays, plugin_sheets) =
-        xcpc_sync::load_plugin_progression_packs(data_dir);
-    let difficulty_resolver = Some(DifficultyResolver::from_data_dir(data_dir));
-    let opts = ProgressionOptions {
+    info_svc: Option<&xcpc_info::InfoService>,
+) -> ProgressionOptions {
+    let packs = xcpc_sync::load_plugin_progression_packs(data_dir);
+    build_progression_options_with_packs(data_dir, ws, db, preset_override, packs, info_svc)
+}
+
+/// Builds a complete [`ProgressionOptions`] from already-loaded plugin packs and an optional
+/// borrowed [`xcpc_info::InfoService`].
+///
+/// When `ws` is `Some` and `info_svc` is `None`, opens `InfoService` read-only via
+/// [`crate::info::open_info_context`] to compute `vp_post_contest_ac_keys`, falling back
+/// to an empty set if no workspace is open or the info database cannot be opened.
+pub fn build_progression_options_with_packs(
+    data_dir: &Path,
+    ws: Option<&Workspace>,
+    db: &SyncDb,
+    preset_override: Option<&str>,
+    packs: PluginProgressionPacks,
+    info_svc: Option<&xcpc_info::InfoService>,
+) -> ProgressionOptions {
+    let (plugin_presets, plugin_overlays, plugin_sheets) = packs;
+    let vp_post_contest_ac_keys = match (ws, info_svc) {
+        (Some(ws), Some(svc)) => crate::practice::vp_post_contest_ac_keys(svc, ws, db),
+        (Some(ws), None) => match crate::info::open_info_context(data_dir, true) {
+            Ok((svc, _)) => crate::practice::vp_post_contest_ac_keys(&svc, ws, db),
+            Err(_) => std::collections::HashSet::new(),
+        },
+        (None, _) => std::collections::HashSet::new(),
+    };
+    ProgressionOptions {
         preset_override: preset_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -232,9 +265,19 @@ pub fn compute_training_progression(
         tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
         now_unix: Some(xcpc_sync::current_unix_secs()),
         verified_snippets_override: None,
-        difficulty_resolver,
-        ..Default::default()
-    };
+        difficulty_resolver: Some(DifficultyResolver::from_data_dir(data_dir)),
+        vp_post_contest_ac_keys,
+    }
+}
+
+/// Computes skill-tree and achievement progression for the optional workspace.
+pub fn compute_training_progression(
+    data_dir: &Path,
+    ws: Option<&Workspace>,
+    preset_override: Option<&str>,
+) -> Result<TrainingProgression, TrainingError> {
+    let db = SyncDb::open_read_only_or_empty(data_dir)?;
+    let opts = build_progression_options(data_dir, ws, &db, preset_override, None);
     Ok(xcpc_sync::compute_progression(&db, ws, &opts)?)
 }
 
@@ -275,19 +318,14 @@ pub fn set_skill_node_status(
     xcpc_sync::set_skill_node_manual_status(ws, node_id, manual_status)?;
 
     let db = SyncDb::open_read_only_or_empty(data_dir)?;
-    let difficulty_resolver = Some(DifficultyResolver::from_data_dir(data_dir));
-    let opts = ProgressionOptions {
-        preset_override: None,
-        workspace_key: Some(xcpc_sync::progression_workspace_key(Some(ws))),
-        plugin_presets,
-        plugin_overlays,
-        plugin_sheets,
-        tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
-        now_unix: Some(xcpc_sync::current_unix_secs()),
-        verified_snippets_override: None,
-        difficulty_resolver,
-        ..Default::default()
-    };
+    let opts = build_progression_options_with_packs(
+        data_dir,
+        Some(ws),
+        &db,
+        None,
+        (plugin_presets, plugin_overlays, plugin_sheets),
+        None,
+    );
     let progression = xcpc_sync::compute_progression(&db, Some(ws), &opts)?;
     let node = progression.nodes.iter().find(|n| n.id == node_id).cloned();
 
@@ -330,19 +368,14 @@ pub fn set_domain_skill_status(
         )));
     }
     let db = SyncDb::open_read_only_or_empty(data_dir)?;
-    let difficulty_resolver = Some(DifficultyResolver::from_data_dir(data_dir));
-    let opts = ProgressionOptions {
-        preset_override: None,
-        workspace_key: Some(xcpc_sync::progression_workspace_key(Some(ws))),
-        plugin_presets,
-        plugin_overlays,
-        plugin_sheets,
-        tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
-        now_unix: Some(xcpc_sync::current_unix_secs()),
-        verified_snippets_override: None,
-        difficulty_resolver,
-        ..Default::default()
-    };
+    let opts = build_progression_options_with_packs(
+        data_dir,
+        Some(ws),
+        &db,
+        None,
+        (plugin_presets, plugin_overlays, plugin_sheets),
+        None,
+    );
     let current_nodes = if manual_status == SkillManualStatus::Proficient {
         Some(xcpc_sync::compute_progression(&db, Some(ws), &opts)?.nodes)
     } else {
@@ -381,20 +414,7 @@ pub fn list_problem_sheets(
     ws: Option<&Workspace>,
 ) -> Result<Vec<xcpc_sync::ProblemSheetState>, TrainingError> {
     let db = SyncDb::open_read_only_or_empty(data_dir)?;
-    let (plugin_presets, plugin_overlays, plugin_sheets) =
-        xcpc_sync::load_plugin_progression_packs(data_dir);
-    let opts = ProgressionOptions {
-        preset_override: None,
-        workspace_key: Some(xcpc_sync::progression_workspace_key(ws)),
-        plugin_presets,
-        plugin_overlays,
-        plugin_sheets,
-        tz_offset_secs: Some(xcpc_sync::local_tz_offset_secs()),
-        now_unix: Some(xcpc_sync::current_unix_secs()),
-        verified_snippets_override: None,
-        difficulty_resolver: None,
-        ..Default::default()
-    };
+    let opts = build_progression_options(data_dir, ws, &db, None, None);
     let progression = xcpc_sync::compute_progression(&db, ws, &opts)?;
     Ok(progression.sheets)
 }
@@ -626,4 +646,153 @@ pub fn bind_practice_problem(
 ) -> Result<xcpc_domain::TrainingBindings, (String, String)> {
     let pm = xcpc_plugin::PluginManager::new(data_dir);
     crate::practice::bind_problem(ws, &pm, data_dir, contest_id, label, url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_progression_options_handles_none_and_preloaded_packs() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = SyncDb::open_read_only_or_empty(dir.path()).unwrap();
+
+        let opts =
+            build_progression_options(dir.path(), None, &db, Some("  icpc-standard  "), None);
+        assert_eq!(opts.preset_override.as_deref(), Some("icpc-standard"));
+        assert_eq!(
+            opts.workspace_key.as_deref(),
+            Some(xcpc_sync::progression_workspace_key(None).as_str())
+        );
+        assert!(opts.tz_offset_secs.is_some());
+        assert!(opts.now_unix.is_some());
+        assert!(opts.difficulty_resolver.is_some());
+        assert!(opts.vp_post_contest_ac_keys.is_empty());
+
+        let blank_preset = build_progression_options(dir.path(), None, &db, Some("   "), None);
+        assert_eq!(blank_preset.preset_override, None);
+
+        let ws_dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(ws_dir.path()).unwrap();
+        let custom_sheet = xcpc_sync::PluginProblemSheet {
+            plugin_id: "demo".to_owned(),
+            sheet: xcpc_domain::ProblemSheetDef {
+                id: "custom-sheet".to_owned(),
+                name: xcpc_domain::LocalizedText::Plain("Custom Sheet".to_owned()),
+                description: None,
+                attribution: None,
+                sections: Vec::new(),
+            },
+        };
+        let opts_with_packs = build_progression_options_with_packs(
+            dir.path(),
+            Some(&ws),
+            &db,
+            None,
+            (Vec::new(), Vec::new(), vec![custom_sheet]),
+            None,
+        );
+        assert_eq!(opts_with_packs.plugin_sheets.len(), 1);
+        assert_eq!(opts_with_packs.plugin_sheets[0].sheet.id, "custom-sheet");
+        assert_eq!(
+            opts_with_packs.workspace_key.as_deref(),
+            Some(xcpc_sync::progression_workspace_key(Some(&ws)).as_str())
+        );
+        assert!(opts_with_packs.difficulty_resolver.is_some());
+        assert!(opts_with_packs.vp_post_contest_ac_keys.is_empty());
+    }
+
+    #[test]
+    fn build_progression_options_populates_vp_post_contest_ac_keys_from_info_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws_dir = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(ws_dir.path()).unwrap();
+        let svc = xcpc_info::InfoService::open(dir.path().join("info.db")).unwrap();
+        let pm = xcpc_plugin::PluginManager::new(dir.path());
+        let mut db = SyncDb::open(dir.path()).unwrap();
+
+        let srk_file = dir.path().join("abc350.srk.json");
+        std::fs::write(
+            &srk_file,
+            r#"{
+                "type": "general",
+                "version": "0.3.7",
+                "contest": {
+                    "title": { "en": "AtCoder Beginner Contest 350" },
+                    "startAt": "2024-04-20T12:00:00Z",
+                    "duration": [100, "min"]
+                },
+                "problems": [
+                    { "alias": "A", "title": "Past ABCs" },
+                    { "alias": "B", "title": "Dentist Aoki" }
+                ],
+                "rows": []
+            }"#,
+        )
+        .unwrap();
+        let cid = svc.import_local_board(&srk_file).unwrap().id;
+        let session = crate::vp_store::start_vp(
+            &ws,
+            &svc,
+            &cid,
+            "Me",
+            false,
+            xcpc_info::BoardRuleSet::default(),
+        )
+        .unwrap();
+        // A is solved in-contest; B is not solved in-contest.
+        crate::vp_store::add_vp_run(
+            &ws,
+            &session.id,
+            0,
+            300,
+            xcpc_info::BoardRunStatus::Ac,
+            None,
+            None,
+        )
+        .unwrap();
+        crate::vp_store::finish_vp(&ws, &svc, &session.id, None).unwrap();
+
+        crate::practice::bind_contest_with_report(
+            &svc,
+            &ws,
+            &pm,
+            dir.path(),
+            &cid,
+            "https://atcoder.jp/contests/abc350",
+        )
+        .unwrap();
+
+        // B is solved post-contest via OJ AC.
+        db.upsert_submissions(
+            "atcoder",
+            &[xcpc_plugin::OjSubmission {
+                submission_id: "100".into(),
+                handle: "alice".into(),
+                contest_id: Some("abc350".into()),
+                problem_index: Some("B".into()),
+                problem_key: "abc350_b".into(),
+                problem_title: "Dentist Aoki".into(),
+                problem_url: Some("https://atcoder.jp/contests/abc350/tasks/abc350_b".into()),
+                raw_rating: Some(450.0),
+                normalized_rating: None,
+                tags: Vec::new(),
+                verdict: "AC".into(),
+                language: Some("C++".into()),
+                submitted_at: 2_000,
+            }],
+            "2026-06-01T00:00:00Z",
+        )
+        .unwrap();
+
+        // Both borrowed InfoService and auto-opened read-only InfoService produce the same upsolve key.
+        let opts_borrowed = build_progression_options(dir.path(), Some(&ws), &db, None, Some(&svc));
+        let opts_auto = build_progression_options(dir.path(), Some(&ws), &db, None, None);
+        let expected = ("atcoder".to_owned(), "abc350_b".to_owned());
+        assert!(opts_borrowed.vp_post_contest_ac_keys.contains(&expected));
+        assert_eq!(
+            opts_auto.vp_post_contest_ac_keys,
+            opts_borrowed.vp_post_contest_ac_keys
+        );
+    }
 }

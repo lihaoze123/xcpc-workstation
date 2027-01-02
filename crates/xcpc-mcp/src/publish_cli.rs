@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use clap::{Args, ValueEnum};
 use serde_json::json;
-use xcpc_convert::publish::{Kind, MergedBookOptions, Target};
+use xcpc_app::publish::{Kind, MergedBookOptions, Target};
 use xcpc_domain::{Difficulty, GroupFilter, Language, SearchQuery};
 
 use crate::Cli;

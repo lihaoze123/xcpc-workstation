@@ -2554,21 +2554,18 @@ fn repo_https_enforcement_legacy_migration_restore_and_fetch_errors() {
     assert_eq!(mgr.list_repos().unwrap()[0].url, official);
     assert!(!mgr.restore_official_repo().unwrap());
 
-    // 4. Legacy raw.githubusercontent.com URL auto-migrates to official-latest release URL.
-    let legacy_json = serde_json::json!({
+    // 4. Configure official + broken repo for fetch_all_repo_catalogs error-isolation check.
+    let repos_json = serde_json::json!({
         "repos": [
-            { "url": crate::LEGACY_OFFICIAL_PLUGIN_REPO_URL, "name": "XCPC Official" },
+            { "url": official, "name": "XCPC Official" },
             { "url": "https://broken.example.com/index.json", "name": "Broken Repo" }
         ]
     });
     std::fs::write(
         data_dir.path().join("plugin_repos.json"),
-        serde_json::to_vec_pretty(&legacy_json).unwrap(),
+        serde_json::to_vec_pretty(&repos_json).unwrap(),
     )
     .unwrap();
-    let migrated = mgr.list_repos().unwrap();
-    assert_eq!(migrated[0].url, official);
-    assert_eq!(migrated[1].url, "https://broken.example.com/index.json");
 
     // 5. fetch_all_repo_catalogs returns per-repo errors without swallowing them.
     let mock_http = MockHttpClient::new(move |req| {

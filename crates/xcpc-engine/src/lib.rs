@@ -780,48 +780,7 @@ pub struct CompileError {
     pub warnings: Vec<Diagnostic>,
 }
 
-/// Confinement scope for frozen contest / TRD snapshot compilations and pre-freeze checks.
-///
-/// When active on [`Engine`], project disk reads first apply `prefix_remaps` in order,
-/// then canonicalize the resolved disk path and reject any path outside `snapshot_dir`
-/// (or `extra_allowed_paths` when validating before a freeze commits) with
-/// [`FileError::AccessDenied`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SnapshotScope {
-    /// Canonical directory on disk that project disk reads must stay inside.
-    pub snapshot_dir: PathBuf,
-    /// Ordered `(virtual_prefix, snapshot_prefix)` pairs applied before disk realization
-    /// (e.g. `("/problems/crc-check/", "/contests/welcome-round/snapshot/A/")`).
-    pub prefix_remaps: Vec<(String, String)>,
-    /// Additional canonical files or directories permitted during pre-freeze validation
-    /// (empty for frozen snapshots).
-    pub extra_allowed_paths: Vec<PathBuf>,
-    /// Optional plugin ID permitted under `/plugins/<id>/...` during pre-freeze validation
-    /// (`None` for frozen snapshots, which bundle plugins inside `snapshot_dir`).
-    pub allowed_plugin_id: Option<String>,
-}
-
-impl SnapshotScope {
-    /// Creates a strict snapshot scope confined to `snapshot_dir` with `prefix_remaps`.
-    pub fn new(snapshot_dir: PathBuf, prefix_remaps: Vec<(String, String)>) -> Self {
-        let snapshot_dir = snapshot_dir.canonicalize().unwrap_or(snapshot_dir);
-        Self {
-            snapshot_dir,
-            prefix_remaps,
-            extra_allowed_paths: Vec::new(),
-            allowed_plugin_id: None,
-        }
-    }
-
-    fn remap_vpath(&self, vpath: &str) -> Option<String> {
-        for (from, to) in &self.prefix_remaps {
-            if let Some(rest) = vpath.strip_prefix(from.as_str()) {
-                return Some(format!("{to}{rest}"));
-            }
-        }
-        None
-    }
-}
+pub use xcpc_domain::SnapshotScope;
 
 /// A long-lived Typst world.
 pub struct Engine {

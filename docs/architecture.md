@@ -75,8 +75,8 @@ flowchart TD
 crates/
   xcpc-domain     # Problem、Contest（活引用 + 元数据覆写 + 冻结）、TrainingLog、状态派生规则
   xcpc-storage    # 开放目录读写、原子写入、冻结只读守卫、路径沙箱；后续加入 notify 监听和 SQLite 索引
-  xcpc-convert    # Markdown + Math → Typst（pulldown-cmark + mitex）、章节识别、图片路径映射、Markdown ⇄ 富文本编辑器文档（rich_doc）；后续加入 tylax
-                  # publish 模块：读工作区 → 转换 → 编译 → 诊断映射回 Markdown，GUI / CLI / MCP 共用
+  xcpc-convert    # 纯转换层：Markdown + Math → Typst（pulldown-cmark + mitex）、章节识别、图片路径映射、Markdown ⇄ 富文本编辑器文档（rich_doc），仅依赖 xcpc-domain 与 xcpc-trace，不依赖 storage / engine / judge / lint
+  xcpc-app        # 应用编排层：publish 管线（读工作区 → 转换 → 编译 → 诊断映射回 Markdown，GUI / CLI / MCP 共用）、训练与插件状态机、桌面/CLI 共享工作流
   xcpc-engine     # typst World、olymp-classic 模板（内嵌）、字体加载、render/pdf
   xcpc-lint       # 题面检查与印刷前预检（Phase 2）
   xcpc-judge      # 本地 Polygon（Phase 3A）：本机原生编译器、内置 testlib.h、轻量运行器、双档门禁、build / stress、三级缓存
@@ -91,7 +91,7 @@ tests/fixtures/
   olymp-ref/      # 参考模板生成的基准 PDF 及其源文件
 ```
 
-依赖方向：`domain` ← `storage` / `convert` / `lint` / `packages` / `sync`；`convert` → `engine`，`convert` 的 `publish` 模块还依赖 `storage`；`packages` 另依赖 `storage`、`convert`、`engine`（编译 DOMjudge `problem.pdf`）与 `judge`（核对验收报告与内置 `testlib.h`）。`xcpc-mcp` 和 `apps/desktop` 只是外壳，不放业务逻辑。
+依赖方向：`domain` ← `storage` / `convert` / `lint` / `packages` / `sync`；`convert` 不再依赖 `storage`、`engine`、`judge` 或 `lint`；`packages` 另依赖 `storage`、`convert`、`engine`（直接调用 `xcpc-engine` 编译 DOMjudge `problem.pdf`）与 `judge`（核对验收报告与内置 `testlib.h`）；`xcpc-app` 汇总编排 `storage`、`convert`、`engine`、`lint`、`judge`、`packages`（含 `publish` 管线）。`xcpc-mcp` 和 `apps/desktop` 只是外壳，不放业务逻辑。
 
 ## 4. 领域模型
 
@@ -209,7 +209,7 @@ xcpc-workspace/
 
 - 工作区的根目录以 `workspace.toml` 为标志（Phase 1 可以是空文件）。`xcpc` 依次用 `--workspace`、`XCPC_WORKSPACE`、当前目录向上查找来确定工作区，桌面端用后两者。
 - **分层存储与跨机迁移边界（Phase 13）**：全局 `<dataDir>` 始终作为默认底座，工作区存在对应文件时优先覆盖（`practice/template.cpp`、`.xcpc/profile.toml`、`.xcpc/info.toml`、`.xcpc/theme.toml`）。工作区只存放**可跨机迁移、无敏感凭据、无机器绝对路径**的数据；凭据（系统钥匙串、`ai/credentials.json`）、本机绝对路径与窗口几何（`<dataDir>/prefs.json`）以及可重建重缓存（`<dataDir>/{oj_sync.db, info.db, wiki_index.db, board_cache/, plugins/}`）严格留在本机。多人命题仓默认不自动创建 `.xcpc/` 个人配置；纯本地派生缓存收口于 `.xcpc/cache/` 并由 `init_workspace` 固定写入 `.gitignore`（新建工作区默认仅忽略 `build/` 与 `.xcpc/cache/`）。影响编译结果的公共宏放在 `templates/preamble.typ` 随工作区纳入 Git。
-- 导出的 PDF 默认写到工作区的 `build/`（派生物，建议加入 `.gitignore`）：Phase 1–2 默认为 `build/<id>.pdf` / `build/<id>-editorial.pdf`；**Phase 2.5 起**在 Core（`crates/xcpc-convert/src/publish.rs`）统一改为按标题命名（如 `build/春季训练赛-试题册.pdf` / `build/春季训练赛-题解.pdf`，自动替换路径非法字符），GUI、CLI 与 MCP 保持一致；CLI 的 `-o` / `--output` 与 MCP 的 `output` 参数仍可覆盖输出路径。
+- 导出的 PDF 默认写到工作区的 `build/`（派生物，建议加入 `.gitignore`）：Phase 1–2 默认为 `build/<id>.pdf` / `build/<id>-editorial.pdf`；**Phase 2.5 起**在应用层（`crates/xcpc-app/src/publish/`）统一改为按标题命名（如 `build/春季训练赛-试题册.pdf` / `build/春季训练赛-题解.pdf`，自动替换路径非法字符），GUI、CLI 与 MCP 保持一致；CLI 的 `-o` / `--output` 与 MCP 的 `output` 参数仍可覆盖输出路径。
 - **内置示例工作区（Phase 2.5）**：示例工作区静态资源打包进二进制，由 Core 提供「释放到指定目录」接口，供 CLI `xcpc init --example` 与 GUI「打开示例」共用。
 - **Phase 1** 直接扫描目录。**Phase 2** 起 Core 维护内存索引（元数据 + 题面/题解的规范化纯文本）：桌面端启动时扫描一遍，之后由 `notify` 增量更新（同时监听 `workspace.toml`、`templates/*.typ`（含 `templates/preamble.typ`）、`contests/*/template.typ`、`training/vp/` 与 `.xcpc/`，外部编辑器或 `git pull` 修改后立即热刷新）；CLI 和 MCP 每次启动现扫。不引入 SQLite / FTS5，也不做 JSON Schema。
 - **TOML 写回**：一律用 `toml_edit` 做局部修改，保留注释、顺序和未知字段；读取仍用 `serde`。GUI 和 CLI 通过 Core 的语义操作写入（增删题、移动、设置/删除覆写、比赛元数据、冻结）。

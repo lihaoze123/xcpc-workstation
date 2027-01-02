@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use xcpc_convert::publish;
+use crate::publish;
 use xcpc_domain::{
     BatchItemStatus, ContestMetaPatch, GroupFilter, Language, Problem, SearchQuery, check_id,
 };

@@ -107,7 +107,7 @@ impl Server {
 mod tests {
     use super::*;
     use std::fs;
-    use xcpc_convert::publish;
+    use xcpc_app::publish;
 
     fn sample_workspace(read_only: bool) -> (tempfile::TempDir, Server) {
         let dir = tempfile::tempdir().unwrap();

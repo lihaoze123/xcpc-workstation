@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
+use crate::publish::{self, Kind, Target};
 use serde::Serialize;
-use xcpc_convert::publish::{self, Kind, Target};
 use xcpc_domain::{
     AuditFailOn, ContestStats, Language, Limits, ProblemMeta, Sample, SampleInventory,
 };
