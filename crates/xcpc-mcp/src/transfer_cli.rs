@@ -10,8 +10,7 @@ use xcpc_convert::publish::Target;
 
 use crate::Cli;
 use crate::cli_common::{
-    Fatal, exit_code_for_ok, fonts, open_workspace, reject_if_inside_read_only_workspace,
-    resolve_data_dir, split_plugin_ref,
+    Fatal, exit_code_for_ok, fonts, open_workspace, resolve_data_dir, split_plugin_ref,
 };
 use crate::package_cli::format_bytes;
 
@@ -185,7 +184,7 @@ pub(crate) fn run_export(cli: &Cli, args: &ExportArgs) -> Result<ExitCode, Fatal
     if args.format.eq_ignore_ascii_case("xcpc") {
         let ws = open_workspace(cli)?;
         match &args.out {
-            Some(path) => reject_if_inside_read_only_workspace(&ws, path)?,
+            Some(path) => ws.check_external_or_workspace_writable(path)?,
             None if ws.is_read_only() => return Err(xcpc_storage::Error::ReadOnly.into()),
             None => {}
         }
@@ -245,7 +244,7 @@ pub(crate) fn run_export(cli: &Cli, args: &ExportArgs) -> Result<ExitCode, Fatal
     if let Some(oj_fmt) = ExportFormat::parse(&args.format) {
         let ws = open_workspace(cli)?;
         match &args.out {
-            Some(path) => reject_if_inside_read_only_workspace(&ws, path)?,
+            Some(path) => ws.check_external_or_workspace_writable(path)?,
             None if ws.is_read_only() => return Err(xcpc_storage::Error::ReadOnly.into()),
             None => {}
         }
@@ -332,7 +331,7 @@ pub(crate) fn run_export(cli: &Cli, args: &ExportArgs) -> Result<ExitCode, Fatal
         .out
         .clone()
         .unwrap_or_else(|| ws.root().join("build").join("exports"));
-    reject_if_inside_read_only_workspace(&ws, &out_dir)?;
+    ws.check_external_or_workspace_writable(&out_dir)?;
 
     let pdf = if args.with_pdf {
         let target = match args.kind {

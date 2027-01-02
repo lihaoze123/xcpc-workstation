@@ -4332,3 +4332,130 @@ fn workspace_index_symlink_confinement_on_scan_and_lazy_hydration() {
     });
     assert!(hits.is_empty());
 }
+
+#[test]
+fn explicit_write_guards_enforce_read_only_frozen_archived_traversal_and_external_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws_dir = tmp.path().join("ws");
+    let outside_dir = tmp.path().join("outside");
+    fs::create_dir_all(&ws_dir).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+
+    let ws = init_workspace(&ws_dir).unwrap();
+    ws.create_problem("p1", "Problem 1").unwrap();
+    ws.compose_contest("c-frozen", &["p1".into()], None)
+        .unwrap();
+    ws.freeze_commit("c-frozen", b"%PDF-1.4\n", None).unwrap();
+
+    ws.compose_contest("c-arch", &["p1".into()], None).unwrap();
+    ws.set_contest_archived("c-arch", true).unwrap();
+
+    ws.compose_trd("t-frozen", &[], None).unwrap();
+    ws.freeze_trd(
+        "t-frozen",
+        false,
+        &std::collections::BTreeMap::new(),
+        None,
+        Some(b"%PDF-1.4\n"),
+    )
+    .unwrap();
+
+    ws.compose_trd("t-arch", &[], None).unwrap();
+    ws.set_trd_archived("t-arch", true).unwrap();
+
+    // 1. Direct writes into frozen/archived contests and TRDs are rejected with matching codes.
+    let frozen_target = ws.root().join("contests/c-frozen/contest.toml");
+    let orig_contest_toml = fs::read(&frozen_target).unwrap();
+    assert_eq!(
+        ws.write_explicit(&frozen_target, b"corrupted")
+            .unwrap_err()
+            .code(),
+        "contest_frozen"
+    );
+    assert_eq!(fs::read(&frozen_target).unwrap(), orig_contest_toml);
+
+    assert_eq!(
+        ws.check_external_or_workspace_writable(&ws.root().join("contests/c-arch/out.pdf"))
+            .unwrap_err()
+            .code(),
+        "contest_archived"
+    );
+    assert_eq!(
+        ws.check_external_or_workspace_writable(&ws.root().join("trds/t-frozen/trd.toml"))
+            .unwrap_err()
+            .code(),
+        "trd_frozen"
+    );
+    assert_eq!(
+        ws.check_external_or_workspace_writable(&ws.root().join("trds/t-arch/out.pdf"))
+            .unwrap_err()
+            .code(),
+        "trd_archived"
+    );
+
+    // 2. Relative `..` traversal into a frozen contest is rejected.
+    let reenter_frozen = outside_dir
+        .join("..")
+        .join("ws")
+        .join("contests")
+        .join("c-frozen")
+        .join("nested")
+        .join("out.pdf");
+    assert_eq!(
+        ws.write_explicit(&reenter_frozen, b"bad")
+            .unwrap_err()
+            .code(),
+        "contest_frozen"
+    );
+    assert!(!ws.root().join("contests/c-frozen/nested").exists());
+
+    // 3. Symlinks (and dangling symlinks) pointing into frozen/archived dirs are rejected.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let link_frozen = outside_dir.join("link-frozen");
+        symlink(ws.root().join("contests/c-frozen"), &link_frozen).unwrap();
+        assert_eq!(
+            ws.write_explicit(&link_frozen.join("out.pdf"), b"bad")
+                .unwrap_err()
+                .code(),
+            "contest_frozen"
+        );
+
+        let dangling_trd = outside_dir.join("dangling-trd");
+        symlink(ws.root().join("trds/t-frozen/future"), &dangling_trd).unwrap();
+        assert_eq!(
+            ws.write_explicit(&dangling_trd.join("out.pdf"), b"bad")
+                .unwrap_err()
+                .code(),
+            "trd_frozen"
+        );
+    }
+
+    // 4. External paths succeed in both writable and read-only workspaces.
+    let ext_file = outside_dir.join("sub/release.pdf");
+    ws.write_explicit(&ext_file, b"ok-writable").unwrap();
+    assert_eq!(fs::read(&ext_file).unwrap(), b"ok-writable");
+
+    let ro_ws = Workspace::open(ws.root(), true).unwrap();
+    let ext_ro = outside_dir.join("sub/release-ro.pdf");
+    ro_ws.write_explicit(&ext_ro, b"ok-ro").unwrap();
+    assert_eq!(fs::read(&ext_ro).unwrap(), b"ok-ro");
+
+    // 5. Workspace root itself and any inside path are rejected when read-only.
+    assert_eq!(
+        ro_ws
+            .check_external_or_workspace_writable(ro_ws.root())
+            .unwrap_err()
+            .code(),
+        "read_only"
+    );
+    assert_eq!(
+        ro_ws
+            .write_explicit(&ro_ws.root().join("build/out.pdf"), b"no")
+            .unwrap_err()
+            .code(),
+        "read_only"
+    );
+}

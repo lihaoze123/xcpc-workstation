@@ -544,7 +544,10 @@ pub(crate) fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, 
             let data_dir = resolve_data_dir()?;
             match action {
                 PluginRepoCommand::List => {
-                    let repos = xcpc_app::plugins::list_plugin_repos(&data_dir)?;
+                    let repos: Vec<_> = xcpc_app::plugins::list_plugin_repos(&data_dir)?
+                        .into_iter()
+                        .map(|r| r.redacted())
+                        .collect();
                     if cli.json {
                         println!(
                             "{}",
@@ -568,7 +571,9 @@ pub(crate) fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, 
                     Ok(ExitCode::SUCCESS)
                 }
                 PluginRepoCommand::Catalog { query } => {
-                    let catalog = xcpc_app::plugins::fetch_plugin_repo_catalogs(&data_dir)?;
+                    let catalog =
+                        xcpc_app::plugins::fetch_plugin_repo_catalogs(&data_dir)?.redacted();
+                    let ok = catalog.errors.is_empty();
                     let needle = query
                         .as_deref()
                         .map(str::trim)
@@ -609,7 +614,7 @@ pub(crate) fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, 
                         println!(
                             "{}",
                             serde_json::to_string_pretty(&json!({
-                                "ok": true,
+                                "ok": ok,
                                 "plugins": items,
                                 "errors": catalog.errors,
                             }))
@@ -637,41 +642,43 @@ pub(crate) fn run_plugin(cli: &Cli, action: &PluginCommand) -> Result<ExitCode, 
                             );
                         }
                     }
-                    Ok(ExitCode::SUCCESS)
+                    Ok(exit_code_for_ok(ok))
                 }
                 PluginRepoCommand::Add { url, name } => {
                     xcpc_app::plugins::add_plugin_repo(&data_dir, url, name.clone())?;
+                    let display_url = xcpc_domain::redact_url(url.trim());
                     if cli.json {
                         println!(
                             "{}",
                             serde_json::to_string_pretty(&json!({
                                 "ok": true,
-                                "url": url.trim(),
+                                "url": display_url,
                                 "name": name,
                             }))
                             .expect("serializable")
                         );
                     } else {
-                        println!("added plugin repo {}", url.trim());
+                        println!("added plugin repo {display_url}");
                     }
                     Ok(ExitCode::SUCCESS)
                 }
                 PluginRepoCommand::Remove { url } => {
                     let removed = xcpc_app::plugins::remove_plugin_repo(&data_dir, url)?;
+                    let display_url = xcpc_domain::redact_url(url);
                     if cli.json {
                         println!(
                             "{}",
                             serde_json::to_string_pretty(&json!({
                                 "ok": true,
-                                "url": url,
+                                "url": display_url,
                                 "removed": removed,
                             }))
                             .expect("serializable")
                         );
                     } else if removed {
-                        println!("removed plugin repo {url}");
+                        println!("removed plugin repo {display_url}");
                     } else {
-                        println!("plugin repo not found: {url}");
+                        println!("plugin repo not found: {display_url}");
                     }
                     Ok(ExitCode::SUCCESS)
                 }

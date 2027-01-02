@@ -108,9 +108,12 @@ pub(super) fn run_sources(
                 Some(raw) => Some(SourceKind::from_str(raw).map_err(info_fatal)?),
                 None => None,
             };
-            let sources = svc
+            let sources: Vec<_> = svc
                 .list_sources(parsed_kind, *enabled_only)
-                .map_err(info_fatal)?;
+                .map_err(info_fatal)?
+                .into_iter()
+                .map(|s| s.redacted())
+                .collect();
             if cli.json {
                 println!(
                     "{}",
@@ -134,7 +137,8 @@ pub(super) fn run_sources(
         InfoSourcesCommand::AddFeed { url, name, ttl } => {
             let source = svc
                 .add_feed_source(url, name.as_deref(), *ttl)
-                .map_err(info_fatal)?;
+                .map_err(info_fatal)?
+                .redacted();
             if cli.json {
                 println!(
                     "{}",
@@ -156,7 +160,8 @@ pub(super) fn run_sources(
         } => {
             let source = svc
                 .add_nav_source(url_or_path, name.as_deref(), *ttl)
-                .map_err(info_fatal)?;
+                .map_err(info_fatal)?
+                .redacted();
             if cli.json {
                 println!(
                     "{}",
@@ -181,7 +186,8 @@ pub(super) fn run_sources(
                 .map_err(info_fatal)?;
             let source = svc
                 .add_board_source(resolved_kind, url, name.as_deref(), *ttl)
-                .map_err(info_fatal)?;
+                .map_err(info_fatal)?
+                .redacted();
             if cli.json {
                 println!(
                     "{}",
@@ -200,7 +206,10 @@ pub(super) fn run_sources(
             Ok(ExitCode::SUCCESS)
         }
         InfoSourcesCommand::Enable { id } => {
-            let source = svc.set_source_enabled(id, true).map_err(info_fatal)?;
+            let source = svc
+                .set_source_enabled(id, true)
+                .map_err(info_fatal)?
+                .redacted();
             if cli.json {
                 println!(
                     "{}",
@@ -216,7 +225,10 @@ pub(super) fn run_sources(
             Ok(ExitCode::SUCCESS)
         }
         InfoSourcesCommand::Disable { id } => {
-            let source = svc.set_source_enabled(id, false).map_err(info_fatal)?;
+            let source = svc
+                .set_source_enabled(id, false)
+                .map_err(info_fatal)?
+                .redacted();
             if cli.json {
                 println!(
                     "{}",
@@ -278,7 +290,10 @@ pub(super) fn run_sources(
                     include_keywords: split_kws(include),
                 }
             };
-            let source = svc.set_source_filter(id, &filter).map_err(info_fatal)?;
+            let source = svc
+                .set_source_filter(id, &filter)
+                .map_err(info_fatal)?
+                .redacted();
             if cli.json {
                 println!(
                     "{}",

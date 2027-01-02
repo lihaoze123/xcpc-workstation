@@ -12,7 +12,7 @@ use xcpc_domain::{Difficulty, GroupFilter, Language, SearchQuery};
 use crate::Cli;
 use crate::cli_common::{
     CliCheckStage, Fatal, Lang, Output, TargetKind, What, finish, fonts, level, open_workspace,
-    reject_if_inside_read_only_workspace, write_explicit_file, write_output,
+    write_explicit_file, write_output,
 };
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -213,12 +213,12 @@ pub(crate) fn run_list(cli: &Cli) -> Result<ExitCode, Fatal> {
 pub(crate) fn run_build(cli: &Cli, args: &BuildArgs) -> Result<ExitCode, Fatal> {
     let ws = open_workspace(cli)?;
     match &args.out {
-        Some(path) => reject_if_inside_read_only_workspace(&ws, path)?,
+        Some(path) => ws.check_external_or_workspace_writable(path)?,
         None if ws.is_read_only() => return Err(xcpc_storage::Error::ReadOnly.into()),
         None => {}
     }
     if let Some(path) = &args.emit_typst {
-        reject_if_inside_read_only_workspace(&ws, path)?;
+        ws.check_external_or_workspace_writable(path)?;
     }
     let doc_kind = if args.editorial {
         Kind::Editorial
@@ -341,7 +341,7 @@ pub(crate) fn run_check(cli: &Cli, args: &CheckArgs) -> Result<ExitCode, Fatal> 
 pub(crate) fn run_render(cli: &Cli, args: &RenderArgs) -> Result<ExitCode, Fatal> {
     let ws = open_workspace(cli)?;
     match &args.out {
-        Some(path) => reject_if_inside_read_only_workspace(&ws, path)?,
+        Some(path) => ws.check_external_or_workspace_writable(path)?,
         None if ws.is_read_only() => return Err(xcpc_storage::Error::ReadOnly.into()),
         None => {}
     }

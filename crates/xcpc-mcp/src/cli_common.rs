@@ -2,10 +2,9 @@
 //! output writers, and path-containment guards for `xcpc`.
 
 use std::io::{IsTerminal as _, Write as _};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::Context as _;
 use clap::{Args, ValueEnum};
 use serde::Serialize;
 use serde_json::json;
@@ -384,129 +383,20 @@ pub(crate) fn finish_batch(cli: &Cli, report: &BatchReport, verb: &str) -> ExitC
     exit_code_for_ok(report.ok)
 }
 
-/// Resolves `path` to an absolute canonicalized path built on [`xcpc_storage::canonicalize_clean`],
-/// handling relative paths, `..` traversal, symlinks (including dangling symlinks and dangling
-/// intermediate symlink directories), and non-existent trailing components.
-pub(crate) fn resolve_path_for_containment(path: &Path) -> PathBuf {
-    resolve_path_for_containment_depth(path, 0)
-}
-
-fn apply_tail(mut base: PathBuf, tail: &[Component<'_>]) -> PathBuf {
-    for comp in tail.iter().rev() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                base.pop();
-            }
-            Component::Normal(seg) => {
-                base.push(seg);
-            }
-            Component::RootDir | Component::Prefix(_) => {}
-        }
-    }
-    base
-}
-
-fn resolve_path_for_containment_depth(path: &Path, depth: u8) -> PathBuf {
-    let abs = if path.is_absolute() {
-        xcpc_storage::strip_verbatim_prefix(path)
-    } else {
-        std::env::current_dir()
-            .map(|cwd| xcpc_storage::strip_verbatim_prefix(&cwd))
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(path)
-    };
-
-    if depth < 40
-        && let Ok(meta) = std::fs::symlink_metadata(&abs)
-        && meta.file_type().is_symlink()
-        && let Ok(target) = std::fs::read_link(&abs)
-    {
-        let clean_target = xcpc_storage::strip_verbatim_prefix(&target);
-        let next = if clean_target.is_absolute() {
-            clean_target
-        } else {
-            abs.parent()
-                .unwrap_or_else(|| Path::new("."))
-                .join(clean_target)
-        };
-        return resolve_path_for_containment_depth(&next, depth + 1);
-    }
-
-    if let Ok(canon) = xcpc_storage::canonicalize_clean(&abs) {
-        return canon;
-    }
-
-    let mut cur = abs.as_path();
-    let mut tail: Vec<Component<'_>> = Vec::new();
-    while let Some(parent) = cur.parent() {
-        if let Some(comp) = cur.components().next_back() {
-            tail.push(comp);
-        }
-        cur = parent;
-
-        // Handle dangling symlinks at intermediate ancestors (e.g. `<dangling-link>/sub/out.pdf`).
-        if depth < 40
-            && let Ok(meta) = std::fs::symlink_metadata(cur)
-            && meta.file_type().is_symlink()
-            && let Ok(target) = std::fs::read_link(cur)
-        {
-            let clean_target = xcpc_storage::strip_verbatim_prefix(&target);
-            let target_base = if clean_target.is_absolute() {
-                clean_target
-            } else {
-                cur.parent()
-                    .unwrap_or_else(|| Path::new("."))
-                    .join(clean_target)
-            };
-            let next = apply_tail(target_base, &tail);
-            return resolve_path_for_containment_depth(&next, depth + 1);
-        }
-
-        if let Ok(base) = xcpc_storage::canonicalize_clean(cur) {
-            return apply_tail(base, &tail);
-        }
-    }
-
-    abs
-}
-
-/// Refuses writes targeting any path inside a read-only workspace (including via relative
-/// traversal, symlinks, or dangling symlinks), while allowing explicit paths outside the workspace.
-pub(crate) fn reject_if_inside_read_only_workspace(
-    ws: &Workspace,
-    path: &Path,
-) -> Result<(), Fatal> {
-    if !ws.is_read_only() {
-        return Ok(());
-    }
-    let canon_root = xcpc_storage::canonicalize_clean(ws.root())
-        .unwrap_or_else(|_| xcpc_storage::strip_verbatim_prefix(ws.root()));
-    let resolved = resolve_path_for_containment(path);
-    if resolved == canon_root || resolved.starts_with(&canon_root) {
-        return Err(xcpc_storage::Error::ReadOnly.into());
-    }
-    Ok(())
-}
-
 /// Atomically writes bytes to an explicit user-specified path, creating parent directories if needed.
-/// Refused when `ws` is read-only and `path` resolves inside the workspace root.
+/// Enforces workspace writability (read-only, frozen/archived contests & TRDs) when `path` resolves
+/// inside the workspace root, while allowing explicit paths outside the workspace.
 pub(crate) fn write_explicit_file(
     ws: &Workspace,
     path: &Path,
     bytes: &[u8],
 ) -> Result<String, Fatal> {
-    reject_if_inside_read_only_workspace(ws, path)?;
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
-    xcpc_storage::write_atomic(path, bytes)
-        .with_context(|| format!("writing {}", path.display()))?;
+    ws.write_explicit(path, bytes)?;
     Ok(path.display().to_string())
 }
 
-/// Writes to `explicit` (refused if inside a read-only workspace, allowed outside), else to
-/// `default` in the workspace (atomic, sandboxed, refused when read-only).
+/// Writes to `explicit` (enforcing workspace write guards if inside `ws.root()`, allowed outside),
+/// else to `default` in the workspace (atomic, sandboxed, guarded by `Workspace::write`).
 pub(crate) fn write_output(
     ws: &Workspace,
     explicit: Option<&PathBuf>,
@@ -594,24 +484,27 @@ mod tests {
         let ws = init_read_only_workspace(tmp.path());
 
         let nested_new = ws.root().join("build").join("deep").join("out.pdf");
-        let err = reject_if_inside_read_only_workspace(&ws, &nested_new).unwrap_err();
+        let err = write_explicit_file(&ws, &nested_new, b"x").unwrap_err();
         assert_eq!(err.code, "read_only");
 
         let outside = tmp.path().join("outside").join("new.pdf");
-        assert!(reject_if_inside_read_only_workspace(&ws, &outside).is_ok());
+        assert!(ws.check_external_or_workspace_writable(&outside).is_ok());
 
         let reenter = outside.join("..").join("..").join("ws").join("new.pdf");
-        let err = reject_if_inside_read_only_workspace(&ws, &reenter).unwrap_err();
+        let err = write_explicit_file(&ws, &reenter, b"x").unwrap_err();
         assert_eq!(err.code, "read_only");
     }
 
     #[test]
-    fn allow_any_path_when_workspace_is_writable() {
+    fn allow_writable_workspace_path_outside_frozen_dirs() {
         let tmp = tempfile::tempdir().unwrap();
         let ws_dir = tmp.path().join("ws");
         std::fs::create_dir_all(&ws_dir).unwrap();
         let ws = xcpc_storage::init_workspace(&ws_dir).unwrap();
-        assert!(reject_if_inside_read_only_workspace(&ws, &ws.root().join("out.pdf")).is_ok());
+        assert!(
+            ws.check_external_or_workspace_writable(&ws.root().join("out.pdf"))
+                .is_ok()
+        );
     }
 
     #[cfg(unix)]
@@ -625,21 +518,19 @@ mod tests {
         // Symlink outside workspace pointing to existing workspace directory.
         let link_to_ws = tmp.path().join("link_to_ws");
         symlink(ws.root(), &link_to_ws).unwrap();
-        let err =
-            reject_if_inside_read_only_workspace(&ws, &link_to_ws.join("out.pdf")).unwrap_err();
+        let err = write_explicit_file(&ws, &link_to_ws.join("out.pdf"), b"x").unwrap_err();
         assert_eq!(err.code, "read_only");
 
         // Dangling symlink pointing directly to a non-existent file inside workspace.
         let dangling_file = tmp.path().join("dangling_file");
         symlink(ws.root().join("does_not_exist.pdf"), &dangling_file).unwrap();
-        let err = reject_if_inside_read_only_workspace(&ws, &dangling_file).unwrap_err();
+        let err = write_explicit_file(&ws, &dangling_file, b"x").unwrap_err();
         assert_eq!(err.code, "read_only");
 
         // Dangling symlink pointing to a non-existent directory inside workspace, with trailing path.
         let dangling_dir = tmp.path().join("dangling_dir");
         symlink(ws.root().join("future_dir"), &dangling_dir).unwrap();
-        let err = reject_if_inside_read_only_workspace(&ws, &dangling_dir.join("nested/out.pdf"))
-            .unwrap_err();
+        let err = write_explicit_file(&ws, &dangling_dir.join("nested/out.pdf"), b"x").unwrap_err();
         assert_eq!(err.code, "read_only");
 
         // Symlink inside workspace pointing outside workspace is allowed.
@@ -647,6 +538,9 @@ mod tests {
         std::fs::create_dir_all(&outside_dir).unwrap();
         let escape_link = ws.root().join("escape_link");
         symlink(&outside_dir, &escape_link).unwrap();
-        assert!(reject_if_inside_read_only_workspace(&ws, &escape_link.join("ok.pdf")).is_ok());
+        assert!(
+            ws.check_external_or_workspace_writable(&escape_link.join("ok.pdf"))
+                .is_ok()
+        );
     }
 }

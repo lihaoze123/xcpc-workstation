@@ -56,6 +56,7 @@ pub fn export_oj_package(
             } else {
                 opts.output_path.clone()
             };
+            ws.check_external_or_workspace_writable(&zip_path)?;
             let mut engine = create_export_engine(ws, opts);
             let artifact = write_oj_zip(ws, &prepared, &zip_path, opts, &mut engine)?;
             Ok(ExportOjResult {
@@ -92,6 +93,7 @@ pub fn export_oj_package(
                 prepared_list.push(prepared);
             }
 
+            ws.check_external_or_workspace_writable(&opts.output_path)?;
             fs::create_dir_all(&opts.output_path).map_err(|e| {
                 io_err(
                     format!("create output directory {}", opts.output_path.display()),
@@ -157,7 +159,9 @@ fn format_utc_timestamp(secs: u64) -> String {
 /// Batch-exports multiple problems to DOMjudge or Hydro ZIP packages (`<slug>.zip`)
 /// inside a single target directory.
 ///
-/// - Enforces `ws.is_read_only()` upfront.
+/// - Enforces workspace write guards on the resolved output directory: read-only workspaces
+///   allow external `opts.output_path` directories outside `ws.root()`, while rejecting empty
+///   or in-workspace output paths with `ReadOnly` (and rejecting frozen/archived targets).
 /// - Strictly enforces static/dynamic separation ("动静分离"): NEVER compiles or runs C++.
 ///   Pure-publishing, unverified, stale, or missing-testdata problems are recorded as
 ///   `Skipped` (`not_a_package` / `not_verified` / `missing_testdata`) without aborting
@@ -171,9 +175,12 @@ pub fn export_oj_packages_batch(
     cancel: Option<Arc<AtomicBool>>,
     progress: Option<&(dyn Fn(BatchExportEvent) + Send + Sync)>,
 ) -> Result<BatchExportOjResult> {
-    if ws.is_read_only() {
-        return Err(xcpc_storage::Error::ReadOnly.into());
-    }
+    let output_dir = if opts.output_path.as_os_str().is_empty() {
+        ws.root().join(default_batch_export_dir(opts.format))
+    } else {
+        opts.output_path.clone()
+    };
+    ws.check_external_or_workspace_writable(&output_dir)?;
 
     // Deduplicate preserving caller order.
     let mut seen = HashSet::with_capacity(slugs.len());
@@ -184,11 +191,6 @@ pub fn export_oj_packages_batch(
         }
     }
 
-    let output_dir = if opts.output_path.as_os_str().is_empty() {
-        ws.root().join(default_batch_export_dir(opts.format))
-    } else {
-        opts.output_path.clone()
-    };
     let output_dir_str = output_dir.display().to_string();
 
     let total = unique_slugs.len();
@@ -880,6 +882,7 @@ fn write_oj_zip(
     opts: &ExportOjOptions,
     engine: &mut Engine,
 ) -> Result<ExportedArtifact> {
+    ws.check_external_or_workspace_writable(zip_path)?;
     let sample_count = prep.tests.iter().filter(|t| t.is_sample).count();
     let secret_count = prep.tests.len() - sample_count;
 

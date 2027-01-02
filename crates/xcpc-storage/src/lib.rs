@@ -775,6 +775,93 @@ pub fn canonicalize_clean(path: &Path) -> std::io::Result<PathBuf> {
     path.canonicalize().map(|p| strip_verbatim_prefix(&p))
 }
 
+/// Resolves `path` to an absolute canonicalized path built on [`canonicalize_clean`],
+/// handling relative paths, `..` traversal, symlinks (including dangling symlinks and dangling
+/// intermediate symlink directories), and non-existent trailing components.
+fn resolve_path_for_containment(path: &Path) -> PathBuf {
+    resolve_path_for_containment_depth(path, 0)
+}
+
+fn apply_tail(mut base: PathBuf, tail: &[Component<'_>]) -> PathBuf {
+    for comp in tail.iter().rev() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                base.pop();
+            }
+            Component::Normal(seg) => {
+                base.push(seg);
+            }
+            Component::RootDir | Component::Prefix(_) => {}
+        }
+    }
+    base
+}
+
+fn resolve_path_for_containment_depth(path: &Path, depth: u8) -> PathBuf {
+    let abs = if path.is_absolute() {
+        strip_verbatim_prefix(path)
+    } else {
+        std::env::current_dir()
+            .map(|cwd| strip_verbatim_prefix(&cwd))
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    };
+
+    if depth < 40
+        && let Ok(meta) = fs::symlink_metadata(&abs)
+        && meta.file_type().is_symlink()
+        && let Ok(target) = fs::read_link(&abs)
+    {
+        let clean_target = strip_verbatim_prefix(&target);
+        let next = if clean_target.is_absolute() {
+            clean_target
+        } else {
+            abs.parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(clean_target)
+        };
+        return resolve_path_for_containment_depth(&next, depth + 1);
+    }
+
+    if let Ok(canon) = canonicalize_clean(&abs) {
+        return canon;
+    }
+
+    let mut cur = abs.as_path();
+    let mut tail: Vec<Component<'_>> = Vec::new();
+    while let Some(parent) = cur.parent() {
+        if let Some(comp) = cur.components().next_back() {
+            tail.push(comp);
+        }
+        cur = parent;
+
+        // Handle dangling symlinks at intermediate ancestors (e.g. `<dangling-link>/sub/out.pdf`).
+        if depth < 40
+            && let Ok(meta) = fs::symlink_metadata(cur)
+            && meta.file_type().is_symlink()
+            && let Ok(target) = fs::read_link(cur)
+        {
+            let clean_target = strip_verbatim_prefix(&target);
+            let target_base = if clean_target.is_absolute() {
+                clean_target
+            } else {
+                cur.parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(clean_target)
+            };
+            let next = apply_tail(target_base, &tail);
+            return resolve_path_for_containment_depth(&next, depth + 1);
+        }
+
+        if let Ok(base) = canonicalize_clean(cur) {
+            return apply_tail(base, &tail);
+        }
+    }
+
+    abs
+}
+
 const MAX_SYMLINK_HOPS: usize = 16;
 
 fn lexical_normalize(path: &Path) -> PathBuf {
@@ -2360,6 +2447,61 @@ impl Workspace {
             }
         }
         Ok(())
+    }
+
+    /// Checks whether writing to an explicit filesystem `path` is allowed.
+    ///
+    /// Resolves relative paths, `..` traversal, symlinks (including dangling symlinks and
+    /// dangling intermediate symlink directories), and non-existent trailing components:
+    /// - If `path` resolves inside `self.root`, converts the remainder to a workspace-relative
+    ///   path and delegates to [`Self::check_writable`] (enforcing `ReadOnly`, `Archived`,
+    ///   `Frozen`, `TrdArchived`, and `TrdFrozen`).
+    /// - If `path` resolves equal to `self.root` and `self.read_only` is `true`, returns
+    ///   [`Error::ReadOnly`].
+    /// - If `path` resolves outside `self.root`, returns `Ok(())`.
+    pub fn check_external_or_workspace_writable(&self, path: &Path) -> Result<()> {
+        let canon_root =
+            canonicalize_clean(&self.root).unwrap_or_else(|_| strip_verbatim_prefix(&self.root));
+        let resolved = resolve_path_for_containment(path);
+        if resolved == canon_root {
+            if self.read_only {
+                return Err(Error::ReadOnly);
+            }
+            return Ok(());
+        }
+        if let Ok(rel_path) = resolved.strip_prefix(&canon_root) {
+            let mut segments = Vec::new();
+            for comp in rel_path.components() {
+                if let Component::Normal(seg) = comp {
+                    segments.push(seg.to_string_lossy().into_owned());
+                }
+            }
+            if segments.is_empty() {
+                if self.read_only {
+                    return Err(Error::ReadOnly);
+                }
+                return Ok(());
+            }
+            let rel = segments.join("/");
+            return self.check_writable(&rel);
+        }
+        Ok(())
+    }
+
+    /// Atomically writes `bytes` to an explicit filesystem `path`, creating missing parent
+    /// directories as needed.
+    ///
+    /// Enforces [`Self::check_external_or_workspace_writable`] both before creating parent
+    /// directories and after (in case directory creation traversed a link), then writes via
+    /// [`write_atomic`].
+    pub fn write_explicit(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        self.check_external_or_workspace_writable(path)?;
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            fs::create_dir_all(dir).map_err(|e| io(dir.display().to_string(), e))?;
+            // Creating parent directories may have traversed a link: verify containment again.
+            self.check_external_or_workspace_writable(path)?;
+        }
+        write_atomic(path, bytes).map_err(|e| io(path.display().to_string(), e))
     }
 
     /// Writes `bytes` to `rel` atomically, creating its directory.

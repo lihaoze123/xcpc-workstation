@@ -337,6 +337,21 @@ pub struct InfoSource {
     pub created_at: i64,
 }
 
+impl InfoSource {
+    /// Returns a copy with embedded URL credentials, sensitive query parameters,
+    /// error URL secrets, and sensitive `config_json` values redacted.
+    pub fn redacted(&self) -> Self {
+        let mut copy = self.clone();
+        copy.url = copy.url.as_deref().map(xcpc_domain::redact_url);
+        copy.last_error = copy.last_error.as_deref().map(xcpc_domain::redact_url);
+        copy.config_json = copy
+            .config_json
+            .as_deref()
+            .map(xcpc_domain::redact_json_str);
+        copy
+    }
+}
+
 /// Full dynamic feed item including sanitized Markdown content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InfoItem {
@@ -474,6 +489,16 @@ pub struct NavEntry {
     pub icon: Option<String>,
 }
 
+impl NavEntry {
+    /// Returns a copy with embedded URL credentials and sensitive query parameters redacted.
+    pub fn redacted(&self) -> Self {
+        let mut copy = self.clone();
+        copy.url = copy.url.as_deref().map(xcpc_domain::redact_url);
+        copy.icon = copy.icon.as_deref().map(xcpc_domain::redact_url);
+        copy
+    }
+}
+
 /// User-created custom navigation link or directory item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomNavEntry {
@@ -496,6 +521,15 @@ pub struct CustomNavEntry {
     pub detail: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+impl CustomNavEntry {
+    /// Returns a copy with embedded URL credentials and sensitive query parameters redacted.
+    pub fn redacted(&self) -> Self {
+        let mut copy = self.clone();
+        copy.url = copy.url.as_deref().map(xcpc_domain::redact_url);
+        copy
+    }
 }
 
 /// Input payload for creating a custom navigation entry.
@@ -558,11 +592,34 @@ pub struct NavCategoryGroup {
     pub entries: Vec<NavEntry>,
 }
 
+impl NavCategoryGroup {
+    /// Returns a copy with all entry URLs and icons redacted.
+    pub fn redacted(&self) -> Self {
+        let mut copy = self.clone();
+        copy.entries = copy.entries.iter().map(NavEntry::redacted).collect();
+        copy
+    }
+}
+
 /// Aggregated navigation view containing pinned entries and categorized groups.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NavListResult {
     pub pinned: Vec<NavEntry>,
     pub categories: Vec<NavCategoryGroup>,
+}
+
+impl NavListResult {
+    /// Returns a copy with all pinned and categorized navigation entries redacted.
+    pub fn redacted(&self) -> Self {
+        Self {
+            pinned: self.pinned.iter().map(NavEntry::redacted).collect(),
+            categories: self
+                .categories
+                .iter()
+                .map(NavCategoryGroup::redacted)
+                .collect(),
+        }
+    }
 }
 
 /// Outcome of syncing a single source.

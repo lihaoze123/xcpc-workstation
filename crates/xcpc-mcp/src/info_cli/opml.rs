@@ -53,12 +53,14 @@ pub(super) fn run_opml(
             Ok(ExitCode::SUCCESS)
         }
         InfoOpmlCommand::Export { file } => {
-            if cli.read_only
-                && let Some(ws) = open_workspace_optional(cli)?
-            {
-                crate::reject_if_inside_read_only_workspace(&ws, file)?;
-            }
-            let bytes = xcpc_app::info::export_opml_file(svc, file, None).map_err(info_fatal)?;
+            let bytes = if let Some(ws) = open_workspace_optional(cli)? {
+                ws.check_external_or_workspace_writable(file)?;
+                let xml = svc.export_opml_string(None).map_err(info_fatal)?;
+                ws.write_explicit(file, xml.as_bytes())?;
+                xml.len()
+            } else {
+                xcpc_app::info::export_opml_file(svc, file, None).map_err(info_fatal)?
+            };
             if cli.json {
                 println!(
                     "{}",

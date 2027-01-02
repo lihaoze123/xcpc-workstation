@@ -696,6 +696,14 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
             out,
             emit_typst,
         } => {
+            match out {
+                Some(path) => ws.check_external_or_workspace_writable(path)?,
+                None if ws.is_read_only() => return Err(xcpc_storage::Error::ReadOnly.into()),
+                None => {}
+            }
+            if let Some(path) = emit_typst {
+                ws.check_external_or_workspace_writable(path)?;
+            }
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
             let (pdf_bytes, doc, report, default_rel) =
                 compile_trd_pdf_bytes(&ws, &mut engine, id)?;
@@ -741,6 +749,11 @@ pub(crate) fn run_trd(cli: &Cli, action: &TrdCommand) -> Result<ExitCode, Fatal>
             scale,
             page,
         } => {
+            match out {
+                Some(path) => ws.check_external_or_workspace_writable(path)?,
+                None if ws.is_read_only() => return Err(xcpc_storage::Error::ReadOnly.into()),
+                None => {}
+            }
             let mut engine = engine_with_plugins(&ws, &fonts(cli));
             let (compiled, _doc, report) = compile_trd(&ws, &mut engine, id)?;
             let mut outputs = Vec::new();
