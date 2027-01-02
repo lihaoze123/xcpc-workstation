@@ -1697,3 +1697,122 @@ int main(int argc, char* argv[]) {
         "expected partial-credit Min DAG score 50.0, got {sub:#?}"
     );
 }
+
+#[test]
+fn sanitizer_parallel_matches_serial_deterministically_and_speeds_up() {
+    if detect_toolchain(None).active.is_none() {
+        return;
+    }
+
+    let (_dir, ws, cache) = setup_workspace();
+
+    // Part A: Multi-test, multi-solution package with deterministic UB findings across tests.
+    create_multi_test_apb_package(&ws, "apb-san-det", 5);
+    let det_prob = ws.root().join("problems/apb-san-det");
+    let mut det_toml = fs::read_to_string(det_prob.join("problem.toml")).unwrap();
+    det_toml.push_str("\n[solutions.alt_ub]\nexpect = \"AC\"\n");
+    fs::write(det_prob.join("problem.toml"), det_toml).unwrap();
+    fs::write(
+        det_prob.join("solutions/alt_ub.cpp"),
+        r#"#include <iostream>
+int main() {
+    volatile int arr[2] = {1, 2};
+    long long a, b;
+    if (std::cin >> a >> b) {
+        if (a >= 30) {
+            int bad = arr[5];
+            std::cout << (a + b + (bad - bad)) << "\n";
+        } else {
+            std::cout << (a + b) << "\n";
+        }
+    }
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+
+    let serial_opts = SanitizeOptions {
+        cache_dir: Some(cache.clone()),
+        jobs: Some(1),
+        ..Default::default()
+    };
+    let parallel_opts = SanitizeOptions {
+        cache_dir: Some(cache.clone()),
+        jobs: Some(4),
+        ..Default::default()
+    };
+
+    let serial = sanitize_package(&ws, "apb-san-det", &serial_opts, None, None).unwrap();
+    if serial.status == SanitizerStatus::Unsupported {
+        return;
+    }
+    let parallel = sanitize_package(&ws, "apb-san-det", &parallel_opts, None, None).unwrap();
+
+    assert_eq!(serial.status, SanitizerStatus::Failed, "{serial:#?}");
+    assert_eq!(parallel.status, serial.status);
+    assert_eq!(parallel.ok, serial.ok);
+    assert_eq!(parallel.targets, serial.targets);
+    assert_eq!(parallel.diagnostics, serial.diagnostics);
+    assert_eq!(parallel.findings.len(), serial.findings.len());
+    assert!(
+        serial.findings.len() >= 3,
+        "expected multiple UB findings across tests, got: {:#?}",
+        serial.findings
+    );
+    for (sf, pf) in serial.findings.iter().zip(parallel.findings.iter()) {
+        assert_eq!(pf.target, sf.target);
+        assert_eq!(pf.kind, sf.kind);
+        assert_eq!(pf.test_index, sf.test_index);
+        assert_eq!(pf.test_name, sf.test_name);
+        assert_eq!(pf.summary, sf.summary);
+    }
+
+    // Part B: Warm-cache multi-test package to verify wall-clock speedup with jobs=4 vs jobs=1.
+    create_multi_test_apb_package(&ws, "apb-san-speed", 7);
+    let speed_prob = ws.root().join("problems/apb-san-speed");
+    let mut speed_toml = fs::read_to_string(speed_prob.join("problem.toml")).unwrap();
+    speed_toml.push_str("\n[solutions.alt_ac]\nexpect = \"AC\"\n");
+    fs::write(speed_prob.join("problem.toml"), speed_toml).unwrap();
+    let slow_ac = r#"#include <chrono>
+#include <iostream>
+#include <thread>
+int main() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    long long a, b;
+    if (std::cin >> a >> b) std::cout << (a + b) << "\n";
+    return 0;
+}
+"#;
+    fs::write(speed_prob.join("solutions/std.cpp"), slow_ac).unwrap();
+    fs::write(speed_prob.join("solutions/alt_ac.cpp"), slow_ac).unwrap();
+
+    // Warm compile cache first.
+    let warmup = sanitize_package(&ws, "apb-san-speed", &parallel_opts, None, None).unwrap();
+    assert_eq!(warmup.status, SanitizerStatus::Passed, "{warmup:#?}");
+
+    let t_serial = Instant::now();
+    let serial_speed = sanitize_package(&ws, "apb-san-speed", &serial_opts, None, None).unwrap();
+    let serial_elapsed = t_serial.elapsed();
+
+    let t_parallel = Instant::now();
+    let parallel_speed =
+        sanitize_package(&ws, "apb-san-speed", &parallel_opts, None, None).unwrap();
+    let parallel_elapsed = t_parallel.elapsed();
+
+    assert_eq!(serial_speed.status, SanitizerStatus::Passed);
+    assert_eq!(parallel_speed.status, SanitizerStatus::Passed);
+    assert_eq!(parallel_speed.targets, serial_speed.targets);
+    assert!(serial_speed.findings.is_empty());
+    assert!(parallel_speed.findings.is_empty());
+
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    if cpus >= 2 {
+        assert!(
+            parallel_elapsed < serial_elapsed,
+            "expected jobs=4 ({parallel_elapsed:?}) to be faster than jobs=1 ({serial_elapsed:?}) on {cpus} CPUs"
+        );
+    }
+}

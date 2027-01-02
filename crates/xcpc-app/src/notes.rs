@@ -162,6 +162,8 @@ fn is_done(status: xcpc_domain::TrainingStatus) -> bool {
 #[cfg(test)]
 thread_local! {
     static NOTE_RENDER_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PRACTICE_VIEW_CALL_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CONTEST_META_QUERY_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn note_view(note: Note) -> NoteViewJs {
@@ -206,13 +208,25 @@ fn localized_strings(v: &LocalizedTextJs) -> Vec<&str> {
     }
 }
 
+#[derive(Debug, Clone)]
+struct ManualProblemLabel {
+    platform: String,
+    problem_key: String,
+    title: Option<String>,
+    url: Option<String>,
+}
+
 /// Lazily loaded names of the objects notes link.
 struct Names<'a> {
     state: &'a State,
     ws: &'a Workspace,
     svc: Option<Option<InfoService>>,
+    sync_db: Option<Option<SyncDb>>,
+    manual_problems: Option<HashMap<String, ManualProblemLabel>>,
     practice: Option<Option<crate::practice::PracticeView>>,
     skills: Option<Vec<(String, LocalizedTextJs)>>,
+    skill_map: Option<HashMap<String, LocalizedTextJs>>,
+    contest_titles: HashMap<String, Option<String>>,
 }
 
 impl<'a> Names<'a> {
@@ -221,8 +235,12 @@ impl<'a> Names<'a> {
             state,
             ws,
             svc: None,
+            sync_db: None,
+            manual_problems: None,
             practice: None,
             skills: None,
+            skill_map: None,
+            contest_titles: HashMap::new(),
         }
     }
 
@@ -237,8 +255,93 @@ impl<'a> Names<'a> {
         self.svc.as_ref().and_then(Option::as_ref)
     }
 
+    fn sync_db(&mut self) -> Option<&SyncDb> {
+        if self.sync_db.is_none() {
+            let db = self
+                .state
+                .effective_data_dir()
+                .ok()
+                .and_then(|dir| SyncDb::open(&dir).ok());
+            self.sync_db = Some(db);
+        }
+        self.sync_db.as_ref().and_then(Option::as_ref)
+    }
+
+    fn manual_problems(&mut self) -> &HashMap<String, ManualProblemLabel> {
+        if self.manual_problems.is_none() {
+            let mut map: HashMap<String, ManualProblemLabel> = HashMap::new();
+            if let Ok(logs) = self.ws.read_training_logs_arc() {
+                for entry in logs.iter() {
+                    let entry_src = entry
+                        .source
+                        .as_ref()
+                        .filter(|s| !s.platform.trim().is_empty() && !s.id.trim().is_empty());
+                    let entry_pid = entry
+                        .problem_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+
+                    let (platform, problem_key, src_url) = if let Some(src) = entry_src {
+                        (
+                            src.platform.trim().to_ascii_lowercase(),
+                            src.id.trim().to_owned(),
+                            src.url.clone(),
+                        )
+                    } else if let Some(pid) = entry_pid {
+                        ("local".to_owned(), pid.to_owned(), None)
+                    } else {
+                        continue;
+                    };
+
+                    if platform == xcpc_domain::BOARD_PLATFORM {
+                        continue;
+                    }
+                    let canon = format!("{platform}:{}", problem_key.to_ascii_lowercase());
+                    if entry.status == xcpc_domain::TrainingLogStatus::Clear {
+                        map.remove(&canon);
+                        continue;
+                    }
+
+                    let title = entry
+                        .title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    let url = entry
+                        .url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .or(src_url);
+
+                    let slot = map.entry(canon).or_insert_with(|| ManualProblemLabel {
+                        platform: platform.clone(),
+                        problem_key: problem_key.clone(),
+                        title: None,
+                        url: None,
+                    });
+                    if title.is_some() {
+                        slot.title = title;
+                    }
+                    if url.is_some() {
+                        slot.url = url;
+                    }
+                }
+            }
+            self.manual_problems = Some(map);
+        }
+        self.manual_problems
+            .as_ref()
+            .expect("manual_problems initialized")
+    }
+
     fn practice(&mut self) -> Option<&crate::practice::PracticeView> {
         if self.practice.is_none() {
+            #[cfg(test)]
+            PRACTICE_VIEW_CALL_COUNT.with(|c| c.set(c.get() + 1));
             self.ensure_svc();
             let view = (|| {
                 let svc = self.svc.as_ref().and_then(Option::as_ref)?;
@@ -268,9 +371,120 @@ impl<'a> Names<'a> {
         self.skills.as_deref().unwrap_or(&[])
     }
 
+    fn skill_map(&mut self) -> &HashMap<String, LocalizedTextJs> {
+        if self.skill_map.is_none() {
+            let map = if let Some(ref skills) = self.skills {
+                skills.iter().cloned().collect()
+            } else {
+                self.state
+                    .resolve_skill_node_names(Some(self.ws))
+                    .map(|nodes| {
+                        nodes
+                            .into_iter()
+                            .map(|(id, name)| (id, LocalizedTextJs::from(name)))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            self.skill_map = Some(map);
+        }
+        self.skill_map.as_ref().expect("skill_map initialized")
+    }
+
     fn contest_title(&mut self, contest_id: &str) -> Option<String> {
-        let meta = self.svc()?.get_board_contest_meta(contest_id).ok()??.meta;
-        Some(meta.short_title.unwrap_or(meta.title))
+        if let Some(cached) = self.contest_titles.get(contest_id) {
+            return cached.clone();
+        }
+        #[cfg(test)]
+        CONTEST_META_QUERY_COUNT.with(|c| c.set(c.get() + 1));
+        let title = self
+            .svc()
+            .and_then(|s| s.get_board_contest_meta(contest_id).ok().flatten())
+            .map(|r| r.meta.short_title.unwrap_or(r.meta.title));
+        self.contest_titles
+            .insert(contest_id.to_owned(), title.clone());
+        title
+    }
+
+    fn resolve_problem_label(&mut self, target: &str) -> NoteLinkLabelJs {
+        let fallback = || NoteLinkLabelJs {
+            label: LocalizedTextJs::Plain(target.to_owned()),
+            ..Default::default()
+        };
+        let Some((raw_platform, raw_key)) = target.split_once(':') else {
+            return fallback();
+        };
+        let platform = raw_platform.trim().to_ascii_lowercase();
+        let problem_key = raw_key.trim();
+        if platform.is_empty() || problem_key.is_empty() {
+            return fallback();
+        }
+
+        let canon = format!("{platform}:{}", problem_key.to_ascii_lowercase());
+        let local_meta = if platform == "local" {
+            self.ws.load_problem_meta(problem_key).ok()
+        } else {
+            None
+        };
+        let manual = self.manual_problems().get(&canon).cloned();
+        let synced = if platform != "local" {
+            self.sync_db().and_then(|db| {
+                db.lookup_problem_meta(&platform, problem_key)
+                    .ok()
+                    .flatten()
+            })
+        } else {
+            None
+        };
+
+        if local_meta.is_none() && manual.is_none() && synced.is_none() {
+            return fallback();
+        }
+
+        let display_platform = manual
+            .as_ref()
+            .map(|m| m.platform.clone())
+            .or_else(|| synced.as_ref().map(|s| s.platform.clone()))
+            .unwrap_or_else(|| platform.clone());
+        let display_key = manual
+            .as_ref()
+            .map(|m| m.problem_key.clone())
+            .or_else(|| synced.as_ref().map(|s| s.problem_key.clone()))
+            .unwrap_or_else(|| problem_key.to_owned());
+        let raw_title = manual
+            .as_ref()
+            .and_then(|m| m.title.clone())
+            .or_else(|| {
+                local_meta
+                    .as_ref()
+                    .map(|m| m.title.clone())
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .or_else(|| synced.as_ref().and_then(|s| s.title.clone()));
+        let url = manual
+            .as_ref()
+            .and_then(|m| m.url.clone())
+            .or_else(|| {
+                local_meta
+                    .as_ref()
+                    .and_then(|m| m.sources.first().and_then(|s| s.url.clone()))
+            })
+            .or_else(|| synced.as_ref().and_then(|s| s.url.clone()));
+
+        let label = raw_title
+            .and_then(|t| {
+                let s =
+                    xcpc_domain::strip_problem_id_prefix(&t, &display_key, Some(&display_platform));
+                (!s.is_empty()).then_some(s)
+            })
+            .unwrap_or(display_key);
+
+        NoteLinkLabelJs {
+            label: LocalizedTextJs::Plain(label),
+            sub: Some(display_platform),
+            url,
+            ..Default::default()
+        }
     }
 
     fn label(&mut self, kind: &str, target: &str) -> NoteLinkLabelJs {
@@ -292,29 +506,7 @@ impl<'a> Names<'a> {
                         None => missing(target),
                     };
                 }
-                let item = self.practice().and_then(|v| {
-                    v.loose
-                        .iter()
-                        .chain(v.done.iter())
-                        .find(|i| i.key == target)
-                        .cloned()
-                });
-                match item {
-                    Some(item) => NoteLinkLabelJs {
-                        label: LocalizedTextJs::Plain(
-                            item.title
-                                .clone()
-                                .unwrap_or_else(|| item.problem_key.clone()),
-                        ),
-                        sub: Some(item.platform.clone()),
-                        url: item.url.clone(),
-                        ..Default::default()
-                    },
-                    None => NoteLinkLabelJs {
-                        label: LocalizedTextJs::Plain(target.to_owned()),
-                        ..Default::default()
-                    },
-                }
+                self.resolve_problem_label(target)
             }
             "vps" => {
                 let session = crate::vp_store::get_vp_session(self.ws, target)
@@ -342,8 +534,8 @@ impl<'a> Names<'a> {
                 },
                 None => missing(target),
             },
-            "skills" => match self.skills().iter().find(|(id, _)| id == target) {
-                Some((_, name)) => NoteLinkLabelJs {
+            "skills" => match self.skill_map().get(target) {
+                Some(name) => NoteLinkLabelJs {
                     label: name.clone(),
                     ..Default::default()
                 },
@@ -1291,6 +1483,191 @@ mod tests {
             !res.groups.iter().any(|g| g.kind == "skills"),
             "invalid progression.toml should fall back to empty skill list"
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn notes_list_resolves_problem_and_contest_labels_without_practice_view() {
+        let base = temp_test_dir("direct-labels");
+        let ws_dir = base.join("ws");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let ws = xcpc_storage::init_workspace(&ws_dir).unwrap();
+
+        // 1. Local workspace problem.
+        ws.create_problem("my-local-prob", "My Local DP Problem")
+            .unwrap();
+
+        // 2. Manual training log problem + cleared manual problem.
+        ws.append_training_log(&xcpc_domain::TrainingLogEntry {
+            at: "2026-06-01T10:00:00Z".into(),
+            problem_id: None,
+            platform: None,
+            source: Some(xcpc_domain::ProblemSource {
+                platform: "atcoder".into(),
+                id: "abc350_a".into(),
+                url: Some("https://atcoder.jp/contests/abc350/tasks/abc350_a".into()),
+                difficulty: None,
+            }),
+            status: xcpc_domain::TrainingLogStatus::Attempted,
+            difficulty: None,
+            tags: vec![],
+            title: Some("A - Past ABCs".into()),
+            url: None,
+            note: None,
+        })
+        .unwrap();
+        ws.append_training_log(&xcpc_domain::TrainingLogEntry {
+            at: "2026-06-01T10:01:00Z".into(),
+            problem_id: None,
+            platform: None,
+            source: Some(xcpc_domain::ProblemSource {
+                platform: "luogu".into(),
+                id: "P1001".into(),
+                url: None,
+                difficulty: None,
+            }),
+            status: xcpc_domain::TrainingLogStatus::Todo,
+            difficulty: None,
+            tags: vec![],
+            title: Some("Cleared Old Title".into()),
+            url: None,
+            note: None,
+        })
+        .unwrap();
+        ws.append_training_log(&xcpc_domain::TrainingLogEntry {
+            at: "2026-06-01T10:02:00Z".into(),
+            problem_id: None,
+            platform: None,
+            source: Some(xcpc_domain::ProblemSource {
+                platform: "luogu".into(),
+                id: "P1001".into(),
+                url: None,
+                difficulty: None,
+            }),
+            status: xcpc_domain::TrainingLogStatus::Clear,
+            difficulty: None,
+            tags: vec![],
+            title: None,
+            url: None,
+            note: None,
+        })
+        .unwrap();
+
+        // 3. Synced OJ problem in oj_sync.db (with ID prefix to test stripping).
+        let mut db = SyncDb::open(&data_dir).unwrap();
+        db.upsert_problem_meta(&xcpc_sync::CachedProblemMeta {
+            platform: "codeforces".into(),
+            problem_key: "1999A".into(),
+            title: Some("1999A. A+B Again?".into()),
+            url: Some("https://codeforces.com/problemset/problem/1999/A".into()),
+            raw_rating: Some(800),
+            normalized_rating: Some(800),
+            tags: vec!["implementation".into()],
+            updated_at: "2026-06-01T12:00:00Z".into(),
+        })
+        .unwrap();
+        drop(db);
+
+        let state =
+            crate::state::State::new_with_sources(Some(data_dir.clone()), Some(&ws_dir), &ws_dir);
+        let first_skill_id = state.resolve_skill_node_names(Some(&ws)).unwrap()[0]
+            .0
+            .clone();
+
+        // Write a note linking local, manual, cleared, synced OJ, unknown, board (same contest x2), and skill.
+        let write_res = state.notes_write(NoteWriteRequestJs {
+            id: None,
+            body: "Direct lookup test".into(),
+            links: Some(crate::notes_types::NoteLinksJs {
+                problems: vec![
+                    "local:my-local-prob".into(),
+                    "atcoder:abc350_a".into(),
+                    "luogu:p1001".into(),
+                    "codeforces:1999a".into(),
+                    "unknown:999z".into(),
+                    "board:missing-contest/A".into(),
+                    "board:missing-contest/B".into(),
+                ],
+                skills: vec![first_skill_id.clone(), "nonexistent-skill".into()],
+                ..Default::default()
+            }),
+            pinned: None,
+        });
+        assert!(write_res.ok, "notes_write failed: {:?}", write_res.error);
+
+        PRACTICE_VIEW_CALL_COUNT.with(|c| c.set(0));
+        CONTEST_META_QUERY_COUNT.with(|c| c.set(0));
+        let listed = unwrap_list_payload(state.notes_list(NotesListRequestJs::default()));
+
+        assert_eq!(
+            PRACTICE_VIEW_CALL_COUNT.with(|c| c.get()),
+            0,
+            "State::notes_list must never call practice_view"
+        );
+        assert_eq!(
+            CONTEST_META_QUERY_COUNT.with(|c| c.get()),
+            1,
+            "Names::contest_title must memoize repeated lookups for the same contest_id"
+        );
+
+        // Local problem.
+        let local_lbl = &listed.labels["problems:local:my-local-prob"];
+        assert_eq!(
+            local_lbl.label,
+            LocalizedTextJs::Plain("My Local DP Problem".to_owned())
+        );
+        assert_eq!(local_lbl.sub.as_deref(), Some("local"));
+        assert!(!local_lbl.missing);
+
+        // Manual log problem (with prefix stripped).
+        let manual_lbl = &listed.labels["problems:atcoder:abc350_a"];
+        assert_eq!(
+            manual_lbl.label,
+            LocalizedTextJs::Plain("Past ABCs".to_owned())
+        );
+        assert_eq!(manual_lbl.sub.as_deref(), Some("atcoder"));
+        assert_eq!(
+            manual_lbl.url.as_deref(),
+            Some("https://atcoder.jp/contests/abc350/tasks/abc350_a")
+        );
+        assert!(!manual_lbl.missing);
+
+        // Cleared manual entry does not mask raw fallback.
+        let cleared_lbl = &listed.labels["problems:luogu:p1001"];
+        assert_eq!(
+            cleared_lbl.label,
+            LocalizedTextJs::Plain("luogu:p1001".to_owned())
+        );
+        assert!(!cleared_lbl.missing);
+
+        // Synced OJ problem (with prefix stripped).
+        let synced_lbl = &listed.labels["problems:codeforces:1999a"];
+        assert_eq!(
+            synced_lbl.label,
+            LocalizedTextJs::Plain("A+B Again?".to_owned())
+        );
+        assert_eq!(synced_lbl.sub.as_deref(), Some("codeforces"));
+        assert_eq!(
+            synced_lbl.url.as_deref(),
+            Some("https://codeforces.com/problemset/problem/1999/A")
+        );
+        assert!(!synced_lbl.missing);
+
+        // Unresolved non-board problem preserves missing: false fallback.
+        let unk_lbl = &listed.labels["problems:unknown:999z"];
+        assert_eq!(
+            unk_lbl.label,
+            LocalizedTextJs::Plain("unknown:999z".to_owned())
+        );
+        assert!(!unk_lbl.missing);
+
+        // Unresolved board problem & missing skill preserve missing: true.
+        assert!(listed.labels["problems:board:missing-contest/A"].missing);
+        assert!(listed.labels["problems:board:missing-contest/B"].missing);
+        assert!(!listed.labels[&format!("skills:{first_skill_id}")].missing);
+        assert!(listed.labels["skills:nonexistent-skill"].missing);
 
         let _ = std::fs::remove_dir_all(&base);
     }

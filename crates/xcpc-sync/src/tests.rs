@@ -1844,3 +1844,150 @@ fn concurrent_workspace_sheet_mutations_retain_all_entries() {
         }
     }
 }
+
+#[test]
+fn sync_and_sync_contests_run_platforms_in_parallel_preserving_deterministic_order() {
+    let data_dir = TempDir::new().unwrap();
+    let pm = PluginManager::new(data_dir.path());
+    for existing in pm.list_plugins().unwrap() {
+        let _ = pm.set_enabled(&existing.manifest.id, false);
+    }
+
+    let platform_ids = ["oj-alpha", "oj-beta", "oj-gamma", "oj-delta"];
+    for id in platform_ids {
+        let plugin_src = TempDir::new().unwrap();
+        std::fs::write(
+            plugin_src.path().join("manifest.toml"),
+            format!(
+                r#"
+id = "{id}"
+name = "{id}"
+version = "1.0.0"
+api_version = "1"
+entry = "index.js"
+capabilities = ["oj_source"]
+
+[permissions]
+domains = ["mock.local"]
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            plugin_src.path().join("index.js"),
+            format!(
+                r#"
+function verify(ctx) {{
+  return {{ ok: true, handle: ctx.handle }};
+}}
+function syncAccount(ctx) {{
+  const r = host.http.fetch({{ url: "https://mock.local/{id}/account", method: "GET" }});
+  const d = JSON.parse(r.body);
+  return {{ handle: ctx.handle, rating: d.rating, rating_history: [] }};
+}}
+function fetchContests(ctx) {{
+  const r = host.http.fetch({{ url: "https://mock.local/{id}/contests", method: "GET" }});
+  const d = JSON.parse(r.body);
+  return d.contests;
+}}
+module.exports = {{ verify, syncAccount, fetchContests }};
+"#
+            ),
+        )
+        .unwrap();
+        pm.install_from_dir(plugin_src.path()).unwrap();
+        pm.trust_plugin(id).unwrap();
+    }
+
+    let http = Arc::new(MockHttpClient::new(|req: &HttpRequest| {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        if req.url.ends_with("/account") {
+            return Ok(ok_json(r#"{"rating": 2000}"#));
+        }
+        if req.url.ends_with("/contests") {
+            let plat = req
+                .url
+                .strip_prefix("https://mock.local/")
+                .and_then(|s| s.split('/').next())
+                .unwrap_or("unknown");
+            return Ok(ok_json(&format!(
+                r#"{{"contests":[{{"contest_id":"{plat}-c1","name":"{plat} Round 1","start_time":1800000000,"duration_sec":7200}}]}}"#
+            )));
+        }
+        Err(PluginError::Http(format!("unexpected URL: {}", req.url)))
+    }));
+
+    let creds = Arc::new(MemoryCredentialStore::new());
+    let engine = SyncEngine::new(data_dir.path(), http, creds);
+
+    let mut cfg = SyncConfig::default();
+    for id in platform_ids {
+        cfg.set_handle(id, &format!("user_{id}"));
+    }
+    engine.save_config(&cfg).unwrap();
+
+    // 4 platforms * 2 requests * 120ms = 960ms sequentially; in parallel batch of 4 it should
+    // complete well under 750ms while preserving exact plugin order.
+    let expected_order: Vec<String> = pm
+        .list_plugins()
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.enabled && !p.pending_trust)
+        .map(|p| p.manifest.id)
+        .collect();
+    assert_eq!(expected_order.len(), 4);
+
+    let start_sync = std::time::Instant::now();
+    let report = engine.sync(&SyncOptions::default()).unwrap();
+    let elapsed_sync = start_sync.elapsed();
+
+    assert_eq!(
+        report
+            .platforms
+            .iter()
+            .map(|p| p.platform.as_str())
+            .collect::<Vec<_>>(),
+        expected_order
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        "SyncReport::platforms must preserve deterministic plugin order"
+    );
+    assert!(
+        report
+            .platforms
+            .iter()
+            .all(|p| p.ok && p.account_synced && p.contests_synced == 1),
+        "unexpected platform reports: {:?}",
+        report.platforms
+    );
+    assert!(
+        elapsed_sync < std::time::Duration::from_millis(750),
+        "expected parallel 4-platform sync (<750ms), took {elapsed_sync:?}"
+    );
+
+    // Parallel sync_contests: 4 platforms * 120ms = 480ms sequentially; parallel should be <380ms.
+    let start_contests = std::time::Instant::now();
+    let contest_reports = engine.sync_contests(None).unwrap();
+    let elapsed_contests = start_contests.elapsed();
+    assert_eq!(
+        contest_reports
+            .iter()
+            .map(|p| p.platform.as_str())
+            .collect::<Vec<_>>(),
+        expected_order
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        "sync_contests must preserve deterministic plugin order"
+    );
+    assert!(
+        contest_reports
+            .iter()
+            .all(|p| p.ok && p.contests_synced == 1)
+    );
+    assert!(
+        elapsed_contests < std::time::Duration::from_millis(380),
+        "expected parallel 4-platform sync_contests (<380ms), took {elapsed_contests:?}"
+    );
+}
