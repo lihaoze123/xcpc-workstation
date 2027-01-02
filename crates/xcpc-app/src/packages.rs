@@ -198,6 +198,7 @@ pub fn export_oj_package(
     format: OjFormat,
     out: Option<&Path>,
     force: bool,
+    font_options: Option<xcpc_engine::FontOptions>,
 ) -> Result<ExportOjResult, PackageError> {
     let output_path = match out {
         Some(path) => path.to_path_buf(),
@@ -217,6 +218,7 @@ pub fn export_oj_package(
         force,
         language: None,
         plugin_mounts,
+        font_options,
     };
     xcpc_packages::export_oj_package(ws, target, &opts)
 }
@@ -228,6 +230,7 @@ pub fn export_oj_packages_batch(
     format: OjFormat,
     out: Option<&Path>,
     force: bool,
+    font_options: Option<xcpc_engine::FontOptions>,
 ) -> Result<BatchExportOjResult, PackageError> {
     let output_path = out.map(Path::to_path_buf).unwrap_or_default();
     let plugin_mounts = data_dir
@@ -239,6 +242,7 @@ pub fn export_oj_packages_batch(
         force,
         language: None,
         plugin_mounts,
+        font_options,
     };
     xcpc_packages::export_oj_packages_batch(ws, ids, &opts, None, None)
 }
@@ -250,6 +254,7 @@ pub fn export_oj_package_with_mounts(
     output_path: PathBuf,
     force: bool,
     plugin_mounts: Vec<xcpc_engine::PluginMount>,
+    font_options: Option<xcpc_engine::FontOptions>,
 ) -> Result<ExportOjResult, PackageError> {
     let opts = ExportOjOptions {
         format,
@@ -257,6 +262,7 @@ pub fn export_oj_package_with_mounts(
         force,
         language: None,
         plugin_mounts,
+        font_options,
     };
     xcpc_packages::export_oj_package(ws, target, &opts)
 }
@@ -268,6 +274,7 @@ pub fn export_oj_packages_batch_with_mounts(
     output_path: PathBuf,
     force: bool,
     plugin_mounts: Vec<xcpc_engine::PluginMount>,
+    font_options: Option<xcpc_engine::FontOptions>,
 ) -> Result<BatchExportOjResult, PackageError> {
     let opts = ExportOjOptions {
         format,
@@ -275,6 +282,7 @@ pub fn export_oj_packages_batch_with_mounts(
         force,
         language: None,
         plugin_mounts,
+        font_options,
     };
     xcpc_packages::export_oj_packages_batch(ws, ids, &opts, None, None)
 }

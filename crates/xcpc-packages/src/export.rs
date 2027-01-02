@@ -11,13 +11,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use xcpc_convert::publish;
+use xcpc_convert::publish::{self, Kind};
 use xcpc_convert::{Book, Entry};
 use xcpc_domain::{
     ContestItem, ContestMeta, Language, Problem, ProblemMeta, SubtaskScoring, SubtaskSpec,
-    check_id, parse_plugin_template_ref,
 };
-use xcpc_engine::{Engine, FontOptions, SnapshotScope};
+use xcpc_engine::{Engine, FontOptions};
 use xcpc_judge::{
     CheckerSpec, PackageFreshness, RunLimits, SourceLanguage, TESTLIB_H,
     check_package_freshness_in, find_grader_headers, find_grader_source, find_interactor_source,
@@ -60,6 +59,8 @@ pub fn export_oj_package(
             let artifact = write_oj_zip(ws, &prepared, &zip_path, opts, &mut engine)?;
             Ok(ExportOjResult {
                 format: opts.format,
+                frozen: None,
+                exporter_version: env!("CARGO_PKG_VERSION").to_owned(),
                 artifacts: vec![artifact],
                 warnings,
             })
@@ -112,6 +113,8 @@ pub fn export_oj_package(
 
             Ok(ExportOjResult {
                 format: opts.format,
+                frozen: Some(contest.meta.frozen),
+                exporter_version: env!("CARGO_PKG_VERSION").to_owned(),
                 artifacts,
                 warnings,
             })
@@ -211,6 +214,12 @@ pub fn export_oj_packages_batch(
                     status: BatchExportItemStatus::Cancelled,
                     zip_path: None,
                     size_bytes: None,
+                    sha256: None,
+                    package_hash: None,
+                    content_sha256: None,
+                    frozen: None,
+                    source_commit: None,
+                    exporter_version: None,
                     sample_count: 0,
                     secret_count: 0,
                     verified: false,
@@ -308,6 +317,12 @@ fn export_batch_single_item(
                 status: BatchExportItemStatus::Failed,
                 zip_path: None,
                 size_bytes: None,
+                sha256: None,
+                package_hash: None,
+                content_sha256: None,
+                frozen: None,
+                source_commit: None,
+                exporter_version: None,
                 sample_count: 0,
                 secret_count: 0,
                 verified: false,
@@ -326,6 +341,12 @@ fn export_batch_single_item(
                 status: BatchExportItemStatus::Failed,
                 zip_path: None,
                 size_bytes: None,
+                sha256: None,
+                package_hash: None,
+                content_sha256: None,
+                frozen: None,
+                source_commit: None,
+                exporter_version: None,
                 sample_count: 0,
                 secret_count: 0,
                 verified: false,
@@ -343,6 +364,12 @@ fn export_batch_single_item(
             status: BatchExportItemStatus::Skipped,
             zip_path: None,
             size_bytes: None,
+            sha256: None,
+            package_hash: None,
+            content_sha256: None,
+            frozen: None,
+            source_commit: None,
+            exporter_version: None,
             sample_count: 0,
             secret_count: 0,
             verified: false,
@@ -360,6 +387,12 @@ fn export_batch_single_item(
                 status: BatchExportItemStatus::Skipped,
                 zip_path: None,
                 size_bytes: None,
+                sha256: None,
+                package_hash: None,
+                content_sha256: None,
+                frozen: None,
+                source_commit: None,
+                exporter_version: None,
                 sample_count: 0,
                 secret_count: 0,
                 verified: false,
@@ -374,6 +407,12 @@ fn export_batch_single_item(
                 status: BatchExportItemStatus::Skipped,
                 zip_path: None,
                 size_bytes: None,
+                sha256: None,
+                package_hash: None,
+                content_sha256: None,
+                frozen: None,
+                source_commit: None,
+                exporter_version: None,
                 sample_count: 0,
                 secret_count: 0,
                 verified: false,
@@ -388,6 +427,12 @@ fn export_batch_single_item(
                 status: BatchExportItemStatus::Failed,
                 zip_path: None,
                 size_bytes: None,
+                sha256: None,
+                package_hash: None,
+                content_sha256: None,
+                frozen: None,
+                source_commit: None,
+                exporter_version: None,
                 sample_count: 0,
                 secret_count: 0,
                 verified: false,
@@ -409,6 +454,12 @@ fn export_batch_single_item(
                 status: BatchExportItemStatus::Failed,
                 zip_path: None,
                 size_bytes: None,
+                sha256: None,
+                package_hash: None,
+                content_sha256: None,
+                frozen: None,
+                source_commit: None,
+                exporter_version: None,
                 sample_count: 0,
                 secret_count: 0,
                 verified: false,
@@ -427,6 +478,12 @@ fn export_batch_single_item(
             status: BatchExportItemStatus::Exported,
             zip_path: Some(artifact.zip_path),
             size_bytes: Some(artifact.size_bytes),
+            sha256: Some(artifact.sha256),
+            package_hash: artifact.package_hash,
+            content_sha256: None,
+            frozen: artifact.frozen,
+            source_commit: None,
+            exporter_version: Some(artifact.exporter_version),
             sample_count: artifact.sample_count,
             secret_count: artifact.secret_count,
             verified: artifact.verified,
@@ -439,6 +496,12 @@ fn export_batch_single_item(
             status: BatchExportItemStatus::Failed,
             zip_path: None,
             size_bytes: None,
+            sha256: None,
+            package_hash: None,
+            content_sha256: None,
+            frozen: None,
+            source_commit: None,
+            exporter_version: None,
             sample_count: 0,
             secret_count: 0,
             verified: false,
@@ -482,12 +545,17 @@ struct PreparedExport {
     subtasks: Vec<SubtaskSpec>,
     limits: RunLimits,
     tests: Vec<PreparedTest>,
+    package_hash: Option<String>,
     verified: bool,
     forced: bool,
 }
 
 fn create_export_engine(ws: &Workspace, opts: &ExportOjOptions) -> Engine {
-    let mut engine = Engine::new(&FontOptions::from_env(), Some(ws.root().to_path_buf()));
+    let font_opts = opts
+        .font_options
+        .clone()
+        .unwrap_or_else(FontOptions::from_env);
+    let mut engine = Engine::new(&font_opts, Some(ws.root().to_path_buf()));
     if !opts.plugin_mounts.is_empty() {
         engine.set_plugin_mounts(opts.plugin_mounts.clone());
     }
@@ -790,6 +858,7 @@ fn prepare_export_item(
         subtasks,
         limits,
         tests,
+        package_hash: (!report.package_hash.trim().is_empty()).then_some(report.package_hash),
         verified,
         forced,
     })
@@ -883,7 +952,7 @@ fn write_oj_zip(
     let sample_count = prep.tests.iter().filter(|t| t.is_sample).count();
     let secret_count = prep.tests.len() - sample_count;
 
-    let size_bytes = match opts.format {
+    let (size_bytes, sha256) = match opts.format {
         OjFormat::Domjudge => write_domjudge_zip(ws, prep, zip_path, engine)?,
         OjFormat::Hydro => write_hydro_zip(ws, prep, zip_path, engine)?,
     };
@@ -895,6 +964,10 @@ fn write_oj_zip(
         sample_count,
         secret_count,
         size_bytes,
+        sha256,
+        package_hash: prep.package_hash.clone(),
+        frozen: prep.contest_id.as_ref().map(|_| prep.is_frozen_contest),
+        exporter_version: env!("CARGO_PKG_VERSION").to_owned(),
         verified: prep.verified,
         forced: prep.forced,
     })
@@ -963,7 +1036,7 @@ fn write_domjudge_zip(
     prep: &PreparedExport,
     zip_path: &Path,
     engine: &mut Engine,
-) -> Result<u64> {
+) -> Result<(u64, String)> {
     let mut zip = AtomicZipWriter::create(zip_path)?;
 
     // 1. `domjudge-problem.ini` (LF, NO `color`)
@@ -1122,17 +1195,10 @@ fn compile_problem_pdf(
     prep: &PreparedExport,
 ) -> Result<Vec<u8>> {
     let mut book = Book::single(prep.language);
-    let mut active_plugin_id: Option<String> = None;
-    let mut extra_font_key: Option<String> = None;
-    let mut extra_font_dirs: Vec<PathBuf> = Vec::new();
-    let mut snapshot_scope: Option<SnapshotScope> = None;
-
-    if prep.is_frozen_contest
+    let frozen_prefix_remaps = if prep.is_frozen_contest
         && let Some(cid) = prep.contest_id.as_deref()
     {
-        let snap_dir = ws.resolve(&format!("contests/{cid}/snapshot"))?;
-        let prefix_remaps = prep
-            .contest_item
+        prep.contest_item
             .iter()
             .map(|item| {
                 (
@@ -1140,120 +1206,30 @@ fn compile_problem_pdf(
                     format!("/contests/{cid}/snapshot/{}/", item.label),
                 )
             })
-            .collect();
-        let mut scope = SnapshotScope::new(snap_dir, prefix_remaps);
-        let snap = ws.load_snapshot_template(cid);
-        let snap_bundle_entry =
-            snap.as_ref()
-                .and_then(|s| s.entry.as_deref())
-                .and_then(|entry_rel| {
-                    let rel = format!("contests/{cid}/snapshot/template/{entry_rel}");
-                    ws.resolve(&rel).ok().filter(|p| p.is_file()).map(|_| rel)
-                });
-        let snap_tpl_rel = format!("contests/{cid}/snapshot/template.typ");
-        let has_snap_tpl = ws.resolve(&snap_tpl_rel).is_ok_and(|p| p.is_file());
-        if let Some(bundle_rel) = snap_bundle_entry {
-            book.template_name = snap
-                .as_ref()
-                .map(|s| s.template.clone())
-                .unwrap_or_else(|| "local".to_owned());
-            book.template_options = snap.as_ref().map(|s| s.options.clone()).unwrap_or_default();
-            book.template_import = Some(format!("/{bundle_rel}"));
-            if let Some(s) = &snap
-                && !s.font_dirs.is_empty()
-            {
-                extra_font_key = Some(format!("contest-snap:{cid}"));
-                for dir in &s.font_dirs {
-                    let rel = format!("contests/{cid}/snapshot/template/{dir}");
-                    if let Ok(abs) = ws.resolve(&rel)
-                        && abs.is_dir()
-                    {
-                        extra_font_dirs.push(abs);
-                    }
-                }
-            }
-        } else if has_snap_tpl {
-            book.template_name = snap
-                .as_ref()
-                .map(|s| s.template.clone())
-                .unwrap_or_else(|| "local".to_owned());
-            book.template_options = snap.as_ref().map(|s| s.options.clone()).unwrap_or_default();
-            book.template_import = Some(format!("/{snap_tpl_rel}"));
-        } else {
-            book.template_name = "olymp-classic".to_owned();
-            book.template_import = None;
-            if let Ok(abs) = ws.resolve("templates/olymp-classic.typ") {
-                scope
-                    .extra_allowed_paths
-                    .push(abs.canonicalize().unwrap_or(abs));
-            }
-        }
-        snapshot_scope = Some(scope);
-        book.preamble = ws.load_snapshot_preamble(cid);
-    } else if let Some(cid) = prep.contest_id.as_deref()
-        && ws.has_contest_template(cid)
-    {
-        book.template_name = "local".to_owned();
-        book.template_import = Some(format!("/contests/{cid}/template.typ"));
-        if let Some(meta) = &prep.contest_meta {
-            book.show_metadata = meta.show_metadata;
-            book.template_options = meta
-                .template_options
-                .get("local")
-                .cloned()
-                .unwrap_or_default();
-        }
-        book.preamble = ws.load_preamble();
+            .collect()
     } else {
-        if let Some(meta) = &prep.contest_meta {
-            book.show_metadata = meta.show_metadata;
-        }
-        let contest_template = prep
-            .contest_meta
-            .as_ref()
-            .and_then(|m| m.template.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let tpl_name = contest_template
-            .map(str::to_owned)
-            .or_else(|| ws.default_template())
-            .unwrap_or_else(|| "olymp-classic".to_owned());
-        let mut merged_opts = ws
-            .workspace_template_options()
-            .remove(&tpl_name)
-            .unwrap_or_default();
-        if let Some(c_opts) = prep
-            .contest_meta
-            .as_ref()
-            .and_then(|m| m.template_options.get(&tpl_name))
-        {
-            for (k, v) in c_opts {
-                merged_opts.insert(k.clone(), v.clone());
-            }
-        }
+        Vec::new()
+    };
 
-        if let Some((plugin_id, template_id)) = parse_plugin_template_ref(&tpl_name) {
-            if let Some((mount, tpl_entry)) = engine.find_plugin_template(plugin_id, template_id) {
-                book.template_name = tpl_name.clone();
-                book.template_import =
-                    Some(format!("/plugins/{}/{}", mount.plugin_id, tpl_entry.entry));
-                book.template_options = merged_opts;
-                active_plugin_id = Some(mount.plugin_id.clone());
-            } else {
-                // Fallback to bundled `/xcpc/olymp-classic.typ` if the plugin template is unavailable.
-                book.template_name = "olymp-classic".to_owned();
-                book.template_import = None;
-            }
-        } else if check_id(&tpl_name).is_ok() && ws.has_custom_template(&tpl_name) {
-            book.template_name = tpl_name.clone();
-            book.template_import = Some(format!("/templates/{tpl_name}.typ"));
-            book.template_options = merged_opts;
-        } else {
-            // Fallback to bundled `/xcpc/olymp-classic.typ` if workspace has no custom template file.
-            book.template_name = "olymp-classic".to_owned();
-            book.template_import = None;
-        }
-        book.preamble = ws.load_preamble();
+    let resolved = publish::resolve_statement_template(
+        ws,
+        Some(engine),
+        prep.contest_id.as_deref(),
+        prep.contest_meta.as_ref(),
+        prep.is_frozen_contest,
+        Kind::Statements,
+        None,
+        frozen_prefix_remaps,
+        &mut book,
+    )?;
+    if let Some(err) = resolved.template_err {
+        return Err(PackageError::PdfCompileFailed {
+            slug: prep.problem.id.clone(),
+            detail: match err.code {
+                Some(code) => format!("[{code}] {}", err.message),
+                None => err.message,
+            },
+        });
     }
 
     let entry = match &prep.contest_item {
@@ -1265,10 +1241,10 @@ fn compile_problem_pdf(
     };
 
     let mut doc = xcpc_convert::statements(&book, &[entry]);
-    doc.active_plugin_id = active_plugin_id;
-    doc.extra_font_key = extra_font_key;
-    doc.extra_font_dirs = extra_font_dirs;
-    doc.snapshot_scope = snapshot_scope;
+    doc.active_plugin_id = resolved.active_plugin_id;
+    doc.extra_font_key = resolved.extra_font_key;
+    doc.extra_font_dirs = resolved.extra_font_dirs;
+    doc.snapshot_scope = resolved.snapshot_scope;
     engine.reset_files();
     let (compiled, report) = publish::compile(engine, &doc);
     let Some(compiled) = compiled else {
@@ -1322,7 +1298,7 @@ fn write_hydro_zip(
     prep: &PreparedExport,
     zip_path: &Path,
     engine: &mut Engine,
-) -> Result<u64> {
+) -> Result<(u64, String)> {
     let mut zip = AtomicZipWriter::create(zip_path)?;
 
     // 1. `problem.yaml`
@@ -1961,7 +1937,16 @@ int main(int argc, char* argv[]) {
             ..Default::default()
         };
         ws.save_contest_meta(contest_id, &contest_meta).unwrap();
-        ws.freeze_commit(contest_id, b"%PDF-1.4\n", None).unwrap();
+        let tpl_archive = xcpc_storage::SnapshotTemplateArchive {
+            meta: xcpc_storage::SnapshotTemplateMeta {
+                template: "olymp-classic".to_owned(),
+                ..Default::default()
+            },
+            custom_template_bytes: Some(ws.read_bytes("templates/olymp-classic.typ").unwrap()),
+            ..Default::default()
+        };
+        ws.freeze_commit_with_template(contest_id, b"%PDF-1.4\n", None, Some(&tpl_archive))
+            .unwrap();
 
         // Confirm snapshot archives all judge & attachment source files.
         assert!(
@@ -2024,6 +2009,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
             &mut ref_warnings,
         )
@@ -2054,6 +2040,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
             &mut Vec::new(),
         )
@@ -2075,6 +2062,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .expect("DOMjudge export of frozen contest succeeds");
@@ -2120,6 +2108,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .expect("Hydro export of frozen contest succeeds");
@@ -2276,6 +2265,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -2298,6 +2288,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -2711,6 +2702,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -2726,6 +2718,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -2741,6 +2734,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -2756,6 +2750,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -2814,6 +2809,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -2830,6 +2826,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -2935,6 +2932,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -3008,6 +3006,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -3041,6 +3040,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -3087,6 +3087,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -3154,6 +3155,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: vec![mount.clone()],
+                font_options: None,
             },
         )
         .unwrap();
@@ -3182,6 +3184,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: vec![mount],
+                font_options: None,
             },
         )
         .unwrap();

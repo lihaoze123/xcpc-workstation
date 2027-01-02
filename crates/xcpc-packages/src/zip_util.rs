@@ -264,8 +264,12 @@ impl AtomicZipWriter {
         Ok(())
     }
 
-    /// Finishes writing, syncs to disk, atomically renames to target path, and returns file size.
-    pub fn finish(mut self) -> Result<u64> {
+    /// Finishes writing, syncs to disk, computes SHA-256 hex digest, atomically renames to
+    /// target path, and returns `(size_bytes, sha256)`.
+    pub fn finish(mut self) -> Result<(u64, String)> {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+
         let writer = self
             .writer
             .take()
@@ -280,11 +284,36 @@ impl AtomicZipWriter {
             .map_err(|e| io_err(format!("stat zip {}", self.temp_path.display()), e))?
             .len();
         drop(file);
+
+        let mut reader = File::open(&self.temp_path).map_err(|e| {
+            let _ = fs::remove_file(&self.temp_path);
+            io_err(format!("hash zip {}", self.temp_path.display()), e)
+        })?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| {
+                let _ = fs::remove_file(&self.temp_path);
+                io_err(format!("hash zip {}", self.temp_path.display()), e)
+            })?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        drop(reader);
+        let digest = hasher.finalize();
+        let mut sha256 = String::with_capacity(64);
+        for byte in digest {
+            use std::fmt::Write as _;
+            let _ = write!(&mut sha256, "{byte:02x}");
+        }
+
         fs::rename(&self.temp_path, &self.target_path).map_err(|e| {
             let _ = fs::remove_file(&self.temp_path);
             io_err(format!("rename zip to {}", self.target_path.display()), e)
         })?;
-        Ok(size)
+        Ok((size, sha256))
     }
 }
 

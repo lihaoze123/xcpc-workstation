@@ -1,13 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use xcpc_domain::{
-    ContestMetaPatch, LimitsPatch, Patch, ProblemMetaPatch, ProblemSource, check_id,
-};
-use xcpc_storage::{CreateProblemOptions, Workspace, write_atomic_ensuring_parent};
+use xcpc_domain::{ContestMeta, MAX_CONTEST_PROBLEMS, ProblemMeta, ProblemSource, check_id};
+use xcpc_storage::{ImportEntityKind, StagedImportEntity, Workspace, write_atomic_ensuring_parent};
 
 use crate::credentials::MemoryCredentialStore;
 use crate::error::{PluginError, Result};
@@ -302,15 +300,38 @@ pub fn apply_import_draft(
 
     match draft {
         ImportDraft::Problem(problem) => {
-            validate_problem_draft(problem)?;
+            let decoded_assets = validate_and_decode_problem_draft(problem)?;
+            let mut existing_problems: HashSet<String> = workspace
+                .list_problems()
+                .map_err(map_storage_err)?
+                .into_iter()
+                .collect();
+            let mut batch_sources: HashMap<(String, String), String> = HashMap::new();
             let mut created_ids = Vec::new();
             let mut skipped_ids = Vec::new();
-            let (id, created) = apply_single_problem(workspace, problem)?;
-            if created {
-                created_ids.push(id);
-            } else {
-                skipped_ids.push(id);
+
+            if let Some((slug, entity)) = stage_single_problem(
+                workspace,
+                problem,
+                decoded_assets,
+                &mut existing_problems,
+                &mut batch_sources,
+            )? {
+                workspace
+                    .commit_staged_import(&[entity])
+                    .map_err(map_storage_err)?;
+                workspace
+                    .ensure_default_statement_template()
+                    .map_err(map_storage_err)?;
+                created_ids.push(slug);
+            } else if let Some(ref src) = problem.source
+                && let Some(existing_id) = workspace
+                    .find_problem_by_source(&src.platform, &src.id)
+                    .map_err(map_storage_err)?
+            {
+                skipped_ids.push(existing_id);
             }
+
             Ok(ImportAppliedReport {
                 kind: "problem".to_string(),
                 created_ids,
@@ -321,24 +342,65 @@ pub fn apply_import_draft(
             if let Some(ref cid) = contest.id {
                 validate_explicit_slug(cid)?;
             }
+            let mut decoded_problems = Vec::with_capacity(contest.problems.len());
             for problem in &contest.problems {
-                validate_problem_draft(problem)?;
+                decoded_problems.push((problem, validate_and_decode_problem_draft(problem)?));
             }
+
+            let mut existing_problems: HashSet<String> = workspace
+                .list_problems()
+                .map_err(map_storage_err)?
+                .into_iter()
+                .collect();
+            let existing_contests: HashSet<String> = workspace
+                .list_contests()
+                .map_err(map_storage_err)?
+                .into_iter()
+                .collect();
+            let mut batch_sources: HashMap<(String, String), String> = HashMap::new();
 
             let mut created_ids = Vec::new();
             let mut skipped_ids = Vec::new();
             let mut problem_ids = Vec::with_capacity(contest.problems.len());
+            let mut entities = Vec::with_capacity(contest.problems.len() + 1);
 
-            for problem in &contest.problems {
-                let (pid, created) = apply_single_problem(workspace, problem)?;
-                if created {
-                    created_ids.push(pid.clone());
-                } else {
-                    skipped_ids.push(pid.clone());
+            for (problem, decoded_assets) in decoded_problems {
+                if let Some((slug, entity)) = stage_single_problem(
+                    workspace,
+                    problem,
+                    decoded_assets,
+                    &mut existing_problems,
+                    &mut batch_sources,
+                )? {
+                    created_ids.push(slug.clone());
+                    if !problem_ids.contains(&slug) {
+                        problem_ids.push(slug);
+                    }
+                    entities.push(entity);
+                } else if let Some(ref src) = problem.source {
+                    let key = (src.platform.clone(), src.id.clone());
+                    let existing_id = if let Some(id) = batch_sources.get(&key).cloned() {
+                        id
+                    } else if let Some(id) = workspace
+                        .find_problem_by_source(&src.platform, &src.id)
+                        .map_err(map_storage_err)?
+                    {
+                        id
+                    } else {
+                        continue;
+                    };
+                    skipped_ids.push(existing_id.clone());
+                    if !problem_ids.contains(&existing_id) {
+                        problem_ids.push(existing_id);
+                    }
                 }
-                if !problem_ids.contains(&pid) {
-                    problem_ids.push(pid);
-                }
+            }
+
+            if problem_ids.len() > MAX_CONTEST_PROBLEMS {
+                return Err(PluginError::InvalidPackage(format!(
+                    "contest has {} problems, exceeding maximum of {MAX_CONTEST_PROBLEMS}",
+                    problem_ids.len()
+                )));
             }
 
             let base_slug = contest
@@ -348,26 +410,20 @@ pub fn apply_import_draft(
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| slugify(&contest.title, "imported-contest"));
-            let contest_id = allocate_unique_contest_slug(workspace, &base_slug)?;
+            let contest_id = allocate_unique_slug(&existing_contests, &base_slug, "contest")?;
 
-            let title = if contest.title.trim().is_empty() {
-                contest_id.clone()
-            } else {
-                contest.title.trim().to_string()
-            };
-            let patch = ContestMetaPatch {
-                name: Some(title),
-                location: contest
-                    .subtitle
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| Patch::Set(s.to_string()))
-                    .unwrap_or(Patch::Keep),
-                ..Default::default()
-            };
+            let contest_toml = render_contest_toml(&contest_id, contest, &problem_ids)?;
+            entities.push(StagedImportEntity {
+                kind: ImportEntityKind::Contest,
+                id: contest_id.clone(),
+                files: BTreeMap::from([("contest.toml".to_owned(), contest_toml.into_bytes())]),
+            });
+
             workspace
-                .compose_contest(&contest_id, &problem_ids, Some(&patch))
+                .commit_staged_import(&entities)
+                .map_err(map_storage_err)?;
+            workspace
+                .ensure_default_statement_template()
                 .map_err(map_storage_err)?;
             created_ids.push(contest_id);
 
@@ -447,23 +503,25 @@ pub fn write_export_output(
     Ok(written)
 }
 
-fn validate_problem_draft(draft: &ProblemDraft) -> Result<()> {
+fn validate_and_decode_problem_draft(draft: &ProblemDraft) -> Result<BTreeMap<String, Vec<u8>>> {
     if let Some(ref id) = draft.id {
         validate_explicit_slug(id)?;
     }
+    let mut decoded_assets = BTreeMap::new();
     if let Some(ref assets) = draft.assets {
         for (rel_path, b64) in assets {
             validate_safe_rel_path(rel_path)?;
-            base64::engine::general_purpose::STANDARD
+            let bytes = base64::engine::general_purpose::STANDARD
                 .decode(b64.trim())
                 .map_err(|e| {
                     PluginError::InvalidPackage(format!(
                         "invalid base64 for asset '{rel_path}': {e}"
                     ))
                 })?;
+            decoded_assets.insert(rel_path.clone(), bytes);
         }
     }
-    Ok(())
+    Ok(decoded_assets)
 }
 
 fn validate_explicit_slug(id: &str) -> Result<()> {
@@ -520,14 +578,26 @@ fn validate_safe_rel_path(rel: &str) -> Result<()> {
     Ok(())
 }
 
-fn apply_single_problem(workspace: &Workspace, draft: &ProblemDraft) -> Result<(String, bool)> {
-    // Source-based deduplication
-    if let Some(ref src) = draft.source
-        && let Some(existing_id) = workspace
+fn stage_single_problem(
+    workspace: &Workspace,
+    draft: &ProblemDraft,
+    decoded_assets: BTreeMap<String, Vec<u8>>,
+    used_slugs: &mut HashSet<String>,
+    batch_sources: &mut HashMap<(String, String), String>,
+) -> Result<Option<(String, StagedImportEntity)>> {
+    // Source-based deduplication (workspace + current batch)
+    if let Some(ref src) = draft.source {
+        let key = (src.platform.clone(), src.id.clone());
+        if batch_sources.contains_key(&key) {
+            return Ok(None);
+        }
+        if workspace
             .find_problem_by_source(&src.platform, &src.id)
             .map_err(map_storage_err)?
-    {
-        return Ok((existing_id, false));
+            .is_some()
+        {
+            return Ok(None);
+        }
     }
 
     let base_slug = draft
@@ -537,124 +607,158 @@ fn apply_single_problem(workspace: &Workspace, draft: &ProblemDraft) -> Result<(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| slugify(&draft.title, "imported-problem"));
-    let slug = allocate_unique_problem_slug(workspace, &base_slug)?;
+    let slug = allocate_unique_slug(used_slugs, &base_slug, "problem")?;
+    used_slugs.insert(slug.clone());
 
-    let title = if draft.title.trim().is_empty() {
-        slug.clone()
-    } else {
-        draft.title.trim().to_string()
-    };
-
-    let options = CreateProblemOptions {
-        sources: draft.source.iter().cloned().collect(),
-        tags: draft.tags.clone().unwrap_or_default(),
-        difficulty: None,
-    };
-    workspace
-        .create_problem_with_options(&slug, &title, &options)
-        .map_err(map_storage_err)?;
-
-    if draft.time_limit.is_some() || draft.memory_limit.is_some() {
-        let limits = LimitsPatch {
-            time: draft
-                .time_limit
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| Patch::Set(s.to_string()))
-                .unwrap_or(Patch::Keep),
-            memory: draft
-                .memory_limit
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| Patch::Set(s.to_string()))
-                .unwrap_or(Patch::Keep),
-            ..Default::default()
-        };
-        if !limits.is_empty() {
-            let patch = ProblemMetaPatch {
-                limits,
-                ..Default::default()
-            };
-            workspace
-                .update_problem_meta(&slug, &patch)
-                .map_err(map_storage_err)?;
-        }
+    if let Some(ref src) = draft.source {
+        batch_sources.insert((src.platform.clone(), src.id.clone()), slug.clone());
     }
 
-    workspace
-        .write(
-            &format!("problems/{slug}/statement.md"),
-            draft.statement_md.as_bytes(),
-        )
-        .map_err(map_storage_err)?;
+    let problem_toml = render_problem_toml(&slug, draft)?;
+    let mut files = BTreeMap::new();
+    files.insert("problem.toml".to_owned(), problem_toml.into_bytes());
+    files.insert(
+        "statement.md".to_owned(),
+        draft.statement_md.as_bytes().to_vec(),
+    );
 
     if let Some(ref editorial) = draft.editorial_md {
-        workspace
-            .write(
-                &format!("problems/{slug}/editorial.md"),
-                editorial.as_bytes(),
-            )
-            .map_err(map_storage_err)?;
+        files.insert("editorial.md".to_owned(), editorial.as_bytes().to_vec());
     }
 
     for (idx, sample) in draft.samples.iter().enumerate() {
         let num = format!("{:02}", idx + 1);
-        workspace
-            .write(
-                &format!("problems/{slug}/samples/{num}.in"),
-                sample.input.as_bytes(),
-            )
-            .map_err(map_storage_err)?;
-        workspace
-            .write(
-                &format!("problems/{slug}/samples/{num}.ans"),
-                sample.output.as_bytes(),
-            )
-            .map_err(map_storage_err)?;
+        files.insert(
+            format!("samples/{num}.in"),
+            sample.input.as_bytes().to_vec(),
+        );
+        files.insert(
+            format!("samples/{num}.ans"),
+            sample.output.as_bytes().to_vec(),
+        );
     }
 
-    if let Some(ref assets) = draft.assets {
-        for (rel_path, b64) in assets {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(b64.trim())
-                .map_err(|e| {
-                    PluginError::InvalidPackage(format!(
-                        "invalid base64 for asset '{rel_path}': {e}"
-                    ))
-                })?;
-            workspace
-                .write(&format!("problems/{slug}/assets/{rel_path}"), &bytes)
-                .map_err(map_storage_err)?;
-        }
+    for (rel_path, bytes) in decoded_assets {
+        files.insert(format!("assets/{rel_path}"), bytes);
     }
 
-    Ok((slug, true))
-}
-
-fn allocate_unique_problem_slug(workspace: &Workspace, base: &str) -> Result<String> {
-    let existing = workspace.list_problems().map_err(map_storage_err)?;
-    if !existing.iter().any(|p| p == base) {
-        return Ok(base.to_string());
-    }
-    for n in 2..=9999u32 {
-        let suffix = format!("-{n}");
-        let max_prefix = 64usize.saturating_sub(suffix.len());
-        let prefix: String = base.chars().take(max_prefix).collect();
-        let candidate = format!("{prefix}{suffix}");
-        if !existing.iter().any(|p| p == &candidate) {
-            return Ok(candidate);
-        }
-    }
-    Err(PluginError::InvalidPackage(format!(
-        "unable to allocate unique slug for '{base}'"
+    Ok(Some((
+        slug.clone(),
+        StagedImportEntity {
+            kind: ImportEntityKind::Problem,
+            id: slug,
+            files,
+        },
     )))
 }
 
-fn allocate_unique_contest_slug(workspace: &Workspace, base: &str) -> Result<String> {
-    let existing = workspace.list_contests().map_err(map_storage_err)?;
-    if !existing.iter().any(|c| c == base) {
+fn render_problem_toml(slug: &str, draft: &ProblemDraft) -> Result<String> {
+    let title = if draft.title.trim().is_empty() {
+        slug.to_string()
+    } else {
+        draft.title.trim().to_string()
+    };
+
+    let mut table = toml::map::Map::new();
+    table.insert("title".to_owned(), toml::Value::String(title));
+
+    if let Some(ref tags) = draft.tags {
+        let mut seen = HashSet::new();
+        let clean_tags: Vec<toml::Value> = tags
+            .iter()
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty() && seen.insert(*t))
+            .map(|t| toml::Value::String(t.to_owned()))
+            .collect();
+        if !clean_tags.is_empty() {
+            table.insert("tags".to_owned(), toml::Value::Array(clean_tags));
+        }
+    }
+
+    let time = draft
+        .time_limit
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("1s")
+        .to_owned();
+    let memory = draft
+        .memory_limit
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("256MB")
+        .to_owned();
+    let mut limits = toml::map::Map::new();
+    limits.insert("time".to_owned(), toml::Value::String(time));
+    limits.insert("memory".to_owned(), toml::Value::String(memory));
+    table.insert("limits".to_owned(), toml::Value::Table(limits));
+
+    if let Some(ref src) = draft.source {
+        let src_val = toml::Value::try_from(src)
+            .map_err(|e| PluginError::InvalidPackage(format!("invalid source metadata: {e}")))?;
+        table.insert("source".to_owned(), toml::Value::Array(vec![src_val]));
+    }
+
+    let rendered = toml::to_string_pretty(&toml::Value::Table(table)).map_err(|e| {
+        PluginError::InvalidPackage(format!("failed to serialize problem.toml: {e}"))
+    })?;
+    let _: ProblemMeta = toml::from_str(&rendered)
+        .map_err(|e| PluginError::InvalidPackage(format!("invalid generated problem.toml: {e}")))?;
+    Ok(rendered)
+}
+
+fn render_contest_toml(
+    contest_id: &str,
+    draft: &ContestDraft,
+    problem_ids: &[String],
+) -> Result<String> {
+    let title = if draft.title.trim().is_empty() {
+        contest_id.to_string()
+    } else {
+        draft.title.trim().to_string()
+    };
+
+    let mut table = toml::map::Map::new();
+    table.insert("name".to_owned(), toml::Value::String(title));
+    table.insert(
+        "language".to_owned(),
+        toml::Value::String("chinese".to_owned()),
+    );
+    if let Some(subtitle) = draft
+        .subtitle
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        table.insert(
+            "location".to_owned(),
+            toml::Value::String(subtitle.to_owned()),
+        );
+    }
+
+    let mut problems = Vec::with_capacity(problem_ids.len());
+    for (idx, pid) in problem_ids.iter().enumerate() {
+        let label = ((b'A' + idx as u8) as char).to_string();
+        let mut entry = toml::map::Map::new();
+        entry.insert("label".to_owned(), toml::Value::String(label));
+        entry.insert("id".to_owned(), toml::Value::String(pid.clone()));
+        problems.push(toml::Value::Table(entry));
+    }
+    if !problems.is_empty() {
+        table.insert("problem".to_owned(), toml::Value::Array(problems));
+    }
+
+    let rendered = toml::to_string_pretty(&toml::Value::Table(table)).map_err(|e| {
+        PluginError::InvalidPackage(format!("failed to serialize contest.toml: {e}"))
+    })?;
+    let _: ContestMeta = toml::from_str(&rendered)
+        .map_err(|e| PluginError::InvalidPackage(format!("invalid generated contest.toml: {e}")))?;
+    Ok(rendered)
+}
+
+fn allocate_unique_slug(existing: &HashSet<String>, base: &str, kind: &str) -> Result<String> {
+    if !existing.contains(base) {
         return Ok(base.to_string());
     }
     for n in 2..=9999u32 {
@@ -662,12 +766,12 @@ fn allocate_unique_contest_slug(workspace: &Workspace, base: &str) -> Result<Str
         let max_prefix = 64usize.saturating_sub(suffix.len());
         let prefix: String = base.chars().take(max_prefix).collect();
         let candidate = format!("{prefix}{suffix}");
-        if !existing.iter().any(|c| c == &candidate) {
+        if !existing.contains(&candidate) {
             return Ok(candidate);
         }
     }
     Err(PluginError::InvalidPackage(format!(
-        "unable to allocate unique contest slug for '{base}'"
+        "unable to allocate unique {kind} slug for '{base}'"
     )))
 }
 

@@ -512,6 +512,7 @@ impl ToolDispatcher {
                 ));
             }
             let plugin_mounts = self.engine.plugin_mounts().into_iter().cloned().collect();
+            let font_options = Some(self.engine.font_options().clone());
             let res = xcpc_app::packages::export_oj_packages_batch_with_mounts(
                 &self.ws,
                 &ids,
@@ -519,6 +520,7 @@ impl ToolDispatcher {
                 output_path,
                 force,
                 plugin_mounts,
+                font_options,
             )
             .map_err(|e| fail(e.code(), e.to_string()))?;
             return Ok(structured(
@@ -565,6 +567,7 @@ impl ToolDispatcher {
             .map_err(|e| fail(e.code(), e.to_string()))?;
 
         let plugin_mounts = self.engine.plugin_mounts().into_iter().cloned().collect();
+        let font_options = Some(self.engine.font_options().clone());
         let res = xcpc_app::packages::export_oj_package_with_mounts(
             &self.ws,
             &target,
@@ -572,6 +575,7 @@ impl ToolDispatcher {
             output_path,
             force,
             plugin_mounts,
+            font_options,
         )
         .map_err(|e| fail(e.code(), e.to_string()))?;
         let mut value = serde_json::to_value(&res).expect("serializable");

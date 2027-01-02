@@ -412,7 +412,7 @@ impl Workspace {
 
     /// Lazily seeds the workspace's default statement template (`templates/<id>.typ`)
     /// when a training-first workspace creates its first problem or contest.
-    pub(crate) fn ensure_default_statement_template(&self) -> Result<()> {
+    pub fn ensure_default_statement_template(&self) -> Result<()> {
         if self.read_only {
             return Ok(());
         }

@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use chrono::{SecondsFormat, Utc};
-use toml_edit::{DocumentMut, value};
+use chrono::{DateTime, SecondsFormat, Utc};
+use sha2::{Digest, Sha256};
+use toml_edit::{DocumentMut, Item, Value, value};
 use xcpc_domain::{ContestMeta, MAX_GROUP_NAME_CHARS, ProblemMeta, check_id, normalize_group_name};
-use xcpc_storage::Workspace;
+use xcpc_storage::{ImportEntityKind, StagedImportEntity, Workspace};
 use zip::ZipArchive;
 
 use crate::error::{PackageError, Result, io_err};
@@ -129,23 +130,31 @@ pub fn export_xcpc_package(
     opts: &ExportXcpcOptions,
 ) -> Result<ExportXcpcResult> {
     let mut warnings = Vec::new();
+    let exported_at = resolve_exported_at_from_env()?;
+    let source_commit = read_workspace_git_commit(ws.root());
+    let exporter_version = env!("CARGO_PKG_VERSION").to_owned();
     match target {
         ExportTarget::Problem(slug) => {
             let problem = ws.load_problem(slug)?;
             let prob_dir = ws.resolve(&format!("problems/{}", problem.id))?;
             let entries = collect_source_tree(&prob_dir, "problem")?;
+            let content_sha256 = compute_content_sha256(&entries);
             let manifest = XcpcPackageManifest {
                 format_version: XCPC_PACKAGE_FORMAT_VERSION,
                 kind: XcpcPackageKind::Problem,
                 id: problem.id.clone(),
                 title: problem.meta.title.clone(),
-                exported_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
-                exporter_version: env!("CARGO_PKG_VERSION").to_owned(),
+                exported_at,
+                exporter_version: exporter_version.clone(),
+                frozen: None,
+                content_sha256: Some(content_sha256.clone()),
+                source_commit: source_commit.clone(),
                 problems: Vec::new(),
             };
             let zip_path = resolve_single_zip_path(&opts.output_path, &problem.id);
-            let (files_count, size_bytes) = write_xcpc_zip(&zip_path, &manifest, &entries)?;
+            let (files_count, size_bytes, sha256) = write_xcpc_zip(&zip_path, &manifest, &entries)?;
             Ok(ExportXcpcResult {
+                exporter_version: exporter_version.clone(),
                 artifacts: vec![ExportXcpcArtifact {
                     kind: XcpcPackageKind::Problem,
                     id: problem.id,
@@ -154,6 +163,11 @@ pub fn export_xcpc_package(
                     files_count,
                     problems_count: 1,
                     size_bytes,
+                    sha256,
+                    content_sha256: Some(content_sha256),
+                    frozen: None,
+                    source_commit,
+                    exporter_version,
                 }],
                 warnings,
             })
@@ -222,18 +236,24 @@ pub fn export_xcpc_package(
                 bundled_problem_ids.push(item.id.clone());
             }
 
+            let content_sha256 = compute_content_sha256(&entries);
+            let frozen = Some(contest.meta.frozen);
             let manifest = XcpcPackageManifest {
                 format_version: XCPC_PACKAGE_FORMAT_VERSION,
                 kind: XcpcPackageKind::Contest,
                 id: contest.id.clone(),
                 title: contest.meta.name.clone(),
-                exported_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
-                exporter_version: env!("CARGO_PKG_VERSION").to_owned(),
+                exported_at,
+                exporter_version: exporter_version.clone(),
+                frozen,
+                content_sha256: Some(content_sha256.clone()),
+                source_commit: source_commit.clone(),
                 problems: bundled_problem_ids.clone(),
             };
             let zip_path = resolve_single_zip_path(&opts.output_path, &contest.id);
-            let (files_count, size_bytes) = write_xcpc_zip(&zip_path, &manifest, &entries)?;
+            let (files_count, size_bytes, sha256) = write_xcpc_zip(&zip_path, &manifest, &entries)?;
             Ok(ExportXcpcResult {
+                exporter_version: exporter_version.clone(),
                 artifacts: vec![ExportXcpcArtifact {
                     kind: XcpcPackageKind::Contest,
                     id: contest.id,
@@ -242,6 +262,11 @@ pub fn export_xcpc_package(
                     files_count,
                     problems_count: bundled_problem_ids.len(),
                     size_bytes,
+                    sha256,
+                    content_sha256: Some(content_sha256),
+                    frozen,
+                    source_commit,
+                    exporter_version,
                 }],
                 warnings,
             })
@@ -289,6 +314,12 @@ pub fn export_xcpc_packages_batch(
                     status: BatchExportItemStatus::Cancelled,
                     zip_path: None,
                     size_bytes: None,
+                    sha256: None,
+                    package_hash: None,
+                    content_sha256: None,
+                    frozen: None,
+                    source_commit: None,
+                    exporter_version: None,
                     sample_count: 0,
                     secret_count: 0,
                     verified: false,
@@ -331,6 +362,12 @@ pub fn export_xcpc_packages_batch(
                     status: BatchExportItemStatus::Exported,
                     zip_path: art.as_ref().map(|a| a.zip_path.clone()),
                     size_bytes: art.as_ref().map(|a| a.size_bytes),
+                    sha256: art.as_ref().map(|a| a.sha256.clone()),
+                    package_hash: None,
+                    content_sha256: art.as_ref().and_then(|a| a.content_sha256.clone()),
+                    frozen: art.as_ref().and_then(|a| a.frozen),
+                    source_commit: art.as_ref().and_then(|a| a.source_commit.clone()),
+                    exporter_version: art.as_ref().map(|a| a.exporter_version.clone()),
                     sample_count: 0,
                     secret_count: 0,
                     verified: false,
@@ -346,6 +383,12 @@ pub fn export_xcpc_packages_batch(
                     status: BatchExportItemStatus::Failed,
                     zip_path: None,
                     size_bytes: None,
+                    sha256: None,
+                    package_hash: None,
+                    content_sha256: None,
+                    frozen: None,
+                    source_commit: None,
+                    exporter_version: None,
                     sample_count: 0,
                     secret_count: 0,
                     verified: false,
@@ -455,24 +498,29 @@ fn import_xcpc_problem(
     let meta: ProblemMeta = toml::from_str(problem_toml_str)
         .map_err(|e| PackageError::InvalidFormat(format!("parse `problem/problem.toml`: {e}")))?;
 
-    let mut staged = BTreeMap::new();
+    let mut files = BTreeMap::new();
     for (rel, bytes) in &sub.files {
         if is_ignored_file(rel) {
             continue;
         }
-        let dest = format!("problems/{target_slug}/{rel}");
         if rel == "problem.toml"
             && let Some(ref group) = effective_group
         {
             let updated = set_problem_toml_group(problem_toml_str, group)?;
-            staged.insert(dest, updated.into_bytes());
+            files.insert(rel.clone(), updated.into_bytes());
         } else {
-            staged.insert(dest, bytes.clone());
+            files.insert(rel.clone(), bytes.clone());
         }
     }
 
     let summary = summarize_problem_files(&target_slug, None, &meta, &sub);
-    commit_staged_files(ws, &staged, None)?;
+    let entity = StagedImportEntity {
+        kind: ImportEntityKind::Problem,
+        id: target_slug.clone(),
+        files,
+    };
+    ws.commit_staged_import(&[entity])
+        .map_err(map_staged_commit_err)?;
     if let Some(group) = effective_group.as_ref().or(meta.group.as_ref()) {
         ws.ensure_group_registered(group)?;
     }
@@ -545,7 +593,7 @@ fn import_xcpc_contest(
         }
     }
 
-    let mut staged = BTreeMap::new();
+    let mut entities: Vec<StagedImportEntity> = Vec::with_capacity(ordered_slugs.len() + 1);
     let mut summaries = Vec::with_capacity(ordered_slugs.len());
     let mut registered_groups = BTreeSet::new();
 
@@ -565,20 +613,25 @@ fn import_xcpc_contest(
             PackageError::InvalidFormat(format!("parse `problems/{slug}/problem.toml`: {e}"))
         })?;
 
+        let mut prob_files = BTreeMap::new();
         for (rel, bytes) in &psub.files {
             if is_ignored_file(rel) {
                 continue;
             }
-            let dest = format!("problems/{slug}/{rel}");
             if rel == "problem.toml"
                 && let Some(ref group) = effective_group
             {
                 let updated = set_problem_toml_group(ptoml_str, group)?;
-                staged.insert(dest, updated.into_bytes());
+                prob_files.insert(rel.clone(), updated.into_bytes());
             } else {
-                staged.insert(dest, bytes.clone());
+                prob_files.insert(rel.clone(), bytes.clone());
             }
         }
+        entities.push(StagedImportEntity {
+            kind: ImportEntityKind::Problem,
+            id: slug.clone(),
+            files: prob_files,
+        });
 
         if let Some(ref g) = effective_group {
             registered_groups.insert(g.clone());
@@ -594,16 +647,33 @@ fn import_xcpc_contest(
         ));
     }
 
-    let contest_toml_dest = format!("contests/{contest_id}/contest.toml");
+    let renamed = contest_id != manifest.id;
+    let mut contest_files = BTreeMap::new();
     for (rel, bytes) in &contest_sub.files {
         if is_ignored_file(rel) {
             continue;
         }
-        staged.insert(format!("contests/{contest_id}/{rel}"), bytes.clone());
+        if renamed
+            && matches!(
+                rel.as_str(),
+                "contest.toml" | "snapshot/template.toml" | "snapshot/editorial-template.toml"
+            )
+            && let Ok(raw) = std::str::from_utf8(bytes)
+        {
+            let rewritten = rewrite_renamed_contest_toml(raw, &manifest.id, &contest_id, rel)?;
+            contest_files.insert(rel.clone(), rewritten.into_bytes());
+        } else {
+            contest_files.insert(rel.clone(), bytes.clone());
+        }
     }
+    entities.push(StagedImportEntity {
+        kind: ImportEntityKind::Contest,
+        id: contest_id.clone(),
+        files: contest_files,
+    });
 
-    // Write `contest.toml` LAST so frozen/archived contests do not block writing `snapshot/` or `assets/`.
-    commit_staged_files(ws, &staged, Some(&contest_toml_dest))?;
+    ws.commit_staged_import(&entities)
+        .map_err(map_staged_commit_err)?;
     for group in &registered_groups {
         ws.ensure_group_registered(group)?;
     }
@@ -718,11 +788,127 @@ fn file_unix_mode(_meta: &fs::Metadata) -> u32 {
     0o644
 }
 
+fn resolve_exported_at_from_env() -> Result<Option<String>> {
+    match std::env::var("SOURCE_DATE_EPOCH") {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(PackageError::InvalidFormat(
+            "SOURCE_DATE_EPOCH must be valid UTF-8 integer Unix seconds".to_owned(),
+        )),
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            let secs: i64 = trimmed.parse().map_err(|_| {
+                PackageError::InvalidFormat(format!(
+                    "SOURCE_DATE_EPOCH must be a valid integer Unix timestamp (got {raw:?})"
+                ))
+            })?;
+            let dt = DateTime::from_timestamp(secs, 0).ok_or_else(|| {
+                PackageError::InvalidFormat(format!(
+                    "SOURCE_DATE_EPOCH is out of range for UTC timestamp (got {secs})"
+                ))
+            })?;
+            Ok(Some(dt.to_rfc3339_opts(SecondsFormat::Secs, true)))
+        }
+    }
+}
+
+fn compute_content_sha256(entries: &BTreeMap<String, (Vec<u8>, u32)>) -> String {
+    let mut hasher = Sha256::new();
+    for (path, (bytes, mode)) in entries {
+        hasher.update((path.len() as u64).to_le_bytes());
+        hasher.update(path.as_bytes());
+        hasher.update(mode.to_le_bytes());
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn read_workspace_git_commit(ws_root: &Path) -> Option<String> {
+    let mut dir = Some(ws_root);
+    let git_dir = loop {
+        let cur = dir?;
+        let candidate = cur.join(".git");
+        if candidate.is_dir() {
+            break candidate;
+        }
+        if candidate.is_file() {
+            let raw = fs::read_to_string(&candidate).ok()?;
+            let rel = raw.trim().strip_prefix("gitdir:")?.trim();
+            let resolved = Path::new(rel);
+            break if resolved.is_absolute() {
+                resolved.to_path_buf()
+            } else {
+                cur.join(resolved)
+            };
+        }
+        dir = cur.parent();
+    };
+
+    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let trimmed = head.trim();
+    if let Some(ref_path) = trimmed.strip_prefix("ref:") {
+        let ref_name = ref_path.trim();
+        let mut search_dirs = vec![git_dir.clone()];
+        if let Ok(common_raw) = fs::read_to_string(git_dir.join("commondir")) {
+            let common_rel = common_raw.trim();
+            if !common_rel.is_empty() {
+                let common = Path::new(common_rel);
+                search_dirs.push(if common.is_absolute() {
+                    common.to_path_buf()
+                } else {
+                    git_dir.join(common)
+                });
+            }
+        }
+        for d in &search_dirs {
+            if let Ok(sha) = fs::read_to_string(d.join(ref_name))
+                && let Some(valid) = validate_git_sha(sha.trim())
+            {
+                return Some(valid);
+            }
+            if let Ok(packed) = fs::read_to_string(d.join("packed-refs")) {
+                for line in packed.lines() {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') || line.starts_with('^') {
+                        continue;
+                    }
+                    if let Some((sha, name)) = line.split_once(' ')
+                        && name.trim() == ref_name
+                        && let Some(valid) = validate_git_sha(sha.trim())
+                    {
+                        return Some(valid);
+                    }
+                }
+            }
+        }
+        None
+    } else {
+        validate_git_sha(trimmed)
+    }
+}
+
+fn validate_git_sha(raw: &str) -> Option<String> {
+    if (raw.len() == 40 || raw.len() == 64) && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(raw.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
 fn write_xcpc_zip(
     zip_path: &Path,
     manifest: &XcpcPackageManifest,
     entries: &BTreeMap<String, (Vec<u8>, u32)>,
-) -> Result<(usize, u64)> {
+) -> Result<(usize, u64, String)> {
     let manifest_toml = toml::to_string_pretty(manifest).map_err(|e| {
         PackageError::InvalidFormat(format!("serialize {XCPC_PACKAGE_MANIFEST_FILE}: {e}"))
     })?;
@@ -731,8 +917,8 @@ fn write_xcpc_zip(
     for (name, (bytes, mode)) in entries {
         writer.add_file_with_mode(name, bytes, *mode)?;
     }
-    let size_bytes = writer.finish()?;
-    Ok((entries.len() + 1, size_bytes))
+    let (size_bytes, sha256) = writer.finish()?;
+    Ok((entries.len() + 1, size_bytes, sha256))
 }
 
 fn is_ignored_component(name: &str) -> bool {
@@ -814,27 +1000,90 @@ fn sanitize_auto_group_name(raw: &str) -> Option<String> {
     }
 }
 
-fn commit_staged_files(
-    ws: &Workspace,
-    staged: &BTreeMap<String, Vec<u8>>,
-    write_last: Option<&str>,
-) -> Result<()> {
-    for rel in staged.keys() {
-        ws.check_writable(rel)?;
-        ws.resolve(rel)?;
-    }
-    for (rel, bytes) in staged {
-        if write_last == Some(rel.as_str()) {
-            continue;
+fn rewrite_renamed_contest_toml(
+    raw_toml: &str,
+    old_id: &str,
+    new_id: &str,
+    rel: &str,
+) -> Result<String> {
+    let mut doc: DocumentMut = raw_toml
+        .parse()
+        .map_err(|e| PackageError::InvalidFormat(format!("edit {rel}: {e}")))?;
+    let old_rel = format!("contests/{old_id}/");
+    let new_rel = format!("contests/{new_id}/");
+    let old_abs = format!("/contests/{old_id}/");
+    let new_abs = format!("/contests/{new_id}/");
+    rewrite_toml_item_prefixes(doc.as_item_mut(), &old_rel, &new_rel, &old_abs, &new_abs);
+    Ok(doc.to_string())
+}
+
+fn rewrite_toml_item_prefixes(
+    item: &mut Item,
+    old_rel: &str,
+    new_rel: &str,
+    old_abs: &str,
+    new_abs: &str,
+) {
+    match item {
+        Item::Value(val) => rewrite_toml_value_prefixes(val, old_rel, new_rel, old_abs, new_abs),
+        Item::Table(tbl) => {
+            for (_, v) in tbl.iter_mut() {
+                rewrite_toml_item_prefixes(v, old_rel, new_rel, old_abs, new_abs);
+            }
         }
-        ws.write(rel, bytes)?;
+        Item::ArrayOfTables(arr) => {
+            for tbl in arr.iter_mut() {
+                for (_, v) in tbl.iter_mut() {
+                    rewrite_toml_item_prefixes(v, old_rel, new_rel, old_abs, new_abs);
+                }
+            }
+        }
+        Item::None => {}
     }
-    if let Some(last_rel) = write_last
-        && let Some(bytes) = staged.get(last_rel)
-    {
-        ws.write(last_rel, bytes)?;
+}
+
+fn rewrite_toml_value_prefixes(
+    val: &mut Value,
+    old_rel: &str,
+    new_rel: &str,
+    old_abs: &str,
+    new_abs: &str,
+) {
+    match val {
+        Value::String(s) => {
+            let cur = s.value();
+            let replaced = if let Some(rest) = cur.strip_prefix(old_rel) {
+                Some(format!("{new_rel}{rest}"))
+            } else {
+                cur.strip_prefix(old_abs)
+                    .map(|rest| format!("{new_abs}{rest}"))
+            };
+            if let Some(new_str) = replaced {
+                let decor = s.decor().clone();
+                let mut updated = Value::from(new_str);
+                *updated.decor_mut() = decor;
+                *val = updated;
+            }
+        }
+        Value::Array(arr) => {
+            for elem in arr.iter_mut() {
+                rewrite_toml_value_prefixes(elem, old_rel, new_rel, old_abs, new_abs);
+            }
+        }
+        Value::InlineTable(tbl) => {
+            for (_, elem) in tbl.iter_mut() {
+                rewrite_toml_value_prefixes(elem, old_rel, new_rel, old_abs, new_abs);
+            }
+        }
+        _ => {}
     }
-    Ok(())
+}
+
+fn map_staged_commit_err(err: xcpc_storage::Error) -> PackageError {
+    match err {
+        xcpc_storage::Error::TargetExists { kind, id } => PackageError::TargetExists { kind, id },
+        other => PackageError::Storage(other),
+    }
 }
 
 fn summarize_problem_files(

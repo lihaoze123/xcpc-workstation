@@ -1621,6 +1621,98 @@ module.exports = {
         "got: {ro_err:?}"
     );
 
+    // Contest draft whose second problem has invalid base64 must leave zero orphan problems
+    // and retrying the fixed draft must allocate the original clean slugs (no `-2` suffix).
+    let bad_contest = ImportDraft::Contest(crate::io_ext::ContestDraft {
+        id: Some("atomic-contest".into()),
+        title: "Atomic Contest".into(),
+        subtitle: Some("Test Location".into()),
+        problems: vec![
+            ProblemDraft {
+                id: Some("atomic-p1".into()),
+                title: "Atomic P1".into(),
+                statement_md: "P1 body".into(),
+                editorial_md: None,
+                tags: Some(vec!["dp".into()]),
+                time_limit: Some("1s".into()),
+                memory_limit: Some("256MB".into()),
+                samples: vec![],
+                source: None,
+                assets: None,
+            },
+            ProblemDraft {
+                id: Some("atomic-p2".into()),
+                title: "Atomic P2".into(),
+                statement_md: "P2 body".into(),
+                editorial_md: None,
+                tags: None,
+                time_limit: None,
+                memory_limit: None,
+                samples: vec![],
+                source: None,
+                assets: Some(BTreeMap::from([(
+                    "bad.png".to_string(),
+                    "!!!not-valid-base64!!!".to_string(),
+                )])),
+            },
+        ],
+    });
+    let err = apply_import_draft(&ws, &bad_contest).unwrap_err();
+    assert!(
+        matches!(err, PluginError::InvalidPackage(_)),
+        "got: {err:?}"
+    );
+    assert!(
+        !ws.root().join("problems/atomic-p1").exists(),
+        "failed plugin contest import must not leave orphan problem atomic-p1"
+    );
+    assert!(!ws.root().join("contests/atomic-contest").exists());
+
+    // Retrying after fixing the bad asset must succeed with clean, unsuffixed slugs.
+    let fixed_contest = ImportDraft::Contest(crate::io_ext::ContestDraft {
+        id: Some("atomic-contest".into()),
+        title: "Atomic Contest".into(),
+        subtitle: Some("Test Location".into()),
+        problems: vec![
+            ProblemDraft {
+                id: Some("atomic-p1".into()),
+                title: "Atomic P1".into(),
+                statement_md: "P1 body".into(),
+                editorial_md: None,
+                tags: Some(vec!["dp".into()]),
+                time_limit: Some("1s".into()),
+                memory_limit: Some("256MB".into()),
+                samples: vec![],
+                source: None,
+                assets: None,
+            },
+            ProblemDraft {
+                id: Some("atomic-p2".into()),
+                title: "Atomic P2".into(),
+                statement_md: "P2 body".into(),
+                editorial_md: None,
+                tags: None,
+                time_limit: None,
+                memory_limit: None,
+                samples: vec![],
+                source: None,
+                assets: Some(BTreeMap::from([(
+                    "good.txt".to_string(),
+                    "aGVsbG8=".to_string(),
+                )])),
+            },
+        ],
+    });
+    let ok_report = apply_import_draft(&ws, &fixed_contest).unwrap();
+    assert_eq!(ok_report.kind, "contest");
+    assert_eq!(
+        ok_report.created_ids,
+        vec!["atomic-p1", "atomic-p2", "atomic-contest"]
+    );
+    assert!(ws.load_contest("atomic-contest").is_ok());
+    assert!(ws.load_problem("atomic-p1").is_ok());
+    assert!(ws.load_problem("atomic-p2").is_ok());
+
     // 2. Run exporter and write output safely
     let export_out = mgr
         .run_exporter(

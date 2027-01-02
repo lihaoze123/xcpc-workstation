@@ -600,6 +600,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap_err();
@@ -615,6 +616,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             force: true,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap_err();
@@ -641,6 +643,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -689,6 +692,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -730,6 +734,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -823,6 +828,7 @@ fn export_strict_gate_and_domjudge_hydro_formats() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -1236,6 +1242,7 @@ fn batch_export_oj_mixed_gates_cancellation_and_readonly() {
         force: false,
         language: None,
         plugin_mounts: Vec::new(),
+        font_options: None,
     };
     let report = export_oj_packages_batch(
         &ws,
@@ -1312,6 +1319,7 @@ fn batch_export_oj_mixed_gates_cancellation_and_readonly() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
         Some(cancel_flag),
         Some(&move |ev| {
@@ -1603,6 +1611,7 @@ int main() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -1650,6 +1659,7 @@ int main() {
             force: true,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -1742,6 +1752,7 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -1814,6 +1825,7 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -1872,6 +1884,7 @@ fn export_hydro_and_domjudge_functional_grader_single_and_dual_process() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -2006,6 +2019,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             force: false,
             language: Some(Language::Chinese),
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .expect("Hydro export with attachments should succeed without --force");
@@ -2038,6 +2052,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             force: false,
             language: Some(Language::Chinese),
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -2065,6 +2080,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap_err();
@@ -2085,6 +2101,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap_err();
@@ -2106,6 +2123,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap_err();
@@ -2126,6 +2144,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
             force: false,
             language: None,
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap_err();
@@ -2155,6 +2174,7 @@ fn hydro_export_bundles_configured_attachments_and_enforces_safety() {
                 force: false,
                 language: None,
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap_err();
@@ -2356,6 +2376,7 @@ fn frozen_contest_end_to_end_isolation_after_live_deletion_and_build_wipe() {
             force: false,
             language: Some(Language::English),
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -2379,6 +2400,7 @@ fn frozen_contest_end_to_end_isolation_after_live_deletion_and_build_wipe() {
             force: false,
             language: Some(Language::English),
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -2488,6 +2510,7 @@ fn legacy_frozen_snapshot_without_judge_files_emits_diagnostic_without_live_fall
             force: true,
             language: Some(Language::English),
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap_err();
@@ -2573,6 +2596,7 @@ int main() {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap_err();
@@ -2613,6 +2637,7 @@ int main() {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap_err();
@@ -2642,6 +2667,7 @@ int main() {
                 force: true,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();
@@ -2685,6 +2711,7 @@ int main() {
             force: false,
             language: Some(Language::English),
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -2847,6 +2874,7 @@ memory = "512MB"
             force: false,
             language: Some(Language::English),
             plugin_mounts: Vec::new(),
+            font_options: None,
         },
     )
     .unwrap();
@@ -2906,4 +2934,498 @@ fn package_error_human_message_includes_contest_flag_when_scoped() {
     let msg = missing_standalone.human_message();
     assert!(msg.contains("xcpc package build prob-a"));
     assert!(!msg.contains("--contest"), "unexpected --contest: {msg}");
+}
+
+#[test]
+fn xcpc_export_is_byte_deterministic_emits_provenance_and_imports_legacy_v1() {
+    use sha2::{Digest, Sha256};
+    use xcpc_packages::{
+        ExportXcpcOptions, ImportXcpcOptions, XcpcPackageManifest, export_xcpc_package,
+        import_xcpc_package,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let ws = init_workspace(tmp.path().join("ws")).unwrap();
+    seed_verifiable_problem(&ws, "det-p1", false);
+    ws.compose_contest("det-c1", &["det-p1".into()], None)
+        .unwrap();
+
+    // 1. Export the same problem twice across a >1s boundary -> byte-identical archive.
+    let p_zip1 = tmp.path().join("det-p1-a.zip");
+    let p_zip2 = tmp.path().join("det-p1-b.zip");
+    let res1 = export_xcpc_package(
+        &ws,
+        &ExportTarget::Problem("det-p1".into()),
+        &ExportXcpcOptions {
+            output_path: p_zip1.clone(),
+        },
+    )
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let res2 = export_xcpc_package(
+        &ws,
+        &ExportTarget::Problem("det-p1".into()),
+        &ExportXcpcOptions {
+            output_path: p_zip2.clone(),
+        },
+    )
+    .unwrap();
+
+    let bytes1 = std::fs::read(&p_zip1).unwrap();
+    let bytes2 = std::fs::read(&p_zip2).unwrap();
+    assert_eq!(bytes1, bytes2, "two XCPC exports must be byte-identical");
+    assert_eq!(res1.artifacts[0].sha256, res2.artifacts[0].sha256);
+    assert_eq!(
+        res1.artifacts[0].content_sha256,
+        res2.artifacts[0].content_sha256
+    );
+    assert_eq!(res1.exporter_version, env!("CARGO_PKG_VERSION"));
+    let actual_sha = format!("{:x}", Sha256::digest(&bytes1));
+    assert_eq!(res1.artifacts[0].sha256, actual_sha);
+    assert_eq!(res1.artifacts[0].frozen, None);
+
+    let entries = read_zip_entries(&p_zip1);
+    let manifest_str = std::str::from_utf8(&entries["xcpc-package.toml"].0).unwrap();
+    let manifest: XcpcPackageManifest = toml::from_str(manifest_str).unwrap();
+    assert_eq!(manifest.exported_at, None);
+    assert_eq!(manifest.exporter_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(manifest.content_sha256, res1.artifacts[0].content_sha256);
+    assert!(manifest.content_sha256.is_some());
+    assert_eq!(manifest.frozen, None);
+
+    // 2. Contest export records `frozen = Some(false)` when unfrozen.
+    let c_zip = tmp.path().join("det-c1.zip");
+    let c_res = export_xcpc_package(
+        &ws,
+        &ExportTarget::Contest("det-c1".into()),
+        &ExportXcpcOptions {
+            output_path: c_zip.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(c_res.artifacts[0].frozen, Some(false));
+    let c_entries = read_zip_entries(&c_zip);
+    let c_manifest_str = std::str::from_utf8(&c_entries["xcpc-package.toml"].0).unwrap();
+    let c_manifest: XcpcPackageManifest = toml::from_str(c_manifest_str).unwrap();
+    assert_eq!(c_manifest.frozen, Some(false));
+
+    // 3. Legacy v1 archive (with exported_at and without frozen/content_sha256/source_commit) imports cleanly.
+    let legacy_zip = tmp.path().join("legacy-v1.zip");
+    let legacy_manifest = r#"format_version = 1
+kind = "problem"
+id = "legacy-p1"
+title = "Legacy Problem"
+exported_at = "2024-01-01T00:00:00Z"
+exporter_version = "0.12.0"
+"#;
+    create_zip(
+        &legacy_zip,
+        &[
+            ("xcpc-package.toml", legacy_manifest.as_bytes()),
+            (
+                "problem/problem.toml",
+                b"title = \"Legacy Problem\"\n\n[limits]\ntime = \"1s\"\nmemory = \"256MB\"\n",
+            ),
+            (
+                "problem/statement.md",
+                b"## Description\n\nLegacy statement.\n",
+            ),
+        ],
+    );
+    let imported = import_xcpc_package(&ws, &legacy_zip, &ImportXcpcOptions::default()).unwrap();
+    assert_eq!(imported.problems.len(), 1);
+    assert_eq!(imported.problems[0].id, "legacy-p1");
+    assert!(ws.load_problem("legacy-p1").is_ok());
+}
+
+#[test]
+fn oj_export_unifies_template_resolution_and_emits_provenance() {
+    use sha2::{Digest, Sha256};
+
+    let tmp = TempDir::new().unwrap();
+    let ws = init_workspace(tmp.path().join("ws")).unwrap();
+    let slug = "tpl-err-prob";
+    seed_verifiable_problem(&ws, slug, false);
+
+    let rep = build_package(
+        &ws,
+        slug,
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            cache_dir: Some(shared_test_cache_dir()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(rep.ok && rep.verified);
+
+    // 1. Successful export populates sha256, package_hash, and exporter_version.
+    let ok_zip = tmp.path().join("ok-dj.zip");
+    let ok_res = export_oj_package(
+        &ws,
+        &ExportTarget::Problem(slug.to_owned()),
+        &ExportOjOptions {
+            format: OjFormat::Domjudge,
+            output_path: ok_zip.clone(),
+            force: false,
+            language: Some(Language::English),
+            plugin_mounts: Vec::new(),
+            font_options: Some(xcpc_engine::FontOptions::from_env()),
+        },
+    )
+    .unwrap();
+    assert_eq!(ok_res.exporter_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(ok_res.artifacts.len(), 1);
+    let actual_sha = format!("{:x}", Sha256::digest(std::fs::read(&ok_zip).unwrap()));
+    assert_eq!(ok_res.artifacts[0].sha256, actual_sha);
+    assert_eq!(
+        ok_res.artifacts[0].package_hash.as_deref(),
+        Some(rep.package_hash.as_str())
+    );
+
+    // 2. Missing custom template on a contest returns pdf_compile_failed (no silent olymp-classic fallback).
+    ws.compose_contest("missing-tpl-c", &[slug.to_owned()], None)
+        .unwrap();
+    let mut c_meta = ws.load_contest("missing-tpl-c").unwrap().meta;
+    c_meta.language = Language::English;
+    c_meta.template = Some("does-not-exist-tpl".into());
+    ws.save_contest_meta("missing-tpl-c", &c_meta).unwrap();
+
+    // Build contest scope so verification passes and we hit PDF compilation.
+    let c_rep = build_package(
+        &ws,
+        slug,
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            contest: Some("missing-tpl-c".into()),
+            cache_dir: Some(shared_test_cache_dir()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(c_rep.ok && c_rep.verified);
+
+    let err = export_oj_package(
+        &ws,
+        &ExportTarget::Contest("missing-tpl-c".into()),
+        &ExportOjOptions {
+            format: OjFormat::Domjudge,
+            output_path: tmp.path().join("missing-tpl-out"),
+            force: false,
+            language: Some(Language::English),
+            plugin_mounts: Vec::new(),
+            font_options: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "pdf_compile_failed");
+    assert!(
+        err.to_string().contains("missing_template"),
+        "expected missing_template detail, got: {err}"
+    );
+
+    // 3. Missing plugin template returns pdf_compile_failed with plugin_template_not_found.
+    c_meta.template = Some("plugin:no-such-plugin/no-tpl".into());
+    ws.save_contest_meta("missing-tpl-c", &c_meta).unwrap();
+    let err_plug = export_oj_package(
+        &ws,
+        &ExportTarget::Contest("missing-tpl-c".into()),
+        &ExportOjOptions {
+            format: OjFormat::Domjudge,
+            output_path: tmp.path().join("missing-plug-out"),
+            force: false,
+            language: Some(Language::English),
+            plugin_mounts: Vec::new(),
+            font_options: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err_plug.code(), "pdf_compile_failed");
+    assert!(
+        err_plug.to_string().contains("PLUGIN_TEMPLATE_NOT_FOUND"),
+        "expected PLUGIN_TEMPLATE_NOT_FOUND detail, got: {err_plug}"
+    );
+}
+
+#[test]
+fn frozen_oj_export_and_renamed_contest_import_with_root_template_and_image_assets() {
+    use xcpc_convert::publish;
+    use xcpc_packages::{
+        ExportXcpcOptions, ImportXcpcOptions, export_xcpc_package, import_xcpc_package,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let ws = init_workspace(tmp.path().join("ws")).unwrap();
+    let slug = "snap-img-prob";
+    seed_verifiable_problem(&ws, slug, false);
+
+    // Multi-file template using root-relative `/templates/<name>/...` import.
+    let base = xcpc_domain::preset_source("olymp-classic").unwrap();
+    let mut tpl_files = BTreeMap::new();
+    tpl_files.insert("core/base.typ".to_owned(), base.as_bytes().to_vec());
+    let entry = b"#import \"/templates/oj-root-tpl/core/base.typ\": *\n";
+    ws.eject_template_bundle("oj-root-tpl", entry, &tpl_files)
+        .unwrap();
+
+    // Seed a 1x1 PNG asset for book image option.
+    let png_1x1: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    ws.write("assets/contest-logo.png", png_1x1).unwrap();
+
+    ws.compose_contest("orig", &[slug.to_owned()], None)
+        .unwrap();
+    let mut meta = ws.load_contest("orig").unwrap().meta;
+    meta.language = Language::English;
+    meta.template = Some("oj-root-tpl".into());
+    meta.template_options
+        .entry("oj-root-tpl".to_owned())
+        .or_default()
+        .insert(
+            "logo".to_owned(),
+            xcpc_domain::TemplateOptionValue::String("assets/contest-logo.png".into()),
+        );
+    ws.save_contest_meta("orig", &meta).unwrap();
+
+    // Verify contest package before freezing (freeze requires verified packages).
+    let b_rep = build_package(
+        &ws,
+        slug,
+        &BuildOptions {
+            mode: BuildMode::Verify,
+            contest: Some("orig".into()),
+            cache_dir: Some(shared_test_cache_dir()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(b_rep.ok && b_rep.verified);
+
+    // Freeze contest and delete live template + live image asset.
+    let mut engine = xcpc_engine::Engine::new(
+        &xcpc_engine::FontOptions::from_env(),
+        Some(ws.root().to_path_buf()),
+    );
+    let freeze = publish::freeze_contest(&ws, &mut engine, "orig").unwrap();
+    assert!(freeze.frozen, "{:?}", freeze.report.diagnostics);
+
+    std::fs::remove_file(ws.root().join("templates/oj-root-tpl.typ")).unwrap();
+    std::fs::remove_dir_all(ws.root().join("templates/oj-root-tpl")).unwrap();
+    std::fs::remove_file(ws.root().join("assets/contest-logo.png")).unwrap();
+
+    // Export OJ package from frozen contest (Fix 3: remaps /templates/oj-root-tpl/).
+    let oj_orig = export_oj_package(
+        &ws,
+        &ExportTarget::Contest("orig".into()),
+        &ExportOjOptions {
+            format: OjFormat::Domjudge,
+            output_path: tmp.path().join("oj-orig"),
+            force: false,
+            language: Some(Language::English),
+            plugin_mounts: Vec::new(),
+            font_options: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(oj_orig.artifacts.len(), 1);
+
+    // Fix 4: Export frozen contest as XCPC, import with `--id copy`, delete `contests/orig/` ->
+    // `copy` builds and exports OJ cleanly without referencing `contests/orig/`.
+    let xcpc_zip = tmp.path().join("orig.xcpc.zip");
+    let xcpc_res = export_xcpc_package(
+        &ws,
+        &ExportTarget::Contest("orig".into()),
+        &ExportXcpcOptions {
+            output_path: xcpc_zip.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(xcpc_res.artifacts[0].frozen, Some(true));
+
+    let ws2 = init_workspace(tmp.path().join("ws2")).unwrap();
+    let imp = import_xcpc_package(
+        &ws2,
+        &xcpc_zip,
+        &ImportXcpcOptions {
+            target_id: Some("copy".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(imp.contest_id.as_deref(), Some("copy"));
+    assert!(!ws2.root().join("contests/orig").exists());
+
+    let mut engine2 = xcpc_engine::Engine::new(
+        &xcpc_engine::FontOptions::from_env(),
+        Some(ws2.root().to_path_buf()),
+    );
+    let (compiled_copy, _, rep_copy) = publish::check(
+        &ws2,
+        &mut engine2,
+        &publish::Target::Contest("copy".into()),
+        publish::Kind::Statements,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(
+        compiled_copy.is_some() && rep_copy.ok,
+        "renamed frozen contest build failed: {:?}",
+        rep_copy.diagnostics
+    );
+
+    // Legacy frozen archive with hardcoded `contests/orig/snapshot/assets/...` and `assets/shared.png`
+    // rewrites `contests/orig/` to `contests/renamed/` while preserving `assets/shared.png`.
+    let legacy_frozen_zip = tmp.path().join("legacy-frozen.zip");
+    let legacy_manifest = r#"format_version = 1
+kind = "contest"
+id = "orig"
+title = "Legacy Frozen"
+exporter_version = "0.12.0"
+problems = []
+"#;
+    create_zip(
+        &legacy_frozen_zip,
+        &[
+            ("xcpc-package.toml", legacy_manifest.as_bytes()),
+            (
+                "contest/contest.toml",
+                b"name = \"Legacy Frozen\"\nlanguage = \"english\"\nfrozen = true\n\n[template-options.olymp-classic]\nlogo = \"contests/orig/assets/local.png\"\nshared = \"assets/shared.png\"\n",
+            ),
+            (
+                "contest/snapshot/template.toml",
+                b"template = \"olymp-classic\"\n\n[options]\nlogo = \"contests/orig/snapshot/assets/logo.png\"\nshared = \"assets/shared.png\"\n",
+            ),
+        ],
+    );
+    let imp_legacy = import_xcpc_package(
+        &ws2,
+        &legacy_frozen_zip,
+        &ImportXcpcOptions {
+            target_id: Some("renamed".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(imp_legacy.contest_id.as_deref(), Some("renamed"));
+    let renamed_contest_toml = ws2.read_text("contests/renamed/contest.toml").unwrap();
+    assert!(renamed_contest_toml.contains("contests/renamed/assets/local.png"));
+    assert!(renamed_contest_toml.contains("assets/shared.png"));
+    let renamed_snap_toml = ws2
+        .read_text("contests/renamed/snapshot/template.toml")
+        .unwrap();
+    assert!(renamed_snap_toml.contains("contests/renamed/snapshot/assets/logo.png"));
+    assert!(renamed_snap_toml.contains("assets/shared.png"));
+}
+
+#[test]
+fn failed_xcpc_and_polygon_contest_imports_leave_zero_orphans_and_retry_cleanly() {
+    use xcpc_packages::{
+        ExportXcpcOptions, ImportXcpcOptions, export_xcpc_package, import_xcpc_package,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let src_ws = init_workspace(tmp.path().join("src")).unwrap();
+    seed_verifiable_problem(&src_ws, "tx-p1", false);
+    seed_verifiable_problem(&src_ws, "tx-p2", false);
+    src_ws
+        .compose_contest("tx-round", &["tx-p1".into(), "tx-p2".into()], None)
+        .unwrap();
+
+    let xcpc_zip = tmp.path().join("tx-round.xcpc.zip");
+    export_xcpc_package(
+        &src_ws,
+        &ExportTarget::Contest("tx-round".into()),
+        &ExportXcpcOptions {
+            output_path: xcpc_zip.clone(),
+        },
+    )
+    .unwrap();
+
+    // Target workspace already has contest `tx-round` (causing a conflict at contest commit).
+    let dst_ws = init_workspace(tmp.path().join("dst")).unwrap();
+    dst_ws.create_problem("blocker", "Blocker").unwrap();
+    dst_ws
+        .compose_contest("tx-round", &["blocker".into()], None)
+        .unwrap();
+
+    let err = import_xcpc_package(&dst_ws, &xcpc_zip, &ImportXcpcOptions::default()).unwrap_err();
+    assert_eq!(err.code(), "target_exists");
+    assert!(!dst_ws.root().join("problems/tx-p1").exists());
+    assert!(!dst_ws.root().join("problems/tx-p2").exists());
+
+    // Retrying with a free contest ID succeeds cleanly.
+    let ok = import_xcpc_package(
+        &dst_ws,
+        &xcpc_zip,
+        &ImportXcpcOptions {
+            target_id: Some("tx-round-2".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(ok.contest_id.as_deref(), Some("tx-round-2"));
+    assert!(dst_ws.load_problem("tx-p1").is_ok());
+    assert!(dst_ws.load_problem("tx-p2").is_ok());
+
+    // Polygon contest import whose contest ID collides must also leave zero orphan problems.
+    let poly_zip = tmp.path().join("poly-contest.zip");
+    let p_entries = build_synthetic_polygon_problem_entries("poly-tx-a");
+    let mut zip_entries: Vec<(String, Vec<u8>)> = vec![(
+        "contest.xml".to_owned(),
+        br#"<?xml version="1.0" encoding="utf-8"?>
+<contest url="https://polygon.codeforces.com/c/1">
+  <names><name language="english" value="Poly Round"/></names>
+  <problems>
+    <problem index="A" url="https://polygon.codeforces.com/p/demo/poly-tx-a"/>
+  </problems>
+</contest>"#
+            .to_vec(),
+    )];
+    for (k, v) in p_entries {
+        zip_entries.push((format!("problems/A/{k}"), v));
+    }
+    let refs: Vec<(&str, &[u8])> = zip_entries
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_slice()))
+        .collect();
+    create_zip(&poly_zip, &refs);
+
+    let poly_err = import_polygon(
+        &dst_ws,
+        &poly_zip,
+        &PolygonImportOptions {
+            target_id: Some("tx-round".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(poly_err.code(), "target_exists");
+    assert!(
+        !dst_ws.root().join("problems/poly-tx-a").exists(),
+        "failed polygon contest import must not leave orphan problems"
+    );
+
+    let poly_ok = import_polygon(
+        &dst_ws,
+        &poly_zip,
+        &PolygonImportOptions {
+            target_id: Some("poly-round-free".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(poly_ok.kind, PolygonImportKind::Contest);
+    assert_eq!(poly_ok.contest_id.as_deref(), Some("poly-round-free"));
+    assert!(dst_ws.load_problem("poly-tx-a").is_ok());
 }

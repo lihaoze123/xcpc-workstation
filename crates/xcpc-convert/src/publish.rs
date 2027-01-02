@@ -246,34 +246,103 @@ fn resolve_workspace_template_for(
     }
 }
 
-struct ResolvedContestBook {
-    book: Book,
-    active_plugin_id: Option<String>,
-    extra_font_key: Option<String>,
-    extra_font_dirs: Vec<PathBuf>,
-    snapshot_scope: Option<SnapshotScope>,
-    template_err: Option<crate::Diagnostic>,
+/// Result of resolving the effective statement/editorial template, extra font dirs,
+/// and frozen snapshot confinement scope for a contest or single-problem build.
+pub struct ResolvedStatementTemplate {
+    pub active_plugin_id: Option<String>,
+    pub extra_font_key: Option<String>,
+    pub extra_font_dirs: Vec<PathBuf>,
+    pub snapshot_scope: Option<SnapshotScope>,
+    pub template_err: Option<crate::Diagnostic>,
 }
 
-fn resolve_contest_book(
+#[allow(clippy::too_many_arguments)]
+fn configure_frozen_snapshot_scope(
     ws: &Workspace,
     engine: Option<&Engine>,
-    contest: &xcpc_storage::Contest,
-    problems: &[(ContestItem, xcpc_domain::Problem)],
-    kind: Kind,
-    language: Option<Language>,
+    snap_dir: PathBuf,
+    mut prefix_remaps: Vec<(String, String)>,
     template_override: Option<&str>,
-) -> Result<ResolvedContestBook, Error> {
-    let id = contest.id.as_str();
-    let template_override = template_override.map(str::trim).filter(|s| !s.is_empty());
-    let mut book = Book::contest(&contest.meta);
-    if let Some(language) = language {
-        book.language = language;
+    archived_meta: Option<&SnapshotTemplateMeta>,
+    archived_tpl_dir_virtual_prefix: &str,
+    book_template_name: &str,
+    book_template_import: Option<&str>,
+    book_template_options: &BTreeMap<String, TemplateOptionValue>,
+    active_plugin_id: Option<&str>,
+) -> SnapshotScope {
+    if template_override.is_none()
+        && let Some(meta) = archived_meta
+        && meta.plugin_id.is_none()
+        && meta.entry.is_some()
+        && check_id(&meta.template).is_ok()
+    {
+        prefix_remaps.push((
+            format!("/templates/{}/", meta.template),
+            format!("{archived_tpl_dir_virtual_prefix}/{}/", meta.template),
+        ));
     }
+    let mut scope = SnapshotScope::new(snap_dir, prefix_remaps);
+    if template_override.is_some() {
+        scope.allowed_plugin_id = active_plugin_id.map(str::to_owned);
+        if let Some(import) = book_template_import {
+            if let Some(rel) = import.strip_prefix('/')
+                && !rel.starts_with("xcpc/")
+                && !rel.starts_with("plugins/")
+            {
+                if let Ok(abs) = ws.resolve(rel) {
+                    scope.extra_allowed_paths.push(abs);
+                }
+                if check_id(book_template_name).is_ok()
+                    && let Ok(Some(dir_abs)) = ws.template_companion_dir(book_template_name)
+                {
+                    scope.extra_allowed_paths.push(dir_abs);
+                }
+            }
+            if let Some(eng) = engine {
+                collect_book_image_option_paths(
+                    ws,
+                    eng,
+                    import,
+                    book_template_options,
+                    &mut scope.extra_allowed_paths,
+                );
+            }
+        }
+    }
+    scope
+}
+
+/// Resolves the effective statement or editorial template, merges workspace + contest
+/// options (folding legacy contest options), and configures frozen `SnapshotScope`
+/// confinement (including `/templates/<name>/` remaps and `--template` override
+/// companion/image allowlists).
+///
+/// Shared by `xcpc-convert` contest builds and `xcpc-packages` OJ PDF exports so both
+/// fail with explicit `MISSING_TEMPLATE` / `PLUGIN_TEMPLATE_NOT_FOUND` diagnostics
+/// instead of silently falling back to `olymp-classic`.
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_statement_template(
+    ws: &Workspace,
+    engine: Option<&Engine>,
+    contest_id: Option<&str>,
+    contest_meta: Option<&xcpc_domain::ContestMeta>,
+    is_frozen_contest: bool,
+    kind: Kind,
+    template_override: Option<&str>,
+    frozen_prefix_remaps: Vec<(String, String)>,
+    book: &mut Book,
+) -> Result<ResolvedStatementTemplate, Error> {
+    let template_override = template_override.map(str::trim).filter(|s| !s.is_empty());
     let mut active_plugin_id: Option<String> = None;
     let mut extra_font_key: Option<String> = None;
     let mut extra_font_dirs: Vec<PathBuf> = Vec::new();
-    let template_err = if contest.meta.frozen && template_override.is_none() {
+    let mut archived_meta: Option<SnapshotTemplateMeta> = None;
+    let mut archived_tpl_virtual_prefix = String::new();
+
+    let template_err = if is_frozen_contest
+        && template_override.is_none()
+        && let Some(id) = contest_id
+    {
         let ed_snap = (kind == Kind::Editorial)
             .then(|| ws.load_snapshot_editorial_template(id))
             .flatten();
@@ -314,6 +383,8 @@ fn resolve_contest_book(
                     }
                 }
             }
+            archived_meta = ed_snap;
+            archived_tpl_virtual_prefix = format!("/contests/{id}/snapshot/editorial-template");
             None
         } else if has_ed_tpl {
             book.template_name = ed_snap
@@ -326,6 +397,8 @@ fn resolve_contest_book(
                 .unwrap_or_default();
             book.preamble = ws.load_snapshot_preamble(id);
             book.template_import = Some(format!("/{ed_tpl_rel}"));
+            archived_meta = ed_snap;
+            archived_tpl_virtual_prefix = format!("/contests/{id}/snapshot/editorial-template");
             None
         } else {
             let snap = ws.load_snapshot_template(id);
@@ -360,6 +433,8 @@ fn resolve_contest_book(
                         }
                     }
                 }
+                archived_meta = snap;
+                archived_tpl_virtual_prefix = format!("/contests/{id}/snapshot/template");
                 None
             } else if has_snap_tpl {
                 book.template_name = snap
@@ -370,6 +445,8 @@ fn resolve_contest_book(
                     snap.as_ref().map(|s| s.options.clone()).unwrap_or_default();
                 book.preamble = ws.load_snapshot_preamble(id);
                 book.template_import = Some(format!("/{snap_tpl_rel}"));
+                archived_meta = snap;
+                archived_tpl_virtual_prefix = format!("/contests/{id}/snapshot/template");
                 None
             } else {
                 book.template_import = None;
@@ -386,40 +463,40 @@ fn resolve_contest_book(
             }
         }
     } else if template_override.is_none()
+        && let Some(id) = contest_id
         && !(kind == Kind::Editorial
-            && (contest
-                .meta
-                .editorial_template
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
-                || ws.default_editorial_template().is_some()))
+            && (contest_meta.is_some_and(|m| {
+                m.editorial_template
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty())
+            }) || ws.default_editorial_template().is_some()))
         && ws.has_contest_template(id)
     {
         book.template_name = "local".into();
         book.template_import = Some(format!("/contests/{id}/template.typ"));
-        let mut opts = contest
-            .meta
-            .template_options
-            .get("local")
+        let mut opts = contest_meta
+            .and_then(|m| m.template_options.get("local"))
             .cloned()
             .unwrap_or_default();
-        fold_legacy_contest_options(&contest.meta, &mut opts);
+        if let Some(meta) = contest_meta {
+            book.show_metadata = meta.show_metadata;
+            fold_legacy_contest_options(meta, &mut opts);
+        }
         book.template_options = opts;
         book.preamble = ws.load_preamble();
         None
     } else {
-        let diag_file = if (kind == Kind::Editorial
-            && contest
-                .meta
-                .editorial_template
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty()))
-            || contest
-                .meta
-                .template
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
-        {
+        if let Some(meta) = contest_meta {
+            book.show_metadata = meta.show_metadata;
+        }
+        let diag_file = if let Some(id) = contest_id
+            && contest_meta.is_some_and(|m| {
+                (kind == Kind::Editorial
+                    && m.editorial_template
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty()))
+                    || m.template.as_deref().is_some_and(|s| !s.trim().is_empty())
+            }) {
             format!("contests/{id}/contest.toml")
         } else {
             "workspace.toml".into()
@@ -429,17 +506,68 @@ fn resolve_contest_book(
             engine,
             kind,
             template_override,
-            &mut book,
-            Some(&contest.meta),
+            book,
+            contest_meta,
             diag_file,
         );
         active_plugin_id = pid;
+        book.preamble = ws.load_preamble();
         err
     };
 
-    let snapshot_scope = if contest.meta.frozen {
+    let snapshot_scope = if is_frozen_contest && let Some(id) = contest_id {
         let snap_dir = ws.resolve(&format!("contests/{id}/snapshot"))?;
-        let prefix_remaps = problems
+        Some(configure_frozen_snapshot_scope(
+            ws,
+            engine,
+            snap_dir,
+            frozen_prefix_remaps,
+            template_override,
+            archived_meta.as_ref(),
+            &archived_tpl_virtual_prefix,
+            &book.template_name,
+            book.template_import.as_deref(),
+            &book.template_options,
+            active_plugin_id.as_deref(),
+        ))
+    } else {
+        None
+    };
+
+    Ok(ResolvedStatementTemplate {
+        active_plugin_id,
+        extra_font_key,
+        extra_font_dirs,
+        snapshot_scope,
+        template_err,
+    })
+}
+
+struct ResolvedContestBook {
+    book: Book,
+    active_plugin_id: Option<String>,
+    extra_font_key: Option<String>,
+    extra_font_dirs: Vec<PathBuf>,
+    snapshot_scope: Option<SnapshotScope>,
+    template_err: Option<crate::Diagnostic>,
+}
+
+fn resolve_contest_book(
+    ws: &Workspace,
+    engine: Option<&Engine>,
+    contest: &xcpc_storage::Contest,
+    problems: &[(ContestItem, xcpc_domain::Problem)],
+    kind: Kind,
+    language: Option<Language>,
+    template_override: Option<&str>,
+) -> Result<ResolvedContestBook, Error> {
+    let id = contest.id.as_str();
+    let mut book = Book::contest(&contest.meta);
+    if let Some(language) = language {
+        book.language = language;
+    }
+    let frozen_prefix_remaps = if contest.meta.frozen {
+        problems
             .iter()
             .map(|(item, problem)| {
                 (
@@ -447,31 +575,28 @@ fn resolve_contest_book(
                     format!("/contests/{id}/snapshot/{}/", item.label),
                 )
             })
-            .collect();
-        let mut scope = SnapshotScope::new(snap_dir, prefix_remaps);
-        if template_override.is_some() {
-            scope.allowed_plugin_id = active_plugin_id.clone();
-            if let Some(import) = book.template_import.as_deref()
-                && let Some(rel) = import.strip_prefix('/')
-                && !rel.starts_with("xcpc/")
-                && !rel.starts_with("plugins/")
-                && let Ok(abs) = ws.resolve(rel)
-            {
-                scope.extra_allowed_paths.push(abs);
-            }
-        }
-        Some(scope)
+            .collect()
     } else {
-        None
+        Vec::new()
     };
-
+    let resolved = resolve_statement_template(
+        ws,
+        engine,
+        Some(id),
+        Some(&contest.meta),
+        contest.meta.frozen,
+        kind,
+        template_override,
+        frozen_prefix_remaps,
+        &mut book,
+    )?;
     Ok(ResolvedContestBook {
         book,
-        active_plugin_id,
-        extra_font_key,
-        extra_font_dirs,
-        snapshot_scope,
-        template_err,
+        active_plugin_id: resolved.active_plugin_id,
+        extra_font_key: resolved.extra_font_key,
+        extra_font_dirs: resolved.extra_font_dirs,
+        snapshot_scope: resolved.snapshot_scope,
+        template_err: resolved.template_err,
     })
 }
 
@@ -2083,14 +2208,16 @@ pub fn prepare_freeze_contest_with_stage(
         };
     fold_legacy_contest_options(&contest.meta, &mut merged_opts);
 
-    // Archive any `image`-typed book options into `snapshot/assets/` and rewrite paths.
+    // Archive any `image`-typed book options into `snapshot/assets/` and rewrite paths
+    // to contest-relative `snapshot/assets/<filename>` so frozen snapshots stay portable
+    // when imported under a new contest ID.
     let empty_reserved = BTreeMap::new();
     let snapshot_assets = archive_book_image_assets(
         ws,
         engine,
         &tpl_import_path,
         &mut merged_opts,
-        &format!("contests/{contest_id}/snapshot/assets"),
+        "snapshot/assets",
         "",
         &empty_reserved,
     );
@@ -2171,7 +2298,7 @@ pub fn prepare_freeze_contest_with_stage(
             engine,
             &ed_import_path,
             &mut ed_opts,
-            &format!("contests/{contest_id}/snapshot/assets"),
+            "snapshot/assets",
             "ed-",
             &archive.assets,
         );
@@ -2960,6 +3087,7 @@ pub fn document_trd_with_engine(
     let mut active_plugin_id: Option<String> = None;
     let mut extra_font_key: Option<String> = None;
     let mut extra_font_dirs: Vec<PathBuf> = Vec::new();
+    let mut trd_archived_meta: Option<SnapshotTemplateMeta> = None;
     if trd.meta.frozen && template_override.is_none() {
         let snap = ws.load_trd_snapshot_template(trd_id);
         let snap_bundle_entry =
@@ -2992,6 +3120,7 @@ pub fn document_trd_with_engine(
                     }
                 }
             }
+            trd_archived_meta = snap;
         } else if has_snap_tpl {
             book.template_name = snap
                 .as_ref()
@@ -3000,6 +3129,7 @@ pub fn document_trd_with_engine(
             book.template_options = snap.as_ref().map(|s| s.options.clone()).unwrap_or_default();
             book.preamble = ws.load_trd_snapshot_preamble(trd_id);
             book.template_import = Some(format!("/{snap_tpl_rel}"));
+            trd_archived_meta = snap;
         } else {
             let name = book.template_name.clone();
             if is_builtin_trd_preset(&name) {
@@ -3099,18 +3229,19 @@ pub fn document_trd_with_engine(
                 }
             }
         }
-        let mut scope = SnapshotScope::new(snap_dir, prefix_remaps);
-        if template_override.is_some() {
-            scope.allowed_plugin_id = doc.active_plugin_id.clone();
-            if let Some(import) = book.template_import.as_deref()
-                && let Some(rel) = import.strip_prefix('/')
-                && !rel.starts_with("xcpc/")
-                && !rel.starts_with("plugins/")
-                && let Ok(abs) = ws.resolve(rel)
-            {
-                scope.extra_allowed_paths.push(abs);
-            }
-        }
+        let scope = configure_frozen_snapshot_scope(
+            ws,
+            engine,
+            snap_dir,
+            prefix_remaps,
+            template_override,
+            trd_archived_meta.as_ref(),
+            &format!("/trds/{trd_id}/snapshot/template"),
+            &book.template_name,
+            book.template_import.as_deref(),
+            &book.template_options,
+            doc.active_plugin_id.as_deref(),
+        );
         doc.snapshot_scope = Some(scope);
     }
     if let Some(d) = missing_tpl_diag {
