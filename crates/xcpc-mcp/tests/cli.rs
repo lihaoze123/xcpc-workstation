@@ -4067,3 +4067,100 @@ accent = "gold"
             .unwrap();
     assert_eq!(after_delete_ctx, after_edit_ctx);
 }
+
+#[test]
+fn cli_export_xcpc_respects_source_date_epoch_and_emits_provenance() {
+    let ws_dir = setup_workspace();
+    let out_dir = tempfile::tempdir().unwrap();
+
+    let run_with_epoch = |out_name: &str, epoch: Option<&str>| -> (Output, std::path::PathBuf) {
+        let zip_path = out_dir.path().join(out_name);
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_xcpc"));
+        cmd.arg("-w")
+            .arg(ws_dir.path())
+            .args([
+                "export",
+                "xcpc",
+                "problem",
+                "p1",
+                "--out",
+                zip_path.to_str().unwrap(),
+                "--json",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        match epoch {
+            Some(v) => {
+                cmd.env("SOURCE_DATE_EPOCH", v);
+            }
+            None => {
+                cmd.env_remove("SOURCE_DATE_EPOCH");
+            }
+        }
+        let out = cmd.output().expect("run xcpc export xcpc");
+        (out, zip_path)
+    };
+
+    // 1. Unset SOURCE_DATE_EPOCH -> omits exported_at and emits sha256/content_sha256/exporter_version.
+    let (o1, z1) = run_with_epoch("p1-unset.zip", None);
+    assert!(
+        o1.status.success(),
+        "export xcpc unset failed: {}",
+        String::from_utf8_lossy(&o1.stderr)
+    );
+    let j1 = parse_json_stdout(&o1);
+    assert_eq!(j1["ok"], true);
+    assert!(
+        j1["artifacts"][0]["sha256"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64)
+    );
+    assert!(
+        j1["artifacts"][0]["content_sha256"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64)
+    );
+    assert!(j1["exporter_version"].as_str().is_some());
+
+    let read_manifest = |path: &Path| -> String {
+        let f = fs::File::open(path).unwrap();
+        let mut zip = zip::ZipArchive::new(f).unwrap();
+        let mut entry = zip.by_name("xcpc-package.toml").unwrap();
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut entry, &mut s).unwrap();
+        s
+    };
+    let m1 = read_manifest(&z1);
+    assert!(!m1.contains("exported_at"));
+    let content_hash_line = m1
+        .lines()
+        .find(|l| l.starts_with("content_sha256 = "))
+        .expect("content_sha256 line in manifest")
+        .to_owned();
+
+    // 2. SOURCE_DATE_EPOCH=1700000000 -> sets exported_at = 2023-11-14T22:13:20Z.
+    let (o2, z2) = run_with_epoch("p1-epoch.zip", Some("1700000000"));
+    assert!(
+        o2.status.success(),
+        "export xcpc epoch failed: {}",
+        String::from_utf8_lossy(&o2.stderr)
+    );
+    let m2 = read_manifest(&z2);
+    assert!(
+        m2.contains("exported_at = \"2023-11-14T22:13:20Z\""),
+        "unexpected manifest:\n{m2}"
+    );
+    assert!(m2.contains(&content_hash_line));
+
+    // 3. Invalid SOURCE_DATE_EPOCH -> returns an explicit invalid_format error.
+    let (o3, _z3) = run_with_epoch("p1-invalid.zip", Some("invalid"));
+    assert!(
+        !o3.status.success(),
+        "expected invalid SOURCE_DATE_EPOCH to fail, got stdout: {}",
+        String::from_utf8_lossy(&o3.stdout)
+    );
+    let j3 = parse_json_stdout(&o3);
+    assert_eq!(j3["ok"], false);
+    assert_eq!(j3["error"]["code"], "invalid_format");
+}

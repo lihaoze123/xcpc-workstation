@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use xcpc_domain::Language;
-use xcpc_engine::PluginMount;
+use xcpc_engine::{FontOptions, PluginMount};
 
 /// Structured non-fatal warning emitted during import or export.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +155,10 @@ pub struct ExportOjOptions {
     /// depending on `xcpc-plugin`.
     #[serde(skip)]
     pub plugin_mounts: Vec<PluginMount>,
+    /// Optional font discovery options supplied by callers (e.g. CLI `--system-fonts`,
+    /// MCP/agent engine, or desktop app). Falls back to `FontOptions::from_env()` when `None`.
+    #[serde(skip)]
+    pub font_options: Option<FontOptions>,
 }
 
 /// One exported ZIP artifact.
@@ -167,6 +171,12 @@ pub struct ExportedArtifact {
     pub sample_count: usize,
     pub secret_count: usize,
     pub size_bytes: u64,
+    pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<bool>,
+    pub exporter_version: String,
     pub verified: bool,
     pub forced: bool,
 }
@@ -175,6 +185,9 @@ pub struct ExportedArtifact {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportOjResult {
     pub format: OjFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<bool>,
+    pub exporter_version: String,
     pub artifacts: Vec<ExportedArtifact>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<PackageWarning>,
@@ -199,6 +212,18 @@ pub struct BatchExportItemResult {
     pub zip_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exporter_version: Option<String>,
     #[serde(default)]
     pub sample_count: usize,
     #[serde(default)]
@@ -214,6 +239,7 @@ pub struct BatchExportItemResult {
 }
 
 /// Streaming progress event emitted by [`crate::export_oj_packages_batch`].
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BatchExportEvent {
@@ -282,8 +308,15 @@ pub struct XcpcPackageManifest {
     pub kind: XcpcPackageKind,
     pub id: String,
     pub title: String,
-    pub exported_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exported_at: Option<String>,
     pub exporter_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_commit: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
 }
@@ -305,11 +338,20 @@ pub struct ExportXcpcArtifact {
     pub files_count: usize,
     pub problems_count: usize,
     pub size_bytes: u64,
+    pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_commit: Option<String>,
+    pub exporter_version: String,
 }
 
 /// Result returned by [`crate::export_xcpc_package`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportXcpcResult {
+    pub exporter_version: String,
     pub artifacts: Vec<ExportXcpcArtifact>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<PackageWarning>,

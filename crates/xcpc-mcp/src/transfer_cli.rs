@@ -278,6 +278,7 @@ pub(crate) fn run_export(cli: &Cli, args: &ExportArgs) -> Result<ExitCode, Fatal
                     oj_format,
                     args.out.as_deref(),
                     args.force,
+                    Some(fonts(cli)),
                 )?;
                 if cli.json {
                     let mut value = serde_json::to_value(&res).expect("serializable");
@@ -299,6 +300,7 @@ pub(crate) fn run_export(cli: &Cli, args: &ExportArgs) -> Result<ExitCode, Fatal
                     oj_format,
                     args.out.as_deref(),
                     args.force,
+                    Some(fonts(cli)),
                 )?;
                 if cli.json {
                     println!(

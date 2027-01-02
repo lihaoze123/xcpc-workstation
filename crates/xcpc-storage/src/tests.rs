@@ -4332,3 +4332,143 @@ fn workspace_index_symlink_confinement_on_scan_and_lazy_hydration() {
     });
     assert!(hits.is_empty());
 }
+
+#[test]
+fn fork_and_detach_rewrite_root_relative_template_imports_in_entry_and_companions() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    let mut files = BTreeMap::new();
+    files.insert(
+        "helper.typ".to_owned(),
+        b"#import \"/templates/root-pack/sub.typ\": marker\n#let banner = marker\n".to_vec(),
+    );
+    files.insert("sub.typ".to_owned(), b"#let marker = \"v1\"\n".to_vec());
+    files.insert(
+        "raw.txt".to_owned(),
+        b"keep /templates/root-pack/sub.typ untouched in non-typ files".to_vec(),
+    );
+    let entry = b"#import \"/templates/root-pack/helper.typ\": banner\n// \"/templates/root-pack/comment.typ\"\n";
+    ws.eject_template_bundle("root-pack", entry, &files)
+        .unwrap();
+
+    // 1. Fork bundle and verify entry + companion `.typ` are rewritten while comments & non-`.typ` stay intact.
+    ws.fork_template_bundle("root-pack", "forked-pack").unwrap();
+    let forked_entry = ws.read_text("templates/forked-pack.typ").unwrap();
+    assert!(forked_entry.contains("\"/templates/forked-pack/helper.typ\""));
+    assert!(forked_entry.contains("// \"/templates/root-pack/comment.typ\""));
+    let forked_helper = ws.read_text("templates/forked-pack/helper.typ").unwrap();
+    assert!(forked_helper.contains("\"/templates/forked-pack/sub.typ\""));
+    assert!(!forked_helper.contains("/templates/root-pack/"));
+    let forked_raw = ws.read_text("templates/forked-pack/raw.txt").unwrap();
+    assert!(forked_raw.contains("/templates/root-pack/sub.typ"));
+
+    // 2. Detach into a contest and verify entry + companion `.typ` point to `/contests/<id>/template/`.
+    ws.create_problem("p1", "P1").unwrap();
+    ws.compose_contest("round-detach", &["p1".into()], None)
+        .unwrap();
+    let mut meta = ws.load_contest("round-detach").unwrap().meta;
+    meta.template = Some("root-pack".into());
+    ws.save_contest_meta("round-detach", &meta).unwrap();
+
+    ws.detach_contest_template("round-detach").unwrap();
+    let detached_entry = ws.read_text("contests/round-detach/template.typ").unwrap();
+    assert!(
+        detached_entry.contains("\"template/helper.typ\""),
+        "unexpected detached entry:\n{detached_entry}"
+    );
+    assert!(!detached_entry.contains("\"/templates/root-pack/helper.typ\""));
+    let detached_helper = ws
+        .read_text("contests/round-detach/template/helper.typ")
+        .unwrap();
+    assert!(
+        detached_helper.contains("\"sub.typ\""),
+        "unexpected detached helper:\n{detached_helper}"
+    );
+    assert!(!detached_helper.contains("/templates/root-pack/"));
+}
+
+#[test]
+fn commit_staged_import_rolls_back_on_conflict_and_serializes_concurrent_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    // Seed an existing contest that will cause a conflict on the second entity.
+    ws.create_problem("existing-p", "Existing").unwrap();
+    ws.compose_contest("taken-contest", &["existing-p".into()], None)
+        .unwrap();
+
+    let entities = vec![
+        StagedImportEntity {
+            kind: ImportEntityKind::Problem,
+            id: "orphan-prob".to_owned(),
+            files: BTreeMap::from([
+                ("problem.toml".to_owned(), b"title = \"Orphan\"\n".to_vec()),
+                ("statement.md".to_owned(), b"Body\n".to_vec()),
+            ]),
+        },
+        StagedImportEntity {
+            kind: ImportEntityKind::Contest,
+            id: "taken-contest".to_owned(),
+            files: BTreeMap::from([("contest.toml".to_owned(), b"name = \"Taken\"\n".to_vec())]),
+        },
+    ];
+
+    let err = ws.commit_staged_import(&entities).unwrap_err();
+    assert_eq!(err.code(), "target_exists");
+    assert!(
+        !ws.root().join("problems/orphan-prob").exists(),
+        "failed commit must not leave orphan problem directory"
+    );
+    let tmp_dir = ws.root().join(WORKSPACE_TMP_DIR);
+    if tmp_dir.exists() {
+        assert_eq!(
+            fs::read_dir(&tmp_dir).unwrap().count(),
+            0,
+            "staging tmp dir must be cleaned up"
+        );
+    }
+
+    // Concurrent commits targeting the same problem ID serialize via lock_scope("import"):
+    // exactly one succeeds and the other receives target_exists.
+    let ws1 = Workspace::open(dir.path(), false).unwrap();
+    let ws2 = Workspace::open(dir.path(), false).unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let b1 = barrier.clone();
+    let b2 = barrier.clone();
+
+    let make_entity = || {
+        vec![StagedImportEntity {
+            kind: ImportEntityKind::Problem,
+            id: "race-prob".to_owned(),
+            files: BTreeMap::from([
+                ("problem.toml".to_owned(), b"title = \"Race\"\n".to_vec()),
+                ("statement.md".to_owned(), b"Race body\n".to_vec()),
+            ]),
+        }]
+    };
+
+    let t1 = std::thread::spawn(move || {
+        b1.wait();
+        ws1.commit_staged_import(&make_entity())
+    });
+    let t2 = std::thread::spawn(move || {
+        b2.wait();
+        ws2.commit_staged_import(&make_entity())
+    });
+
+    let r1 = t1.join().unwrap();
+    let r2 = t2.join().unwrap();
+    let ok_count = usize::from(r1.is_ok()) + usize::from(r2.is_ok());
+    let err_codes: Vec<&str> = [r1.err(), r2.err()]
+        .into_iter()
+        .flatten()
+        .map(|e| e.code())
+        .collect();
+    assert_eq!(ok_count, 1, "exactly one concurrent import should win");
+    assert_eq!(err_codes, vec!["target_exists"]);
+    assert!(ws.root().join("problems/race-prob/problem.toml").is_file());
+    if tmp_dir.exists() {
+        assert_eq!(fs::read_dir(&tmp_dir).unwrap().count(), 0);
+    }
+}

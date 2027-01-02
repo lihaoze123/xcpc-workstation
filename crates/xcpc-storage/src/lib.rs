@@ -124,6 +124,43 @@ pub const PRACTICE_GROUPS_REL_PATH: &str = "training/practice-groups.json";
 /// Covered by `.gitignore` and ignored by the workspace file watcher.
 pub const WORKSPACE_LOCKS_DIR: &str = ".xcpc/cache/locks";
 
+/// Workspace-relative directory storing temporary staging trees (`.xcpc/cache/tmp/`).
+/// Covered by `.gitignore` and ignored by the workspace file watcher.
+pub const WORKSPACE_TMP_DIR: &str = ".xcpc/cache/tmp";
+
+/// Target entity kind for [`Workspace::commit_staged_import`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ImportEntityKind {
+    Problem,
+    Contest,
+}
+
+impl ImportEntityKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ImportEntityKind::Problem => "problem",
+            ImportEntityKind::Contest => "contest",
+        }
+    }
+
+    pub fn dir_prefix(self) -> &'static str {
+        match self {
+            ImportEntityKind::Problem => "problems",
+            ImportEntityKind::Contest => "contests",
+        }
+    }
+}
+
+/// One entity directory (`problems/<id>` or `contests/<id>`) staged in memory for
+/// transactional commit via [`Workspace::commit_staged_import`].
+#[derive(Debug, Clone)]
+pub struct StagedImportEntity {
+    pub kind: ImportEntityKind,
+    pub id: String,
+    /// Relative paths inside `problems/<id>/` or `contests/<id>/` mapped to file bytes.
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
 /// RAII guard holding an exclusive OS advisory lock on a file under `.xcpc/cache/locks/`.
 ///
 /// The lock file is intentionally left in place when unlocked to avoid inode-unlink races
@@ -330,6 +367,8 @@ pub enum Error {
     },
     #[error("cannot freeze TRD {id:?}: {}", issues.join("; "))]
     TrdFreezeBlocked { id: String, issues: Vec<String> },
+    #[error("{kind} {id:?} already exists in workspace")]
+    TargetExists { kind: &'static str, id: String },
 }
 
 impl From<xcpc_domain::InvalidGroupName> for Error {
@@ -366,6 +405,7 @@ impl Error {
             Error::DependencyCycle { .. } => "dependency_cycle",
             Error::MissingInclude { .. } => "missing_include",
             Error::TrdFreezeBlocked { .. } => "trd_freeze_blocked",
+            Error::TargetExists { .. } => "target_exists",
         }
     }
 
@@ -448,6 +488,14 @@ impl Error {
             }
             Error::TrdFreezeBlocked { id, issues } => {
                 format!("模板册「{id}」无法定稿：{}。", issues.join("；"))
+            }
+            Error::TargetExists { kind, id } => {
+                let label = if *kind == "contest" {
+                    "比赛"
+                } else {
+                    "题目"
+                };
+                format!("{label}「{id}」已存在。请指定其他目标 ID 后重试。")
             }
         }
     }
@@ -1800,12 +1848,17 @@ impl Workspace {
             return Err(Error::NotFound(format!("template {source_name:?}")));
         }
         let bundle = self.read_workspace_template_bundle(source_name)?;
-        let entry_bytes = if bundle.is_multi_file() {
-            rewrite_template_bundle_prefix(&bundle.entry_bytes, source_name, new_name)
-        } else {
-            bundle.entry_bytes
-        };
-        self.eject_template_bundle(new_name, &entry_bytes, &bundle.companion_files)
+        let entry_bytes = rewrite_template_bundle_entry(
+            &bundle.entry_bytes,
+            source_name,
+            new_name,
+            &format!("/templates/{new_name}/"),
+        );
+        let companion_files =
+            rewrite_template_bundle_companions(&bundle.companion_files, source_name, |_| {
+                format!("/templates/{new_name}/")
+            });
+        self.eject_template_bundle(new_name, &entry_bytes, &companion_files)
     }
 
     /// Writes an ejected plugin template into `templates/<target_name>.typ` and, when
@@ -1905,18 +1958,14 @@ impl Workspace {
                 Error::NotFound(_) => Error::NotFound(format!("template {tpl_name:?}")),
                 other => other,
             })?;
-        let entry_bytes = if bundle.is_multi_file() {
-            rewrite_template_bundle_prefix(&bundle.entry_bytes, &tpl_name, "template")
-        } else {
-            bundle.entry_bytes
-        };
+        let entry_bytes =
+            rewrite_template_bundle_entry(&bundle.entry_bytes, &tpl_name, "template", "template/");
+        let companion_files =
+            rewrite_template_bundle_companions(&bundle.companion_files, &tpl_name, |sub_rel| {
+                "../".repeat(sub_rel.matches('/').count())
+            });
         let parent_rel = format!("contests/{contest_id}");
-        self.write_template_bundle_at(
-            &parent_rel,
-            "template",
-            &entry_bytes,
-            &bundle.companion_files,
-        )?;
+        self.write_template_bundle_at(&parent_rel, "template", &entry_bytes, &companion_files)?;
         self.copy_contest_options_to_local(contest_id, &tpl_name)?;
         Ok(rel)
     }
@@ -2188,16 +2237,21 @@ impl Workspace {
         Ok(rel)
     }
 
-    /// Reads archived template metadata from `contests/<id>/snapshot/template.toml` if present.
+    /// Reads archived template metadata from `contests/<id>/snapshot/template.toml` if present,
+    /// normalizing contest-relative `snapshot/assets/` option values to workspace-relative
+    /// `contests/<id>/snapshot/assets/` paths while preserving existing workspace-relative paths.
     pub fn load_snapshot_template(&self, contest_id: &str) -> Option<SnapshotTemplateMeta> {
         check_id(contest_id).ok()?;
         let rel = format!("contests/{contest_id}/snapshot/template.toml");
         let raw = self.read_text(&rel).ok()?;
-        toml::from_str(&raw).ok()
+        let meta: SnapshotTemplateMeta = toml::from_str(&raw).ok()?;
+        Some(normalize_contest_snapshot_template_meta(contest_id, meta))
     }
 
     /// Reads archived editorial template metadata from
-    /// `contests/<id>/snapshot/editorial-template.toml` if present.
+    /// `contests/<id>/snapshot/editorial-template.toml` if present, normalizing contest-relative
+    /// `snapshot/assets/` option values to workspace-relative `contests/<id>/snapshot/assets/`
+    /// paths while preserving existing workspace-relative paths.
     pub fn load_snapshot_editorial_template(
         &self,
         contest_id: &str,
@@ -2205,7 +2259,177 @@ impl Workspace {
         check_id(contest_id).ok()?;
         let rel = format!("contests/{contest_id}/snapshot/editorial-template.toml");
         let raw = self.read_text(&rel).ok()?;
-        toml::from_str(&raw).ok()
+        let meta: SnapshotTemplateMeta = toml::from_str(&raw).ok()?;
+        Some(normalize_contest_snapshot_template_meta(contest_id, meta))
+    }
+
+    /// Transactionally commits staged problem and contest entity directories into the workspace.
+    ///
+    /// Acquires `lock_scope("import")`, validates path confinement, writability, and non-existence
+    /// of every target directory under the lock, stages all files into a unique temporary
+    /// directory under `.xcpc/cache/tmp/`, promotes `problems/<slug>` directories before
+    /// `contests/<id>` via `fs::rename`, rolls back all promoted directories on any failure,
+    /// cleans up the staging directory via an RAII guard, and records promoted files in
+    /// [`SelfWriteTracker`].
+    pub fn commit_staged_import(&self, entities: &[StagedImportEntity]) -> Result<()> {
+        if self.read_only {
+            return Err(Error::ReadOnly);
+        }
+        if entities.is_empty() {
+            return Ok(());
+        }
+
+        let _lock = self.lock_scope("import")?;
+
+        struct ValidatedEntity<'a> {
+            entity: &'a StagedImportEntity,
+            dir_rel: String,
+            target_abs: PathBuf,
+        }
+
+        let mut seen = HashSet::with_capacity(entities.len());
+        let mut validated = Vec::with_capacity(entities.len());
+
+        for entity in entities {
+            check_id(&entity.id)?;
+            if !seen.insert((entity.kind, entity.id.as_str())) {
+                return Err(Error::Invalid {
+                    path: format!("{}/{}", entity.kind.dir_prefix(), entity.id),
+                    message: format!(
+                        "duplicate {} target {:?} in staged import",
+                        entity.kind.as_str(),
+                        entity.id
+                    ),
+                });
+            }
+
+            let dir_rel = format!("{}/{}", entity.kind.dir_prefix(), entity.id);
+            self.check_writable(&format!("{dir_rel}/_probe"))?;
+
+            let raw_target = self.root.join(&dir_rel);
+            if let Ok(meta) = fs::symlink_metadata(&raw_target) {
+                if is_symlink_or_reparse_point(&meta) {
+                    return Err(Error::PathEscape(dir_rel));
+                }
+                return Err(Error::TargetExists {
+                    kind: entity.kind.as_str(),
+                    id: entity.id.clone(),
+                });
+            }
+
+            let target_abs = self.resolve(&dir_rel)?;
+            if target_abs.exists() {
+                return Err(Error::TargetExists {
+                    kind: entity.kind.as_str(),
+                    id: entity.id.clone(),
+                });
+            }
+
+            for file_rel in entity.files.keys() {
+                crate::edit::validate_bundle_rel_path(file_rel)?;
+                let full_rel = format!("{dir_rel}/{file_rel}");
+                self.resolve(&full_rel)?;
+            }
+
+            validated.push(ValidatedEntity {
+                entity,
+                dir_rel,
+                target_abs,
+            });
+        }
+
+        // Order: promote `problems/<slug>` directories before `contests/<id>`.
+        validated.sort_by_key(|v| match v.entity.kind {
+            ImportEntityKind::Problem => 0u8,
+            ImportEntityKind::Contest => 1u8,
+        });
+
+        let tmp_root = self.resolve(WORKSPACE_TMP_DIR)?;
+        fs::create_dir_all(&tmp_root).map_err(|e| io(WORKSPACE_TMP_DIR, e))?;
+        self.resolve(WORKSPACE_TMP_DIR)?;
+
+        static IMPORT_STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
+        let stage_name = format!(
+            "import-{}-{}",
+            std::process::id(),
+            IMPORT_STAGE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
+        let stage_root = tmp_root.join(&stage_name);
+
+        struct StagingDirGuard(PathBuf);
+        impl Drop for StagingDirGuard {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _guard = StagingDirGuard(stage_root.clone());
+
+        fs::create_dir_all(&stage_root)
+            .map_err(|e| io(format!("{WORKSPACE_TMP_DIR}/{stage_name}"), e))?;
+
+        let mut staged_dirs = Vec::with_capacity(validated.len());
+        for (idx, item) in validated.iter().enumerate() {
+            let staged_entity_dir = stage_root.join(format!(
+                "{idx}-{}-{}",
+                item.entity.kind.as_str(),
+                item.entity.id
+            ));
+            fs::create_dir_all(&staged_entity_dir).map_err(|e| io(&item.dir_rel, e))?;
+            for (file_rel, bytes) in &item.entity.files {
+                let dest = staged_entity_dir.join(file_rel);
+                if let Some(parent) = dest.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| io(format!("{}/{file_rel}", item.dir_rel), e))?;
+                }
+                let mut f = fs::File::create(&dest)
+                    .map_err(|e| io(format!("{}/{file_rel}", item.dir_rel), e))?;
+                f.write_all(bytes)
+                    .map_err(|e| io(format!("{}/{file_rel}", item.dir_rel), e))?;
+                f.sync_all()
+                    .map_err(|e| io(format!("{}/{file_rel}", item.dir_rel), e))?;
+            }
+            staged_dirs.push(staged_entity_dir);
+        }
+
+        let mut promoted_dirs: Vec<PathBuf> = Vec::with_capacity(validated.len());
+        let mut promoted_files: Vec<(String, String)> = Vec::new();
+
+        for (item, staged_entity_dir) in validated.iter().zip(staged_dirs.iter()) {
+            let promote_res: Result<()> = (|| {
+                let parent_rel = item.entity.kind.dir_prefix();
+                let parent_abs = self.resolve(parent_rel)?;
+                if !parent_abs.exists() {
+                    fs::create_dir_all(&parent_abs).map_err(|e| io(parent_rel, e))?;
+                    self.resolve(parent_rel)?;
+                }
+                fs::rename(staged_entity_dir, &item.target_abs)
+                    .map_err(|e| io(&item.dir_rel, e))?;
+                Ok(())
+            })();
+
+            if let Err(err) = promote_res {
+                for promoted in promoted_dirs.iter().rev() {
+                    let _ = fs::remove_dir_all(promoted);
+                }
+                return Err(err);
+            }
+
+            promoted_dirs.push(item.target_abs.clone());
+            if self.self_writes.is_some() {
+                for (file_rel, bytes) in &item.entity.files {
+                    let ws_rel = format!("{}/{file_rel}", item.dir_rel);
+                    promoted_files.push((ws_rel, content_hash(bytes)));
+                }
+            }
+        }
+
+        if let Some(tracker) = &self.self_writes {
+            for (ws_rel, hash) in &promoted_files {
+                tracker.record(ws_rel, hash);
+            }
+        }
+
+        Ok(())
     }
 
     /// Reads archived preamble from `contests/<id>/snapshot/preamble.typ` if present and non-empty.
@@ -3143,11 +3367,82 @@ fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
     }
 }
 
-/// Rewrites relative `<old_prefix>/` and `./<old_prefix>/` path prefixes inside Typst
-/// double-quoted string literals to `<new_prefix>/` (skipping `//` line comments, nested
-/// `/* ... */` block comments, and backtick raw spans).
-fn rewrite_template_bundle_prefix(bytes: &[u8], old_prefix: &str, new_prefix: &str) -> Vec<u8> {
-    if old_prefix.is_empty() || old_prefix == new_prefix {
+fn normalize_contest_snapshot_template_meta(
+    contest_id: &str,
+    mut meta: SnapshotTemplateMeta,
+) -> SnapshotTemplateMeta {
+    for val in meta.options.values_mut() {
+        if let TemplateOptionValue::String(s) = val {
+            let trimmed = s.trim();
+            if trimmed.starts_with("snapshot/assets/") {
+                *s = format!("contests/{contest_id}/{trimmed}");
+            }
+        }
+    }
+    meta
+}
+
+fn is_typst_file(rel: &str) -> bool {
+    Path::new(rel)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("typ"))
+}
+
+fn rewrite_template_bundle_entry(
+    bytes: &[u8],
+    old_prefix: &str,
+    new_rel_prefix: &str,
+    new_root_prefix: &str,
+) -> Vec<u8> {
+    rewrite_template_bundle_prefix_inner(
+        bytes,
+        old_prefix,
+        Some(new_rel_prefix),
+        Some(new_root_prefix),
+    )
+}
+
+fn rewrite_template_bundle_companions<F>(
+    companion_files: &BTreeMap<String, Vec<u8>>,
+    old_prefix: &str,
+    mut new_root_prefix_for: F,
+) -> BTreeMap<String, Vec<u8>>
+where
+    F: FnMut(&str) -> String,
+{
+    companion_files
+        .iter()
+        .map(|(sub_rel, bytes)| {
+            if is_typst_file(sub_rel) {
+                let replacement = new_root_prefix_for(sub_rel);
+                let rewritten = rewrite_template_bundle_prefix_inner(
+                    bytes,
+                    old_prefix,
+                    None,
+                    Some(&replacement),
+                );
+                (sub_rel.clone(), rewritten)
+            } else {
+                (sub_rel.clone(), bytes.clone())
+            }
+        })
+        .collect()
+}
+
+fn rewrite_template_bundle_prefix_inner(
+    bytes: &[u8],
+    old_prefix: &str,
+    new_rel_prefix: Option<&str>,
+    new_root_prefix: Option<&str>,
+) -> Vec<u8> {
+    if old_prefix.is_empty() {
+        return bytes.to_vec();
+    }
+    let old_root = format!("/templates/{old_prefix}/");
+    let rel_changed = new_rel_prefix.is_some_and(|p| p != old_prefix);
+    let root_changed = new_root_prefix.is_some_and(|p| p != old_root);
+    if !rel_changed && !root_changed {
         return bytes.to_vec();
     }
     let Ok(src) = std::str::from_utf8(bytes) else {
@@ -3228,13 +3523,22 @@ fn rewrite_template_bundle_prefix(bytes: &[u8], old_prefix: &str, new_prefix: &s
                 }
             }
             let inner = &src[content_start..i];
-            if let Some(rest) = inner.strip_prefix(&old_slash) {
-                out.push_str(new_prefix);
+            if let Some(root_repl) = new_root_prefix
+                && let Some(rest) = inner.strip_prefix(&old_root)
+            {
+                out.push_str(root_repl);
+                out.push_str(rest);
+            } else if let Some(rel_repl) = new_rel_prefix
+                && let Some(rest) = inner.strip_prefix(&old_slash)
+            {
+                out.push_str(rel_repl);
                 out.push('/');
                 out.push_str(rest);
-            } else if let Some(rest) = inner.strip_prefix(&old_dot_slash) {
+            } else if let Some(rel_repl) = new_rel_prefix
+                && let Some(rest) = inner.strip_prefix(&old_dot_slash)
+            {
                 out.push_str("./");
-                out.push_str(new_prefix);
+                out.push_str(rel_repl);
                 out.push('/');
                 out.push_str(rest);
             } else {

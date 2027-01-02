@@ -423,12 +423,21 @@ impl State {
                 packages_dir.join(format!("{cid}-{fmt_str}"))
             }
         };
+        let font_options = self
+            .render
+            .compiler
+            .lock()
+            .unwrap()
+            .engine
+            .font_options()
+            .clone();
         let opts = xcpc_packages::ExportOjOptions {
             format: fmt,
             output_path: output_path.clone(),
             force: false,
             language: None,
             plugin_mounts: self.list_plugin_template_mounts(),
+            font_options: Some(font_options),
         };
         match xcpc_packages::export_oj_package(&ws, export_target, &opts) {
             Ok(res) => {
@@ -504,6 +513,14 @@ impl State {
         let title = req.title;
         let output_path_req = req.output_path.filter(|s| !s.trim().is_empty());
         let plugin_mounts = self.list_plugin_template_mounts();
+        let font_options = self
+            .render
+            .compiler
+            .lock()
+            .unwrap()
+            .engine
+            .font_options()
+            .clone();
 
         let spawned = std::thread::Builder::new()
             .name("xcpc-batch-export".into())
@@ -515,6 +532,7 @@ impl State {
                     language,
                     output_path_req,
                     plugin_mounts,
+                    font_options,
                     my_task_id,
                     cancel_flag,
                     &slot_arc,
@@ -613,6 +631,7 @@ fn run_batch_oj_export(
     language: Option<Language>,
     output_path_req: Option<String>,
     plugin_mounts: Vec<xcpc_engine::PluginMount>,
+    font_options: xcpc_engine::FontOptions,
     task_id: u32,
     cancel_flag: Arc<AtomicBool>,
     slot_arc: &Arc<Mutex<BatchTaskSlot>>,
@@ -625,6 +644,7 @@ fn run_batch_oj_export(
         force: false,
         language,
         plugin_mounts,
+        font_options: Some(font_options),
     };
     let slot_cb = slot_arc.clone();
     let tx_cb = tx.clone();

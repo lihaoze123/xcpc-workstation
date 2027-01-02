@@ -11,7 +11,7 @@ use xcpc_domain::{
     SubtaskSpec, TestSpec, check_id, label_for_index, normalize_group_name,
 };
 use xcpc_judge::is_standard_checker;
-use xcpc_storage::Workspace;
+use xcpc_storage::{ImportEntityKind, StagedImportEntity, Workspace};
 
 use crate::error::{PackageError, Result};
 use crate::latex::{
@@ -1358,15 +1358,36 @@ fn stage_interactor(
 }
 
 fn commit_staged_files(ws: &Workspace, staged: &BTreeMap<String, Vec<u8>>) -> Result<()> {
-    // Pre-validate every single destination path before writing anything.
-    for rel in staged.keys() {
-        ws.check_writable(rel)?;
-        ws.resolve(rel)?;
-    }
+    let mut grouped: BTreeMap<(ImportEntityKind, String), BTreeMap<String, Vec<u8>>> =
+        BTreeMap::new();
     for (rel, bytes) in staged {
-        ws.write(rel, bytes)?;
+        let (kind, rest) = if let Some(rest) = rel.strip_prefix("problems/") {
+            (ImportEntityKind::Problem, rest)
+        } else if let Some(rest) = rel.strip_prefix("contests/") {
+            (ImportEntityKind::Contest, rest)
+        } else {
+            return Err(PackageError::InvalidFormat(format!(
+                "unexpected staged import path {rel:?}"
+            )));
+        };
+        let Some((id, sub_rel)) = rest.split_once('/') else {
+            return Err(PackageError::InvalidFormat(format!(
+                "staged import path missing entity file {rel:?}"
+            )));
+        };
+        grouped
+            .entry((kind, id.to_owned()))
+            .or_default()
+            .insert(sub_rel.to_owned(), bytes.clone());
     }
-    Ok(())
+    let entities: Vec<StagedImportEntity> = grouped
+        .into_iter()
+        .map(|((kind, id), files)| StagedImportEntity { kind, id, files })
+        .collect();
+    ws.commit_staged_import(&entities).map_err(|err| match err {
+        xcpc_storage::Error::TargetExists { kind, id } => PackageError::TargetExists { kind, id },
+        other => PackageError::Storage(other),
+    })
 }
 
 fn ensure_problem_not_exists(ws: &Workspace, slug: &str) -> Result<()> {
@@ -2695,6 +2716,7 @@ int main(int argc, char* argv[]) {
                 force: false,
                 language: Some(Language::English),
                 plugin_mounts: Vec::new(),
+                font_options: None,
             },
         )
         .unwrap();

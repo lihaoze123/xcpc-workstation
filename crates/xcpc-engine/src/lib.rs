@@ -554,7 +554,7 @@ fn load_windows_cjk_fonts(store: &mut FontStore) {
 }
 
 /// Where fonts come from.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FontOptions {
     /// Directories scanned first, in order (`XCPC_FONT_DIRS` in the dev shell).
     pub dirs: Vec<PathBuf>,
@@ -936,6 +936,11 @@ impl Engine {
         };
         engine.replace_base_fonts(store, full_system_fonts_loaded);
         engine
+    }
+
+    /// Returns the font discovery options this engine was configured with.
+    pub fn font_options(&self) -> &FontOptions {
+        &self.font_options
     }
 
     /// Creates an independent engine that shares this engine's already-scanned font store

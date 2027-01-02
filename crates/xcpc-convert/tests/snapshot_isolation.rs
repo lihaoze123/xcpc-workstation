@@ -756,3 +756,182 @@ fn multifile_detach_build_freeze_and_remove_lifecycle() {
     );
     assert!(!ws.root().join("contests/detach-round/template").exists());
 }
+
+#[test]
+fn frozen_root_relative_template_imports_remap_across_contest_editorial_trd_and_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = init_workspace(dir.path()).unwrap();
+
+    // 1. Seed a multi-file contest template that imports via root-relative `/templates/<name>/...`.
+    let base_contest = xcpc_domain::preset_source("olymp-classic").unwrap();
+    let mut c_files = BTreeMap::new();
+    c_files.insert("core/base.typ".to_owned(), base_contest.as_bytes().to_vec());
+    c_files.insert(
+        "helper.typ".to_owned(),
+        b"#import \"/templates/root-contest-tpl/sub.typ\": tag\n#let archived_tag = tag\n".to_vec(),
+    );
+    c_files.insert(
+        "sub.typ".to_owned(),
+        b"#let tag = \"archived-v1\"\n".to_vec(),
+    );
+    let c_entry = b"#import \"/templates/root-contest-tpl/core/base.typ\": *\n#import \"/templates/root-contest-tpl/helper.typ\": archived_tag\n";
+    ws.eject_template_bundle("root-contest-tpl", c_entry, &c_files)
+        .unwrap();
+
+    // Also seed a second multi-file template for `--template` override with a book image option.
+    let mut ov_files = BTreeMap::new();
+    ov_files.insert("core/base.typ".to_owned(), base_contest.as_bytes().to_vec());
+    let ov_entry = b"#import \"override-pack/core/base.typ\": *\n";
+    ws.eject_template_bundle("override-pack", ov_entry, &ov_files)
+        .unwrap();
+
+    // Tiny valid 1x1 PNG for book image option.
+    let png_1x1: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    ws.write("assets/logo.png", png_1x1).unwrap();
+
+    seed_problem(
+        &ws,
+        "p1",
+        "Sum",
+        "## Statement\n\nCompute $a + b$.\n\n## Input\n\nTwo integers.\n\n## Output\n\nOne integer.\n",
+    );
+    ws.write("problems/p1/editorial.en.md", b"Add the two integers.\n")
+        .unwrap();
+    ws.compose_contest("root-round", &["p1".into()], None)
+        .unwrap();
+    let mut meta = ws.load_contest("root-round").unwrap().meta;
+    meta.language = xcpc_domain::Language::English;
+    meta.template = Some("root-contest-tpl".into());
+    meta.editorial_template = Some("root-contest-tpl".into());
+    meta.template_options
+        .entry("root-contest-tpl".to_owned())
+        .or_default()
+        .insert(
+            "logo".to_owned(),
+            xcpc_domain::TemplateOptionValue::String("assets/logo.png".into()),
+        );
+    ws.save_contest_meta("root-round", &meta).unwrap();
+
+    let mut engine = engine_for(ws.root());
+    let freeze = publish::freeze_contest(&ws, &mut engine, "root-round").unwrap();
+    assert!(freeze.frozen, "{:?}", freeze.report.diagnostics);
+
+    // Fix 4 check: snapshot/template.toml stores contest-relative `snapshot/assets/...`,
+    // while `load_snapshot_template` normalizes it to `contests/root-round/snapshot/assets/...`.
+    let raw_snap_toml = ws
+        .read_text("contests/root-round/snapshot/template.toml")
+        .unwrap();
+    assert!(
+        raw_snap_toml.contains("snapshot/assets/"),
+        "expected contest-relative snapshot/assets/ on disk:\n{raw_snap_toml}"
+    );
+    assert!(
+        !raw_snap_toml.contains("contests/root-round/snapshot/assets/"),
+        "snapshot/template.toml must not hardcode contest ID:\n{raw_snap_toml}"
+    );
+    let loaded_snap = ws.load_snapshot_template("root-round").unwrap();
+    match loaded_snap.options.get("logo") {
+        Some(xcpc_domain::TemplateOptionValue::String(s)) => {
+            assert!(
+                s.starts_with("contests/root-round/snapshot/assets/"),
+                "expected normalized path from load_snapshot_template, got: {s}"
+            );
+        }
+        other => panic!("unexpected logo option: {other:?}"),
+    }
+
+    // Mutate and delete live `templates/root-contest-tpl` completely.
+    fs::remove_file(ws.root().join("templates/root-contest-tpl.typ")).unwrap();
+    fs::remove_dir_all(ws.root().join("templates/root-contest-tpl")).unwrap();
+
+    // Rebuild frozen contest statements & editorial -> both succeed via remapped `/templates/root-contest-tpl/`.
+    let target = Target::Contest("root-round".into());
+    for kind in [Kind::Statements, Kind::Editorial] {
+        let (compiled, _, rep) =
+            publish::check(&ws, &mut engine, &target, kind, None, None).unwrap();
+        assert!(
+            compiled.is_some() && rep.ok,
+            "frozen {kind:?} rebuild failed after deleting live template: {:?}",
+            rep.diagnostics
+        );
+    }
+
+    // Rebuild frozen contest with `--template override-pack` (multi-file companion dir + book image option).
+    let (ov_compiled, _, ov_rep) = publish::check_with_template(
+        &ws,
+        &mut engine,
+        &target,
+        Kind::Statements,
+        None,
+        None,
+        Some("override-pack"),
+    )
+    .unwrap();
+    assert!(
+        ov_compiled.is_some() && ov_rep.ok,
+        "frozen rebuild with multi-file --template override failed: {:?}",
+        ov_rep.diagnostics
+    );
+
+    // 2. Also verify frozen TRD with root-relative `/templates/<name>/` imports survives live deletion.
+    let base_trd = xcpc_engine::preset_source("trd-compact").unwrap();
+    let mut t_files = BTreeMap::new();
+    t_files.insert("core/base.typ".to_owned(), base_trd.as_bytes().to_vec());
+    t_files.insert(
+        "meta.typ".to_owned(),
+        b"#let trd_tag = \"archived-trd\"\n".to_vec(),
+    );
+    let t_entry = b"#import \"/templates/root-trd-tpl/core/base.typ\": *\n#import \"/templates/root-trd-tpl/meta.typ\": trd_tag\n";
+    ws.eject_template_bundle("root-trd-tpl", t_entry, &t_files)
+        .unwrap();
+
+    ws.create_snippet(
+        "snip1",
+        &SnippetMeta {
+            title: "Snippet 1".into(),
+            ..Default::default()
+        },
+        Some("int main() {}\n"),
+        None,
+    )
+    .unwrap();
+    ws.compose_trd(
+        "root-trd",
+        &[TrdChapter {
+            title: "Ch1".into(),
+            items: vec!["snip1".into()],
+        }],
+        Some(&TrdMetaPatch {
+            name: Some("Root TRD".into()),
+            template: xcpc_domain::Patch::Set("root-trd-tpl".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+
+    let (trd_frozen, trd_freeze_rep) =
+        publish::freeze_trd_with_pdf(&ws, &mut engine, "root-trd", false, &BTreeMap::new())
+            .unwrap();
+    assert!(
+        trd_frozen.is_some() && trd_freeze_rep.ok,
+        "TRD freeze failed: {:?}",
+        trd_freeze_rep.diagnostics
+    );
+
+    fs::remove_file(ws.root().join("templates/root-trd-tpl.typ")).unwrap();
+    fs::remove_dir_all(ws.root().join("templates/root-trd-tpl")).unwrap();
+
+    let (trd_compiled, _, trd_rep) =
+        publish::check_trd(&ws, &mut engine, "root-trd", &BTreeMap::new()).unwrap();
+    assert!(
+        trd_compiled.is_some() && trd_rep.ok,
+        "frozen TRD rebuild failed after deleting live template: {:?}",
+        trd_rep.diagnostics
+    );
+}
