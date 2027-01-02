@@ -7127,9 +7127,6 @@ dependencies = [
  "xcpc-engine",
  "xcpc-info",
  "xcpc-judge",
- "xcpc-lint",
- "xcpc-packages",
- "xcpc-plugin",
  "xcpc-storage",
  "xcpc-sync",
 ]

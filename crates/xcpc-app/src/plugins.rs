@@ -2900,6 +2900,43 @@ pub fn list_plugins(data_dir: &Path) -> xcpc_plugin::Result<Vec<xcpc_plugin::Ins
     PluginManager::new(data_dir).list_plugins()
 }
 
+/// Serializable metadata summary for one discovered `oj_source` plugin.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OjPlatformMetadata {
+    pub plugin_id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub pending_trust: bool,
+    pub difficulty: Option<xcpc_plugin::DifficultySpec>,
+    pub rating: Option<xcpc_plugin::RatingSpec>,
+    pub oj: Option<xcpc_plugin::OjMetaSpec>,
+}
+
+/// Lists discovered `oj_source` plugins along with their declared difficulty, rating, and OJ metadata.
+pub fn list_oj_platforms_metadata(
+    data_dir: &Path,
+) -> Result<Vec<OjPlatformMetadata>, (String, String)> {
+    let plugins = PluginManager::new(data_dir)
+        .list_plugins()
+        .map_err(|e| (e.code().to_owned(), e.to_string()))?;
+    Ok(plugins
+        .into_iter()
+        .filter(|p| p.manifest.has_capability(PluginCapability::OjSource))
+        .map(|p| {
+            let meta = p.manifest.oj_metadata();
+            OjPlatformMetadata {
+                plugin_id: meta.plugin_id,
+                name: meta.name,
+                enabled: p.enabled,
+                pending_trust: p.pending_trust,
+                difficulty: meta.difficulty,
+                rating: meta.rating,
+                oj: meta.oj,
+            }
+        })
+        .collect())
+}
+
 pub fn install_plugin_target(
     data_dir: &Path,
     target: &str,

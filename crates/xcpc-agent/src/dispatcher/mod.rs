@@ -11,11 +11,17 @@ use serde_json::{Value, json};
 use xcpc_engine::{Engine, FontOptions};
 use xcpc_storage::Workspace;
 
+mod args;
 mod core;
 pub mod guides;
 mod info_mcp;
+mod library;
 pub mod notes_mcp;
+mod packages;
 mod practice;
+mod publish;
+mod schemas;
+mod training;
 mod trd_mcp;
 pub mod views;
 
@@ -145,7 +151,7 @@ impl ToolDispatcher {
 
 /// Return all MCP tool definitions (names, titles, descriptions, JSON schemas, annotations).
 pub fn list_tools() -> Vec<Value> {
-    core::list_tools_vec()
+    schemas::list_tools_vec()
 }
 
 /// Return `true` if the tool is declared read-only (`annotations.readOnlyHint == true`).

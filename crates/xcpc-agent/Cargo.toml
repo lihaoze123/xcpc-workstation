@@ -12,12 +12,9 @@ client = ["dep:tokio", "dep:reqwest", "dep:futures-util"]
 [dependencies]
 xcpc-domain.workspace = true
 xcpc-storage.workspace = true
-xcpc-lint.workspace = true
 xcpc-convert.workspace = true
 xcpc-engine.workspace = true
 xcpc-judge.workspace = true
-xcpc-packages.workspace = true
-xcpc-plugin.workspace = true
 xcpc-sync.workspace = true
 xcpc-info.workspace = true
 xcpc-app.workspace = true

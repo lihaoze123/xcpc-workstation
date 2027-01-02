@@ -292,7 +292,7 @@ pub(crate) fn run_package(cli: &Cli, action: &PackageCommand) -> Result<ExitCode
                 timeout_secs: *timeout,
                 ..Default::default()
             };
-            let res = xcpc_app::packages::stress_package(&ws, id, &opts)?;
+            let res = xcpc_app::packages::stress_package(&ws, id, &opts, None)?;
             let ok = !res.found_counterexample;
             if cli.json {
                 let value = serde_json::to_value(&res).expect("serializable");

@@ -1,18 +1,27 @@
 //! Headless problem library, group, and contest orchestration workflows shared across
 //! CLI and desktop shells.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use xcpc_convert::publish::{self, FreezeOutcome};
 use xcpc_domain::{
     AuditFailOn, BatchReport, CheckStage, ContestMeta, ContestMetaPatch, DeleteGroupReport,
-    Difficulty, GroupSummary, OverridePatch, Problem, ProblemSource, RenameGroupReport,
-    UnfreezeProblemDiff,
+    Difficulty, GroupSummary, OverridePatch, Patch, Problem, ProblemMeta, ProblemMetaPatch,
+    ProblemSource, RenameGroupReport, TemplateOptionsPatch, UnfreezeProblemDiff,
 };
-use xcpc_engine::FontOptions;
+use xcpc_engine::{Engine, FontOptions};
 use xcpc_judge::{ContestAuditReport, ExternalContestReport, ExternalRunOptions, JudgeError};
 use xcpc_storage::{Contest, CreateProblemOptions, Workspace};
-use xcpc_sync::{ResolvedProblemUrl, SyncEngine, SyncError};
+use xcpc_sync::{
+    IngestProblemRequest, IngestProblemResult, ResolvedProblemUrl, SyncEngine, SyncError,
+};
+
+/// Outcome of [`write_problem_files`], including optional draft-stage lint findings.
+pub struct WriteProblemOutcome {
+    pub hashes: BTreeMap<String, String>,
+    pub warnings: Vec<xcpc_lint::Finding>,
+}
 
 /// Outcome of [`create_problem_from_url`].
 pub struct FromUrlOutcome {
@@ -113,6 +122,81 @@ pub fn batch_delete_problems(
     ws.batch_delete_problems(ids)
 }
 
+pub fn batch_update_problems(
+    ws: &Workspace,
+    ids: &[String],
+    group: &Patch<String>,
+    tags_add: &[String],
+    tags_remove: &[String],
+    difficulty: &Patch<Difficulty>,
+) -> Result<BatchReport, xcpc_storage::Error> {
+    ws.batch_update_problems(ids, group, tags_add, tags_remove, difficulty)
+}
+
+/// Atomically writes problem files and runs draft-stage preflight linting when statement,
+/// metadata, editorial, or sample files were modified.
+pub fn write_problem_files(
+    ws: &Workspace,
+    id: &str,
+    files: &BTreeMap<String, String>,
+    expected_hash: Option<&str>,
+) -> Result<WriteProblemOutcome, xcpc_storage::Error> {
+    let hashes = ws.write_problem_files(id, files, expected_hash)?;
+    let touches_statement_or_meta = files.keys().any(|k| {
+        k == "problem.toml"
+            || k == "editorial.md"
+            || (k.starts_with("statement") && k.ends_with(".md"))
+            || k.starts_with("samples/")
+    });
+    let warnings = if touches_statement_or_meta {
+        let lint_opts = xcpc_lint::LintOptions {
+            stage: CheckStage::Draft,
+            ..xcpc_lint::LintOptions::default()
+        };
+        xcpc_lint::lint_problem(ws, id, &lint_opts).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Ok(WriteProblemOutcome { hashes, warnings })
+}
+
+pub fn update_workspace_templates(
+    ws: &Workspace,
+    template: &Patch<String>,
+    editorial_template: &Patch<String>,
+    options: &BTreeMap<String, TemplateOptionsPatch>,
+) -> Result<(), xcpc_storage::Error> {
+    ws.update_workspace_templates(template, editorial_template, options)
+}
+
+pub fn update_contest_meta(
+    ws: &Workspace,
+    id: &str,
+    patch: &ContestMetaPatch,
+) -> Result<ContestMeta, xcpc_storage::Error> {
+    ws.update_contest_meta(id, patch)
+}
+
+pub fn update_problem_meta(
+    ws: &Workspace,
+    id: &str,
+    patch: &ProblemMetaPatch,
+) -> Result<ProblemMeta, xcpc_storage::Error> {
+    ws.update_problem_meta(id, patch)
+}
+
+/// Ingests an external OJ problem by URL or `(platform, problem_key)` into the workspace.
+pub fn ingest_problem(
+    ws: &Workspace,
+    data_dir: &Path,
+    req: &IngestProblemRequest,
+) -> Result<IngestProblemResult, SyncError> {
+    if ws.is_read_only() {
+        return Err(xcpc_storage::Error::ReadOnly.into());
+    }
+    xcpc_sync::ingest_problem(ws, data_dir, None, req)
+}
+
 /// Resolves an OJ problem URL via enabled `oj_source` plugins and either returns the
 /// existing library problem matching that source or creates a new one.
 pub fn create_problem_from_url(
@@ -197,6 +281,15 @@ pub fn freeze_contest(
 ) -> Result<FreezeOutcome, xcpc_storage::Error> {
     let mut engine = crate::publish::engine_with_plugins(ws, font_opts);
     publish::freeze_contest_with_stage(ws, &mut engine, id, stage)
+}
+
+/// Freezes a contest using a caller-owned warm [`Engine`].
+pub fn freeze_contest_with_engine(
+    ws: &Workspace,
+    engine: &mut Engine,
+    id: &str,
+) -> Result<FreezeOutcome, xcpc_storage::Error> {
+    publish::freeze_contest(ws, engine, id)
 }
 
 pub fn unfreeze_diff(
