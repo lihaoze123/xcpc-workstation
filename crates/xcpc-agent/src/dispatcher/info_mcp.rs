@@ -99,9 +99,12 @@ impl ToolDispatcher {
             return Ok(structured(json!({ "sources": [] })));
         }
         let svc = self.open_info_service()?;
-        let sources = svc
+        let sources: Vec<_> = svc
             .list_sources(kind, enabled_only)
-            .map_err(|e| fail("db", e.to_string()))?;
+            .map_err(|e| fail("db", e.to_string()))?
+            .into_iter()
+            .map(|s| s.redacted())
+            .collect();
         Ok(structured(json!({ "sources": sources })))
     }
 
@@ -208,7 +211,8 @@ impl ToolDispatcher {
                 query,
                 pinned_only,
             })
-            .map_err(|e| fail("db", e.to_string()))?;
+            .map_err(|e| fail("db", e.to_string()))?
+            .redacted();
         Ok(structured(json!({
             "pinned": nav.pinned,
             "categories": nav.categories,

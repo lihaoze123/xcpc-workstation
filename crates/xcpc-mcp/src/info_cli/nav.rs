@@ -128,7 +128,8 @@ pub(super) fn run_nav(
                     query: query.clone(),
                     pinned_only: *pinned,
                 })
-                .map_err(info_fatal)?;
+                .map_err(info_fatal)?
+                .redacted();
             if cli.json {
                 println!(
                     "{}",
@@ -191,7 +192,7 @@ pub(super) fn run_nav(
                 note: note.clone(),
                 detail: detail.clone(),
             };
-            let entry = svc.add_custom_nav(&input).map_err(info_fatal)?;
+            let entry = svc.add_custom_nav(&input).map_err(info_fatal)?.redacted();
             if cli.json {
                 println!(
                     "{}",

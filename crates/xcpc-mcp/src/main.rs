@@ -21,8 +21,7 @@ use serde_json::json;
 
 pub(crate) use cli_common::{
     ConfirmExpect, Fatal, confirm_or_fail, emit_json_outcome, exit_code_for_ok, fonts,
-    open_workspace, open_workspace_optional, reject_if_inside_read_only_workspace,
-    resolve_data_dir, write_explicit_file, write_output,
+    open_workspace, open_workspace_optional, resolve_data_dir, write_explicit_file, write_output,
 };
 pub(crate) use xcpc_app::publish::engine_with_plugins;
 

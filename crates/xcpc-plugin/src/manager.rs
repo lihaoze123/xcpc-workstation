@@ -281,6 +281,16 @@ pub struct PluginRepoConfig {
     pub name: Option<String>,
 }
 
+impl PluginRepoConfig {
+    /// Returns a copy with embedded URL credentials and sensitive query parameters redacted.
+    pub fn redacted(&self) -> Self {
+        Self {
+            url: xcpc_domain::redact_url(&self.url),
+            name: self.name.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct PluginReposFile {
     #[serde(default)]
@@ -331,11 +341,35 @@ pub struct RepoFetchError {
     pub error: String,
 }
 
+impl RepoFetchError {
+    /// Returns a copy with URL credentials and sensitive query parameters redacted.
+    pub fn redacted(&self) -> Self {
+        Self {
+            repo_url: xcpc_domain::redact_url(&self.repo_url),
+            repo_name: self.repo_name.clone(),
+            error: xcpc_domain::redact_url(&self.error),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AggregatedRepoPlugin {
     pub repo_url: String,
     pub repo_name: String,
     pub entry: RepoPluginEntry,
+}
+
+impl AggregatedRepoPlugin {
+    /// Returns a copy with repository and download URLs redacted.
+    pub fn redacted(&self) -> Self {
+        let mut entry = self.entry.clone();
+        entry.download_url = xcpc_domain::redact_url(&entry.download_url);
+        Self {
+            repo_url: xcpc_domain::redact_url(&self.repo_url),
+            repo_name: self.repo_name.clone(),
+            entry,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -344,6 +378,20 @@ pub struct AggregatedRepoCatalog {
     pub plugins: Vec<AggregatedRepoPlugin>,
     #[serde(default)]
     pub errors: Vec<RepoFetchError>,
+}
+
+impl AggregatedRepoCatalog {
+    /// Returns a copy with all plugin and error URLs redacted.
+    pub fn redacted(&self) -> Self {
+        Self {
+            plugins: self
+                .plugins
+                .iter()
+                .map(AggregatedRepoPlugin::redacted)
+                .collect(),
+            errors: self.errors.iter().map(RepoFetchError::redacted).collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1256,6 +1304,10 @@ impl PluginManager {
         let mut file = self.load_repos_file()?;
         let before = file.repos.len();
         file.repos.retain(|r| r.url != url);
+        if file.repos.len() == before {
+            file.repos
+                .retain(|r| xcpc_domain::redact_url(&r.url) != url);
+        }
         if file.repos.len() == before {
             return Ok(false);
         }

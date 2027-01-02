@@ -6963,3 +6963,113 @@ fn windows_ntfs_junction_rejected_by_read_plugin_text_file_safe() {
         "expected SymlinkEscape for intra-tree junction in read_plugin_text_file_safe, got {err_inner:?}"
     );
 }
+
+#[test]
+fn plugin_repo_redaction_and_remove_by_redacted_url() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mgr = PluginManager::new(data_dir.path());
+    let raw_url =
+        "https://alice:repo_pass@plugins.example.com/index.json?token=repo_tok&channel=stable";
+    let redacted_url = xcpc_domain::redact_url(raw_url);
+    assert!(!redacted_url.contains("repo_pass"));
+    assert!(!redacted_url.contains("repo_tok"));
+
+    mgr.add_repo(raw_url, Some("Private Repo".into())).unwrap();
+
+    // Stored repo retains raw URL for authenticated fetches.
+    let stored = mgr.list_repos().unwrap();
+    let added = stored
+        .iter()
+        .find(|r| r.name.as_deref() == Some("Private Repo"))
+        .unwrap();
+    assert_eq!(added.url, raw_url);
+    assert_eq!(added.redacted().url, redacted_url);
+
+    // Aggregated catalog redacts repo_url, download_url, and error strings.
+    let catalog = crate::AggregatedRepoCatalog {
+        plugins: vec![crate::AggregatedRepoPlugin {
+            repo_url: raw_url.to_string(),
+            repo_name: "Private Repo".to_string(),
+            entry: crate::RepoPluginEntry {
+                id: "demo".into(),
+                name: "Demo".into(),
+                version: "1.0.0".into(),
+                description: "desc".into(),
+                download_url: "https://bob:dl_pass@cdn.example.com/demo.zip?api_key=dl_key".into(),
+                sha256: "abc".into(),
+                capabilities: vec![],
+                has_ui: false,
+                official: false,
+                permissions: None,
+                provides: vec![],
+            },
+        }],
+        errors: vec![crate::RepoFetchError {
+            repo_url: raw_url.to_string(),
+            repo_name: Some("Private Repo".to_string()),
+            error: format!("failed GET {raw_url}: 403"),
+        }],
+    }
+    .redacted();
+    assert_eq!(catalog.plugins[0].repo_url, redacted_url);
+    assert_eq!(
+        catalog.plugins[0].entry.download_url,
+        "https://[REDACTED]@cdn.example.com/demo.zip?api_key=[REDACTED]"
+    );
+    assert_eq!(catalog.errors[0].repo_url, redacted_url);
+    assert!(!catalog.errors[0].error.contains("repo_pass"));
+    assert!(!catalog.errors[0].error.contains("repo_tok"));
+
+    // Removing by the redacted URL removes the matching repository.
+    assert!(mgr.remove_repo(&redacted_url).unwrap());
+    assert!(
+        mgr.list_repos()
+            .unwrap()
+            .iter()
+            .all(|r| r.name.as_deref() != Some("Private Repo"))
+    );
+}
+
+#[test]
+fn write_export_output_rejects_frozen_and_archived_contest_targets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = xcpc_storage::init_workspace(tmp.path().join("ws").as_path()).unwrap();
+    ws.create_problem("p1", "P1").unwrap();
+    ws.compose_contest("c-frozen", &["p1".into()], None)
+        .unwrap();
+    ws.freeze_commit("c-frozen", b"%PDF-1.4\n", None).unwrap();
+
+    let export_out = crate::ExportOutput {
+        files: vec![crate::ExportFileEntry {
+            path: "out.txt".into(),
+            content_base64: None,
+            text: Some("hello".into()),
+        }],
+        summary: None,
+    };
+
+    let frozen_dir = ws.root().join("contests/c-frozen/export");
+    let err = crate::write_export_output(&ws, &export_out, &frozen_dir).unwrap_err();
+    assert!(
+        matches!(err, PluginError::ContestFrozen(_)),
+        "expected ContestFrozen, got: {err:?}"
+    );
+    assert!(!frozen_dir.exists());
+
+    // Even if out_dir is `contests/` and a file targets `c-frozen/evil.txt`, it must be blocked.
+    let nested_evil = crate::ExportOutput {
+        files: vec![crate::ExportFileEntry {
+            path: "c-frozen/evil.txt".into(),
+            content_base64: None,
+            text: Some("evil".into()),
+        }],
+        summary: None,
+    };
+    let err2 =
+        crate::write_export_output(&ws, &nested_evil, &ws.root().join("contests")).unwrap_err();
+    assert!(
+        matches!(err2, PluginError::ContestFrozen(_)),
+        "expected ContestFrozen, got: {err2:?}"
+    );
+    assert!(!ws.root().join("contests/c-frozen/evil.txt").exists());
+}

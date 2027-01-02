@@ -2971,3 +2971,60 @@ fn read_only_info_and_notes_mcp_succeed_without_mutating_info_db() {
         "read-only MCP queries must not create wiki_index.db on disk"
     );
 }
+
+#[test]
+fn read_only_mcp_info_tools_redact_url_credentials_and_config_json() {
+    let ws_dir = tempfile::tempdir().unwrap();
+    let data_dir = tempfile::tempdir().unwrap();
+    xcpc_storage::init_workspace(ws_dir.path()).unwrap();
+
+    let info_db_path = data_dir.path().join("info.db");
+    let raw_feed_url = "https://mcpuser:mcppass@feeds.example.com/rss?token=mcptok&lang=en";
+    let raw_nav_url = "https://navu:navp@portal.example.com/?api_key=mcpnavkey&view=all";
+    {
+        let svc = xcpc_info::InfoService::open(&info_db_path).unwrap();
+        let src = svc
+            .add_feed_source(raw_feed_url, Some("MCP Feed"), None)
+            .unwrap();
+        svc.add_custom_nav(&xcpc_info::CustomNavInput {
+            title: "MCP Nav".into(),
+            url: Some(raw_nav_url.into()),
+            ..Default::default()
+        })
+        .unwrap();
+        // Verify raw URL is preserved in local SQLite DB.
+        let stored = svc.list_sources(None, false).unwrap();
+        assert_eq!(
+            stored
+                .iter()
+                .find(|s| s.id == src.id)
+                .unwrap()
+                .url
+                .as_deref(),
+            Some(raw_feed_url)
+        );
+    }
+
+    let mut ro = McpClient::spawn_with_data_dir(ws_dir.path(), data_dir.path(), true);
+
+    let sources = ro.call_tool("info_list_sources", json!({}));
+    assert_ne!(
+        sources["isError"], true,
+        "info_list_sources failed: {sources}"
+    );
+    let src_json = sources.to_string();
+    assert!(!src_json.contains("mcpuser"));
+    assert!(!src_json.contains("mcppass"));
+    assert!(!src_json.contains("mcptok"));
+    assert!(src_json.contains("[REDACTED]"));
+    assert!(src_json.contains("lang=en"));
+
+    let nav = ro.call_tool("info_list_nav", json!({}));
+    assert_ne!(nav["isError"], true, "info_list_nav failed: {nav}");
+    let nav_json = nav.to_string();
+    assert!(!nav_json.contains("navu"));
+    assert!(!nav_json.contains("navp"));
+    assert!(!nav_json.contains("mcpnavkey"));
+    assert!(nav_json.contains("[REDACTED]"));
+    assert!(nav_json.contains("view=all"));
+}

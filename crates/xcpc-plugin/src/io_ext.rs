@@ -394,23 +394,17 @@ pub fn write_export_output(
         validate_safe_rel_path(&entry.path)?;
     }
 
-    // 2. Enforce read-only guard if out_dir targets inside the workspace.
-    if workspace.is_read_only() && path_is_within_or_resolves_into(out_dir, workspace.root()) {
-        return Err(PluginError::PermissionDenied {
-            plugin_id: "exporter".to_string(),
-            permission: "workspace_write (workspace is read-only)".to_string(),
-        });
-    }
+    // 2. Enforce workspace write guard (read-only, frozen/archived contests & TRDs) if out_dir targets inside the workspace.
+    workspace
+        .check_external_or_workspace_writable(out_dir)
+        .map_err(map_export_storage_err)?;
 
-    // 3. Create and canonicalize out_dir.
+    // 3. Create and canonicalize out_dir, then re-verify in case creation traversed a link.
     std::fs::create_dir_all(out_dir)?;
     let canonical_out = std::fs::canonicalize(out_dir)?;
-    if workspace.is_read_only() && canonical_out.starts_with(workspace.root()) {
-        return Err(PluginError::PermissionDenied {
-            plugin_id: "exporter".to_string(),
-            permission: "workspace_write (workspace is read-only)".to_string(),
-        });
-    }
+    workspace
+        .check_external_or_workspace_writable(&canonical_out)
+        .map_err(map_export_storage_err)?;
 
     // 4. Write all files atomically after verifying each resolved destination stays under canonical_out.
     let mut written = Vec::with_capacity(output.files.len());
@@ -419,6 +413,9 @@ pub fn write_export_output(
         if !target.starts_with(&canonical_out) {
             return Err(PluginError::ZipSlip(entry.path.clone()));
         }
+        workspace
+            .check_external_or_workspace_writable(&target)
+            .map_err(map_export_storage_err)?;
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
             let canonical_parent = std::fs::canonicalize(parent)?;
@@ -695,19 +692,19 @@ fn slugify(title: &str, fallback: &str) -> String {
     }
 }
 
-fn path_is_within_or_resolves_into(candidate: &Path, root: &Path) -> bool {
-    if candidate.starts_with(root) {
-        return true;
+fn map_export_storage_err(err: xcpc_storage::Error) -> PluginError {
+    match err {
+        xcpc_storage::Error::PathEscape(p) => PluginError::ZipSlip(p),
+        xcpc_storage::Error::ReadOnly => PluginError::PermissionDenied {
+            plugin_id: "exporter".to_string(),
+            permission: "workspace_write (workspace is read-only)".to_string(),
+        },
+        xcpc_storage::Error::Frozen(_)
+        | xcpc_storage::Error::Archived(_)
+        | xcpc_storage::Error::TrdFrozen(_)
+        | xcpc_storage::Error::TrdArchived(_) => PluginError::ContestFrozen(err.to_string()),
+        other => PluginError::InvalidPackage(other.to_string()),
     }
-    // Walk up to the nearest existing ancestor and canonicalize it to detect symlink or relative matches.
-    let mut cur = Some(candidate);
-    while let Some(p) = cur {
-        if let Ok(canon) = std::fs::canonicalize(p) {
-            return canon.starts_with(root);
-        }
-        cur = p.parent();
-    }
-    false
 }
 
 fn map_storage_err(err: xcpc_storage::Error) -> PluginError {

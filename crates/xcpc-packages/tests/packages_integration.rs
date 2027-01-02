@@ -1334,11 +1334,94 @@ fn batch_export_oj_mixed_gates_cancellation_and_readonly() {
         BatchExportItemStatus::Cancelled
     );
 
-    // 3. Read-only workspace is rejected upfront.
+    // 3. Read-only workspace allows external output_path, but rejects empty or in-workspace paths.
     let ro_ws = Workspace::open(ws.root(), true).unwrap();
-    let ro_err = export_oj_packages_batch(&ro_ws, &["pkg-verified".to_owned()], &opts, None, None)
-        .unwrap_err();
-    assert_eq!(ro_err.code(), "read_only");
+    let ro_ext_out = tmp.path().join("batch-ro-ext");
+    let ro_ext_opts = ExportOjOptions {
+        format: OjFormat::Domjudge,
+        output_path: ro_ext_out.clone(),
+        force: false,
+        language: None,
+        plugin_mounts: Vec::new(),
+    };
+    let ro_ext_report = export_oj_packages_batch(
+        &ro_ws,
+        &["pkg-verified".to_owned()],
+        &ro_ext_opts,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(ro_ext_report.ok);
+    assert_eq!(ro_ext_report.exported, 1);
+    assert!(ro_ext_out.join("pkg-verified.zip").is_file());
+
+    let ro_empty_opts = ExportOjOptions {
+        format: OjFormat::Domjudge,
+        output_path: PathBuf::new(),
+        force: false,
+        language: None,
+        plugin_mounts: Vec::new(),
+    };
+    let ro_empty_err = export_oj_packages_batch(
+        &ro_ws,
+        &["pkg-verified".to_owned()],
+        &ro_empty_opts,
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(ro_empty_err.code(), "read_only");
+
+    let ro_inside_opts = ExportOjOptions {
+        format: OjFormat::Domjudge,
+        output_path: ws.root().join("build/ro-inside"),
+        force: false,
+        language: None,
+        plugin_mounts: Vec::new(),
+    };
+    let ro_inside_err = export_oj_packages_batch(
+        &ro_ws,
+        &["pkg-verified".to_owned()],
+        &ro_inside_opts,
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(ro_inside_err.code(), "read_only");
+    assert!(!ws.root().join("build/ro-inside").exists());
+
+    // 4. Direct library calls reject writing exports into frozen contest directories.
+    ws.compose_contest("frozen-c", &["pkg-verified".to_owned()], None)
+        .unwrap();
+    ws.freeze_commit("frozen-c", b"%PDF-1.4\n", None).unwrap();
+    let frozen_xcpc_zip = ws.root().join("contests/frozen-c/pkg-verified.xcpc.zip");
+    let frozen_xcpc_err = xcpc_packages::export_xcpc_package(
+        &ws,
+        &ExportTarget::Problem("pkg-verified".into()),
+        &xcpc_packages::ExportXcpcOptions {
+            output_path: frozen_xcpc_zip.clone(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(frozen_xcpc_err.code(), "contest_frozen");
+    assert!(!frozen_xcpc_zip.exists());
+
+    let frozen_oj_zip = ws.root().join("contests/frozen-c/pkg-verified.zip");
+    let frozen_oj_err = export_oj_package(
+        &ws,
+        &ExportTarget::Problem("pkg-verified".into()),
+        &ExportOjOptions {
+            format: OjFormat::Domjudge,
+            output_path: frozen_oj_zip.clone(),
+            force: false,
+            language: None,
+            plugin_mounts: Vec::new(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(frozen_oj_err.code(), "contest_frozen");
+    assert!(!frozen_oj_zip.exists());
 }
 
 #[test]

@@ -144,6 +144,7 @@ pub fn export_xcpc_package(
                 problems: Vec::new(),
             };
             let zip_path = resolve_single_zip_path(&opts.output_path, &problem.id);
+            ws.check_external_or_workspace_writable(&zip_path)?;
             let (files_count, size_bytes) = write_xcpc_zip(&zip_path, &manifest, &entries)?;
             Ok(ExportXcpcResult {
                 artifacts: vec![ExportXcpcArtifact {
@@ -232,6 +233,7 @@ pub fn export_xcpc_package(
                 problems: bundled_problem_ids.clone(),
             };
             let zip_path = resolve_single_zip_path(&opts.output_path, &contest.id);
+            ws.check_external_or_workspace_writable(&zip_path)?;
             let (files_count, size_bytes) = write_xcpc_zip(&zip_path, &manifest, &entries)?;
             Ok(ExportXcpcResult {
                 artifacts: vec![ExportXcpcArtifact {
@@ -263,6 +265,7 @@ pub fn export_xcpc_packages_batch(
         ));
     }
 
+    ws.check_external_or_workspace_writable(output_dir)?;
     fs::create_dir_all(output_dir).map_err(|e| {
         io_err(
             format!("create output directory {}", output_dir.display()),
