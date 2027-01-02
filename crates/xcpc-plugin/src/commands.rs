@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::credentials::MemoryCredentialStore;
+use crate::credentials::{CredentialStore, MemoryCredentialStore};
 use crate::error::{PluginError, Result};
 use crate::http::UreqHttpClient;
 use crate::kv::KvStore;
@@ -81,10 +81,17 @@ impl PluginManager {
         context_payload: serde_json::Value,
         workspace: Option<Arc<dyn WorkspaceReader>>,
     ) -> Result<PluginCommandAction> {
-        self.run_command_with_writer(plugin_id, command_id, context_payload, workspace, None)
+        self.run_command_with_writer(
+            plugin_id,
+            command_id,
+            context_payload,
+            workspace,
+            None,
+            Arc::new(MemoryCredentialStore::new()),
+        )
     }
 
-    /// Invokes a plugin command with optional workspace read and write bridges.
+    /// Invokes a plugin command with optional workspace read and write bridges and credentials.
     pub fn run_command_with_writer(
         &self,
         plugin_id: &str,
@@ -92,6 +99,7 @@ impl PluginManager {
         context_payload: serde_json::Value,
         workspace: Option<Arc<dyn WorkspaceReader>>,
         workspace_writer: Option<Arc<dyn crate::workspace::WorkspaceWriter>>,
+        credentials: Arc<dyn CredentialStore>,
     ) -> Result<PluginCommandAction> {
         let loaded = self.load_plugin(plugin_id)?;
         if !loaded.info.enabled {
@@ -114,7 +122,7 @@ impl PluginManager {
         let host_ctx = HostContext {
             manifest: loaded.info.manifest.clone(),
             http_client: Arc::new(UreqHttpClient::new()),
-            credentials: Arc::new(MemoryCredentialStore::new()),
+            credentials,
             kv: Arc::new(kv),
             workspace,
             workspace_writer,

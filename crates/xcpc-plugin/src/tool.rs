@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::credentials::MemoryCredentialStore;
+use crate::credentials::{CredentialStore, MemoryCredentialStore};
 use crate::error::{PluginError, Result};
 use crate::http::UreqHttpClient;
 use crate::kv::KvStore;
@@ -154,10 +154,17 @@ impl PluginManager {
         inputs: serde_json::Value,
         workspace: Option<Arc<dyn WorkspaceReader>>,
     ) -> Result<ToolExecutionResult> {
-        self.run_tool_with_writer(plugin_id, tool_id, inputs, workspace, None)
+        self.run_tool_with_writer(
+            plugin_id,
+            tool_id,
+            inputs,
+            workspace,
+            None,
+            Arc::new(MemoryCredentialStore::new()),
+        )
     }
 
-    /// Executes a headless tool action with optional workspace read and write bridges.
+    /// Executes a headless tool action with optional workspace read and write bridges and credentials.
     pub fn run_tool_with_writer(
         &self,
         plugin_id: &str,
@@ -165,6 +172,7 @@ impl PluginManager {
         inputs: serde_json::Value,
         workspace: Option<Arc<dyn WorkspaceReader>>,
         workspace_writer: Option<Arc<dyn crate::workspace::WorkspaceWriter>>,
+        credentials: Arc<dyn CredentialStore>,
     ) -> Result<ToolExecutionResult> {
         let loaded = self.load_plugin(plugin_id)?;
         if !loaded.info.enabled {
@@ -183,7 +191,7 @@ impl PluginManager {
         let host_ctx = HostContext {
             manifest: loaded.info.manifest.clone(),
             http_client: Arc::new(UreqHttpClient::new()),
-            credentials: Arc::new(MemoryCredentialStore::new()),
+            credentials,
             kv: Arc::new(kv),
             workspace,
             workspace_writer,

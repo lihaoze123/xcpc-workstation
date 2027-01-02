@@ -131,3 +131,67 @@ pub(crate) fn read_plugin_text_file_safe(
     }
     Ok(raw)
 }
+
+/// Reads a plugin-relative file after rejecting path traversal and verifying its canonical path stays within `dir`.
+pub(crate) fn read_plugin_file_safe(
+    dir: &Path,
+    rel_path: &str,
+    field_name: &str,
+) -> Result<String> {
+    if rel_path.trim().is_empty() || rel_path.contains('\\') || rel_path.starts_with('/') {
+        return Err(PluginError::ZipSlip(rel_path.to_string()));
+    }
+    let rel = Path::new(rel_path);
+    if rel.is_absolute() {
+        return Err(PluginError::ZipSlip(rel_path.to_string()));
+    }
+    for comp in rel.components() {
+        if matches!(
+            comp,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        ) {
+            return Err(PluginError::ZipSlip(rel_path.to_string()));
+        }
+    }
+
+    let canonical_dir = std::fs::canonicalize(dir).map_err(|e| {
+        PluginError::InvalidPackage(format!(
+            "failed to resolve plugin directory '{}': {e}",
+            dir.display()
+        ))
+    })?;
+    let candidate = dir.join(rel_path);
+    let canonical_file = std::fs::canonicalize(&candidate).map_err(|e| {
+        PluginError::InvalidPackage(format!("failed to read {field_name} '{rel_path}': {e}"))
+    })?;
+    if !canonical_file.starts_with(&canonical_dir) {
+        return Err(PluginError::SymlinkEscape(format!(
+            "{field_name} '{rel_path}' escapes plugin directory"
+        )));
+    }
+    std::fs::read_to_string(&canonical_file).map_err(|e| {
+        PluginError::InvalidPackage(format!("failed to read {field_name} '{rel_path}': {e}"))
+    })
+}
+
+pub(crate) fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
+    std::fs::create_dir_all(dest)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)?;
+        if crate::safe_fs::is_symlink_or_reparse_point(&meta) {
+            return Err(PluginError::SymlinkEscape(format!(
+                "symlink not permitted in plugin dir: {}",
+                path.display()
+            )));
+        }
+        let target = dest.join(entry.file_name());
+        if meta.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else if meta.is_file() {
+            std::fs::copy(&path, target)?;
+        }
+    }
+    Ok(())
+}

@@ -9,13 +9,14 @@ use xcpc_domain::{
 };
 use xcpc_storage::{CreateProblemOptions, Workspace, write_atomic_ensuring_parent};
 
-use crate::credentials::MemoryCredentialStore;
+use crate::credentials::CredentialStore;
 use crate::error::{PluginError, Result};
 use crate::http::UreqHttpClient;
 use crate::kv::KvStore;
 use crate::manager::PluginManager;
 use crate::manifest::{ExporterSpec, ImporterSpec, PluginCapability};
 use crate::runtime::{HostContext, PluginRuntime, SandboxLimits};
+use crate::workspace::WorkspaceReader;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegisteredImporter {
@@ -189,6 +190,7 @@ impl PluginManager {
         plugin_id: &str,
         importer_id: &str,
         files: &[ImportFileInput],
+        credentials: Arc<dyn CredentialStore>,
     ) -> Result<ImportDraft> {
         let loaded = self.load_plugin(plugin_id)?;
         if !loaded.info.enabled {
@@ -211,7 +213,7 @@ impl PluginManager {
         let host_ctx = HostContext {
             manifest: loaded.info.manifest.clone(),
             http_client: Arc::new(UreqHttpClient::new()),
-            credentials: Arc::new(MemoryCredentialStore::new()),
+            credentials,
             kv: Arc::new(kv),
             workspace: None,
             workspace_writer: None,
@@ -239,6 +241,8 @@ impl PluginManager {
         plugin_id: &str,
         exporter_id: &str,
         ctx: &ExportContext,
+        workspace: Option<Arc<dyn WorkspaceReader>>,
+        credentials: Arc<dyn CredentialStore>,
     ) -> Result<ExportOutput> {
         let loaded = self.load_plugin(plugin_id)?;
         if !loaded.info.enabled {
@@ -261,9 +265,9 @@ impl PluginManager {
         let host_ctx = HostContext {
             manifest: loaded.info.manifest.clone(),
             http_client: Arc::new(UreqHttpClient::new()),
-            credentials: Arc::new(MemoryCredentialStore::new()),
+            credentials,
             kv: Arc::new(kv),
-            workspace: None,
+            workspace,
             workspace_writer: None,
             limits: SandboxLimits::default(),
         };
