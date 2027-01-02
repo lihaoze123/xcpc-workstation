@@ -1060,6 +1060,42 @@ pub fn open_info_context(
     Ok((svc, PluginManager::new(data_dir)))
 }
 
+/// Reads an OPML 2.0 file from disk and imports its native feed sources into `svc`.
+pub fn import_opml_file(
+    svc: &InfoService,
+    path: &Path,
+) -> Result<xcpc_info::OpmlImportReport, InfoError> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        InfoError::Io(std::io::Error::new(
+            e.kind(),
+            format!("failed to read {}: {e}", path.display()),
+        ))
+    })?;
+    svc.import_opml_bytes(&bytes)
+}
+
+/// Exports native `feed_url` sources from `svc` as OPML 2.0 XML to `path`, creating parent
+/// directories if needed and returning the number of bytes written.
+pub fn export_opml_file(
+    svc: &InfoService,
+    path: &Path,
+    title: Option<&str>,
+) -> Result<usize, InfoError> {
+    let xml = svc.export_opml_string(title)?;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(path, xml.as_bytes()).map_err(|e| {
+        InfoError::Io(std::io::Error::new(
+            e.kind(),
+            format!("failed to write {}: {e}", path.display()),
+        ))
+    })?;
+    Ok(xml.len())
+}
+
 #[cfg(test)]
 thread_local! {
     pub(crate) static INFO_SERVICE_OPEN_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

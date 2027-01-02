@@ -29,7 +29,7 @@ pub mod prefs;
 pub mod publish;
 pub mod render_doc_types;
 pub mod snapshot;
-mod snippets;
+pub mod snippets;
 pub mod snippets_types;
 pub mod state;
 pub mod sync;

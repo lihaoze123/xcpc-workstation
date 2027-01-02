@@ -268,10 +268,10 @@ enum SandboxMode {
 }
 
 struct BundlerCtx<'a> {
-    ws: &'a Workspace,
+    ws: Option<&'a Workspace>,
     mode: SandboxMode,
     include_dirs: Vec<PathBuf>,
-    snippets_dir: PathBuf,
+    snippets_dir: Option<PathBuf>,
     compact: bool,
     boundary_comments: bool,
     system_includes: Vec<String>,
@@ -295,7 +295,7 @@ pub fn bundle_snippet(ws: &Workspace, slug: &str, opts: &BundleOptions) -> Resul
     }
     let source = ws.read_text(&rel)?;
     bundle_internal(
-        ws,
+        Some(ws),
         SandboxMode::WorkspaceOnly,
         &rel,
         Some(&abs),
@@ -329,7 +329,7 @@ pub fn bundle_workspace_code(
     };
 
     bundle_internal(
-        ws,
+        Some(ws),
         SandboxMode::WorkspaceOnly,
         &display_name,
         disk_path.as_deref(),
@@ -338,12 +338,12 @@ pub fn bundle_workspace_code(
     )
 }
 
-/// Unrestricted local-file bundler (for CLI `xcpc bundle <file.cpp>` and GUI).
+/// Unrestricted local-file bundler (for CLI `xcpc bundle <file.cpp>`, `xcpc run --bundle`, and GUI).
 ///
 /// Automatically includes the source file's parent directory, any `-I` directories in `opts`,
-/// and the workspace's `snippets/` directory.
+/// and (when `ws` is `Some`) the workspace's `snippets/` directory.
 pub fn bundle_local_file(
-    ws: &Workspace,
+    ws: Option<&Workspace>,
     path: &Path,
     opts: &BundleOptions,
 ) -> Result<BundleResult> {
@@ -365,7 +365,7 @@ pub fn bundle_local_file(
 
 /// Unrestricted local source-text bundler (for pasted C++ code in GUI/CLI).
 pub fn bundle_local_source(
-    ws: &Workspace,
+    ws: Option<&Workspace>,
     source_text: &str,
     base_dir: Option<&Path>,
     opts: &BundleOptions,
@@ -382,7 +382,7 @@ pub fn bundle_local_source(
 }
 
 fn bundle_internal(
-    ws: &Workspace,
+    ws: Option<&Workspace>,
     mode: SandboxMode,
     display_name: &str,
     disk_path: Option<&Path>,
@@ -397,7 +397,11 @@ fn bundle_internal(
         }
         match mode {
             SandboxMode::WorkspaceOnly => {
-                let resolved = ws.resolve(trimmed)?;
+                let ws_ref = ws.ok_or_else(|| Error::Invalid {
+                    path: "<bundle>".to_owned(),
+                    message: "workspace is required for sandboxed bundling".to_owned(),
+                })?;
+                let resolved = ws_ref.resolve(trimmed)?;
                 include_dirs.push(resolved);
             }
             SandboxMode::LocalUnrestricted => {
@@ -407,7 +411,7 @@ fn bundle_internal(
             }
         }
     }
-    let snippets_dir = ws.root().join("snippets");
+    let snippets_dir = ws.map(|w| w.root().join("snippets"));
 
     let mut ctx = BundlerCtx {
         ws,
@@ -431,7 +435,8 @@ fn bundle_internal(
         && let Ok(canon) = crate::canonicalize_clean(p)
     {
         ctx.visiting.push(canon.clone());
-        if let Some(slug) = snippet_slug_for_path(&ctx.snippets_dir, &canon)
+        if let Some(ref snippets_dir) = ctx.snippets_dir
+            && let Some(slug) = snippet_slug_for_path(snippets_dir, &canon)
             && ctx.seen_snippets.insert(slug.clone())
         {
             ctx.inlined_snippets.push(slug);
@@ -510,8 +515,14 @@ impl<'a> BundlerCtx<'a> {
             if let Some(local_inc) = parse_local_include_line(trimmed) {
                 let target = self.resolve_include(display_name, disk_path, line_no, local_inc)?;
                 let target_display = self.display_path(&target);
-                let slug = snippet_slug_for_path(&self.snippets_dir, &target)
-                    .or_else(|| extract_snippet_slug_from_include(local_inc));
+                let slug = self
+                    .snippets_dir
+                    .as_deref()
+                    .and_then(|dir| snippet_slug_for_path(dir, &target))
+                    .or_else(|| {
+                        self.ws
+                            .and_then(|_| extract_snippet_slug_from_include(local_inc))
+                    });
 
                 self.edges.push(BundleIncludeEdge {
                     from_file: display_name.to_owned(),
@@ -585,14 +596,18 @@ impl<'a> BundlerCtx<'a> {
         for dir in &self.include_dirs {
             candidates.push(dir.join(raw_inc));
         }
-        candidates.push(self.snippets_dir.join(raw_inc));
+        if let Some(ref snippets_dir) = self.snippets_dir {
+            candidates.push(snippets_dir.join(raw_inc));
+        }
 
         for cand in candidates {
             if !cand.is_file() {
                 continue;
             }
             let canon = crate::canonicalize_clean(&cand).map_err(|e| io(cand.display(), e))?;
-            if self.mode == SandboxMode::WorkspaceOnly && !canon.starts_with(self.ws.root()) {
+            if self.mode == SandboxMode::WorkspaceOnly
+                && self.ws.is_none_or(|ws| !canon.starts_with(ws.root()))
+            {
                 return Err(Error::PathEscape(raw_inc.to_owned()));
             }
             return Ok(canon);
@@ -606,10 +621,14 @@ impl<'a> BundlerCtx<'a> {
     }
 
     fn display_path(&self, path: &Path) -> String {
-        if let Ok(rel) = path.strip_prefix(&self.snippets_dir) {
+        if let Some(ref snippets_dir) = self.snippets_dir
+            && let Ok(rel) = path.strip_prefix(snippets_dir)
+        {
             return path_to_slash(rel);
         }
-        if let Ok(rel) = path.strip_prefix(self.ws.root()) {
+        if let Some(ws) = self.ws
+            && let Ok(rel) = path.strip_prefix(ws.root())
+        {
             return path_to_slash(rel);
         }
         path.to_string_lossy().into_owned()
@@ -1075,5 +1094,97 @@ const char* s = "struct Fake {";
         for n in ["i", "j", "k", "add", "Commented", "Fake", "lib", "ModInt"] {
             assert!(!names.contains(&n.to_owned()), "{n} not in {names:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod workspace_free_bundler_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn bundle_local_file_without_workspace_strips_guards_ignores_comments_and_hoists_sys_headers() {
+        let dir = tempdir().expect("tempdir");
+        let inc_dir = dir.path().join("include");
+        fs::create_dir_all(&inc_dir).unwrap();
+
+        fs::write(
+            inc_dir.join("math.hpp"),
+            r#"#ifndef MATH_HPP
+#define MATH_HPP
+#include <vector>
+#include <algorithm>
+// #include "nonexistent_commented.hpp"
+inline int add(int a, int b) { return a + b; }
+#endif
+"#,
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("helper.hpp"),
+            r#"#pragma once
+#include <vector>
+#include "math.hpp"
+inline int twice(int x) { return add(x, x); }
+"#,
+        )
+        .unwrap();
+
+        let main_cpp = dir.path().join("main.cpp");
+        fs::write(
+            &main_cpp,
+            r#"#include <iostream>
+/*
+#include "also_commented.hpp"
+*/
+#include "helper.hpp"
+#include "math.hpp"
+int main() {
+    std::cout << twice(21) << '\n';
+}
+"#,
+        )
+        .unwrap();
+
+        let opts = BundleOptions {
+            include_dirs: vec![inc_dir.to_string_lossy().into_owned()],
+            compact: false,
+            include_boundary_comments: true,
+        };
+        let res = bundle_local_file(None, &main_cpp, &opts).expect("workspace-free bundle");
+
+        assert_eq!(res.system_includes, vec!["iostream", "vector", "algorithm"]);
+        assert!(res.inlined_snippets.is_empty());
+        assert_eq!(res.inlined_files.len(), 2);
+
+        // Hoisted system headers appear once at the top.
+        assert!(
+            res.code
+                .starts_with("#include <iostream>\n#include <vector>\n#include <algorithm>\n\n")
+        );
+        // Classic include guard and #pragma once are stripped.
+        assert!(!res.code.contains("#ifndef MATH_HPP"));
+        assert!(!res.code.contains("#define MATH_HPP"));
+        assert!(!res.code.contains("#pragma once"));
+        // Inlined code appears once each.
+        assert_eq!(res.code.matches("inline int add").count(), 1);
+        assert_eq!(res.code.matches("inline int twice").count(), 1);
+    }
+
+    #[test]
+    fn bundle_local_source_without_workspace_detects_cycles() {
+        let dir = tempdir().expect("tempdir");
+        fs::write(dir.path().join("a.hpp"), "#include \"b.hpp\"\n").unwrap();
+        fs::write(dir.path().join("b.hpp"), "#include \"a.hpp\"\n").unwrap();
+
+        let err = bundle_local_source(
+            None,
+            "#include \"a.hpp\"\nint main() {}\n",
+            Some(dir.path()),
+            &BundleOptions::default(),
+        )
+        .expect_err("cycle should error");
+        assert!(matches!(err, Error::DependencyCycle { .. }));
     }
 }
