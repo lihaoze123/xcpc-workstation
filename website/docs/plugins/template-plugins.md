@@ -165,6 +165,8 @@ description = "支持声明式参数与配套徽标资源的试题册模板。"
 
 ## 3. 完整字段参考
 
+本节列出 `manifest.toml` 清单字段、`#let schema` 参数契约以及 `#let render(doc)` 接收的文档字典结构。
+
 ### 3.1 `manifest.toml` 字段与大小上限
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -363,6 +365,8 @@ xcpc -w /path/to/workspace template eject plugin:my-template/sample custom-sampl
 ---
 
 ## 5. 本地联调、校验打包与常见错误
+
+在打包分发前，可通过 CLI 完成本地校验、符号链接联调与构建验证，并对照下表排查常见编译和体积错误。
 
 ### 5.1 本地校验、链接与构建验证
 

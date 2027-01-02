@@ -58,13 +58,11 @@ XCPC Workstation 采用**开放目录作为单一事实源**，所有做题元�
 
 ### `.xcpc/profile.toml`、`.xcpc/info.toml` 与 `training/vp/<session_id>.json`
 
-- **`.xcpc/profile.toml`**：按节保存可迁移个人偏好，所有字段均可选（缺省自动回退本机 `<dataDir>` 底座）：
-  - `[practice]`：`path_template_contest`、`path_template_single`、`path_template_vp`、`source_file_template`、`companion_enabled`、`companion_ports`、`companion_action`、`editor_preset` 与 `[practice.platform_aliases]`；
-  - `[appearance]`：`theme_preset`、`language`、`nav_order`、`nav_hidden`、`practice_group_by`、`library_group_by`、`ai_enabled`、`ai_mode`；
-  - `[accounts]`：各 OJ 公开 Handle（不含 Cookie）；
-  - `[extensions]`：`[[extensions.repos]]`（自定义插件源）与 `[[extensions.plugins]]`（已装扩展 ID 与启用状态）。
-- **`.xcpc/info.toml`**：保存用户手工添加的远程信息源（`[[sources]]`，不含本机绝对路径的 `local_board` 与抓取缓存）与自定义导航条目（`[[custom_nav]]`），打开工作区时按稳定 `id` 同步至本地检索索引。导出至 `.xcpc/info.toml` 时会自动将 URL 中的认证凭据、敏感查询参数以及 `config_json` 中的密钥字段替换为 `[REDACTED]`。
-- **`training/vp/<session_id>.json`**：每场本地 VP 独立存为一个 JSON 文件，记录 `id`、`contest_id`、`contest_title`、`team_name`、`started_at`、`ended_at`、`elapsed_seconds`、`apply_freeze`、`rule_set`、终榜汇总及按 `(timestamp_seconds, id)` 升序排列的 `runs` 数组，避免多机合并冲突。
+`.xcpc/profile.toml` 按节保存可迁移个人偏好，所有字段均可选，缺省时回退本机 `<dataDir>` 底座：`[practice]` 保存 `path_template_contest`、`path_template_single`、`path_template_vp`、`source_file_template`、`companion_enabled`、`companion_ports`、`companion_action`、`editor_preset` 与 `[practice.platform_aliases]`；`[appearance]` 保存 `theme_preset`、`language`、`nav_order`、`nav_hidden`、`practice_group_by`、`library_group_by`、`ai_enabled` 与 `ai_mode`；`[accounts]` 仅保存各 OJ 公开 Handle（不含 Cookie）；`[extensions]` 保存 `[[extensions.repos]]`（自定义插件源）与 `[[extensions.plugins]]`（已装扩展 ID 与启用状态）。
+
+`.xcpc/info.toml` 保存用户手工添加的远程信息源（`[[sources]]`，不含本机绝对路径的 `local_board` 与抓取缓存）与自定义导航条目（`[[custom_nav]]`），打开工作区时按稳定 `id` 同步至本地检索索引。导出至 `.xcpc/info.toml` 时会自动将 URL 中的认证凭据、敏感查询参数以及 `config_json` 中的密钥字段替换为 `[REDACTED]`。
+
+`training/vp/<session_id>.json` 为每场本地 VP 单独存为一个 JSON 文件，记录 `id`、`contest_id`、`contest_title`、`team_name`、`started_at`、`ended_at`、`elapsed_seconds`、`apply_freeze`、`rule_set`、终榜汇总及按 `(timestamp_seconds, id)` 升序排列的 `runs` 数组，避免多机合并冲突。
 
 ---
 
@@ -138,13 +136,9 @@ editor_preset = "vscode"
 
 ### Frontmatter 字段说明
 
-| 字段 | 类型 | 必填 | 说明 |
-| :--- | :--- | :--- | :--- |
-| `created` | `string` | 否 | 创建时间（ISO-8601）。缺省时取文件名中的时间，再退回文件修改时间。 |
-| `updated` | `string` | 否 | 最后编辑时间（ISO-8601），由应用在保存时更新。 |
-| `links` | `table` | 否 | 关联对象，各项均为字符串数组且可省略：`problems`（`board:<比赛>/<题号>` 或 `<平台>:<题号>`）、`vps`（VP 会话 ID）、`wikis`（百科 `doc_uid`）、`skills`（技能节点 ID）、`snippets`（算法模板 slug）。 |
+可选字段包括 ISO-8601 字符串 `created`（缺省时依次取文件名时间与文件修改时间）、由应用保存时自动更新的 ISO-8601 字符串 `updated`，以及关联对象表 `links`。`links` 下的各项均为可选字符串数组：`problems`（`board:<比赛>/<题号>` 或 `<平台>:<题号>`）、`vps`（VP 会话 ID）、`wikis`（百科 `doc_uid`）、`skills`（技能节点 ID）与 `snippets`（算法模板 slug）。
 
-标签写在正文中（`#tag`，代码与公式除外）；frontmatter 中已有的 `tags` 会合并读取，应用不写入。其余未知字段在保存时原样保留。详见 [笔记](../notes/index.md)。
+标签写在正文中（`#tag`，代码与公式除外）；frontmatter 中已有的 `tags` 会合并读取，应用不写入。其余未知字段在保存时原样保留。详见[笔记](../notes/index.md)。
 
 ---
 
@@ -152,11 +146,7 @@ editor_preset = "vscode"
 
 位于 `training/difficulty.toml`（可选，进 Git）。记录你给训练侧题目（做题、同步来的 OJ 题、VP 题）评的难度，由桌面端、`xcpc training difficulty` 或 MCP `set_training_difficulty` 原子写入，保留注释与其他条目。看板的难度分布、提交筛选与成就门槛都按它统计；没有自评的题沿用匹配到的题库题的 `difficulty`，再没有就是「未评定」。
 
-### 字段说明
-
-| 字段 | 类型 | 必填 | 说明 |
-| :--- | :--- | :--- | :--- |
-| `[problems]` | `table` | 否 | 键为训练键（小写）：`<平台>:<题号>`，VP 题为 `board:<比赛>/<题号>`；值为 `1`–`5`（`1` 很简单 … `5` 很难）。 |
+文件仅包含可选表 `[problems]`：键为小写训练键（`<平台>:<题号>`，VP 题为 `board:<比赛>/<题号>`），值为 `1`–`5`（`1` 很简单 … `5` 很难）。
 
 ### 示例
 
@@ -173,13 +163,7 @@ editor_preset = "vscode"
 
 位于 `training/bindings.json`（可选，进 Git）。将本地 VP 的榜单比赛与对应 OJ 比赛（如 Codeforces Gym、QOJ）建立映射，使 OJ 同步记录能够自动核销 VP 赛后补题状态。
 
-### 字段说明
-
-| 字段 | 类型 | 必填 | 说明 |
-| :--- | :--- | :--- | :--- |
-| `contests` | `object` | 否 | 以榜单比赛 ID 为键的映射表。 |
-| `contests.<board_id>.url` | `string` | 是 | 绑定的 OJ 比赛链接。 |
-| `contests.<board_id>.problems` | `object` | 否 | 以榜单题号（如 `"A"`）为键的题目绑定表，每项包含 `url`、可选 `platform`、`id` 与 `manual`（手动绑定标记，重绑整场时保留）。 |
+根对象包含可选映射表 `contests`（以榜单比赛 ID 为键）。每条比赛记录必填 `url`（绑定的 OJ 比赛链接），可选 `problems` 对象按榜单题号（如 `"A"`）映射到 `{ url, platform?, id?, manual? }`，其中 `manual = true` 标记手动绑定，重绑整场时会予以保留。
 
 ### 示例
 
@@ -271,12 +255,7 @@ tags = ["slope-trick"]
 
 位于 `training/skill-states.toml`（可选）。记录用户在桌面端技能树检查器（单节点或领域批量标记）、`xcpc training skill-set` 或 `xcpc training domain-set` 中设置的手动状态覆写，以原子写入持久化，绝不修改 `problem.toml`。仅保存非 `auto` 条目；恢复为 `auto` 时会自动移除对应键与时间戳。
 
-### 字段说明
-
-| 字段 | 类型 | 必填 | 说明 |
-| :--- | :--- | :--- | :--- |
-| `[states]` | `table` | 否 | `<node_id> = "learning" \| "proficient"` 映射表。`auto` 状态不写入本文件。 |
-| `[marked_at]` | `table` | 否 | `<node_id> = "<RFC 3339>"` 映射表，记录每个手动覆写的标记时间，供成就达成日期回溯使用。 |
+文件包含两张可选映射表：`[states]` 存储 `<node_id> = "learning" | "proficient"`（`auto` 状态不写入），`[marked_at]` 存储 `<node_id> = "<RFC 3339>"`，记录每次手动覆写的标记时间供成就达成日期回溯使用。
 
 ### 最小示例
 

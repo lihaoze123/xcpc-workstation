@@ -12,6 +12,8 @@ Install `xcpc` under **Settings → Toolchain & Environment → Command Line and
 
 ## Global Options & Exit Codes
 
+All subcommands share the same global flags, JSON output envelope, and exit code conventions.
+
 ### Global Options
 
 The following flags may be placed before or after any subcommand:
@@ -47,7 +49,9 @@ In `--json` mode or when `stdin` is not a TTY, `problem delete`, `contest unfree
 
 ---
 
-## Subcommand Reference (by Frequency & Domain)
+## Subcommand Reference
+
+The tables below group all CLI subcommands by frequency and functional domain.
 
 ### 1. Local C++ Environment, Practice Runs & Stress Testing
 
@@ -170,6 +174,8 @@ All commands below work globally without a workspace. When invoked inside a work
 ---
 
 ## Common Pipeline Examples
+
+These workflows combine subcommands for local environment setup, daily practice, snippet maintenance, and CI pre-contest verification.
 
 ### 1. Local C++ Environment Diagnostics, PCH Cache & Editor Setup
 

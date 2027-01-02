@@ -128,14 +128,13 @@ Under **Settings → About**, **Update Channel** switches between three channels
 
 Switching channels does not downgrade automatically. If your installed version is newer than the selected channel, the app stays on its current version until that channel publishes a higher version.
 
-- **In-place auto-update supported**: macOS `.app` (installed from `.dmg` into `/Applications` or extracted from `.tar.gz`), Windows per-user installer (`setup.exe`), Windows portable `.zip` (extracted to a user-writable directory), and Linux `.tar.gz` (extracted to a user-writable directory).
-- **System packages & read-only bundles**: Debian / Ubuntu `.deb` and Arch Linux `.pkg.tar.zst` install under `/opt/xcpc-workstation/`; upgrade by downloading the new package and installing via `apt` or `pacman`. Linux `AppImage` runs from a read-only mount; replace it with the new release from [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases).
-- **Development builds**: Builds run from source have automatic updates disabled by default.
+In-place auto-updates are supported on macOS `.app` (installed from `.dmg` into `/Applications` or extracted from `.tar.gz`), the Windows per-user installer (`setup.exe`), Windows portable `.zip` (extracted to a user-writable directory), and Linux `.tar.gz` (extracted to a user-writable directory). Debian / Ubuntu `.deb` and Arch Linux `.pkg.tar.zst` install under `/opt/xcpc-workstation/` and should be upgraded via `apt` or `pacman`; Linux `AppImage` runs from a read-only mount and should be replaced with the new release from [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases). Development builds run from source have automatic updates disabled by default.
 
 ## Optional Environment Dependencies
 
-- **C++ Compiler (for local practice judging, snippet verification, and problem authoring)**: If you plan to use [Practice Queue & Floating Window](../training/practice-workbench.md), [Three-Source Verification](../templates-trd/verification.md), or [Problem Authoring & Packages](../problem-build/index.md), ensure `g++` or `clang++` is installed locally (configurable via the `XCPC_CXX` environment variable or **Settings → Toolchain & Environment** in the desktop app). On macOS, installing GNU GCC via `brew install gcc` is recommended for full `<bits/stdc++.h>` support; the desktop app automatically discovers versioned `g++-*` binaries in `/opt/homebrew/bin` and prefers them over Apple Clang. Pure statement authoring and PDF publishing do not require a C++ compiler.
-- **CJK Fonts**: Release packages bundle Latin Modern and JetBrains Mono, and Chinese text automatically falls back to system fonts. To match the Founder font typography of the `olymp.sty` reference template, see [Font Configuration](../publishing/fonts.md).
+If you use [Practice Queue & Floating Window](../training/practice-workbench.md), [Three-Source Verification](../templates-trd/verification.md), or [Problem Authoring & Packages](../problem-build/index.md), install `g++` or `clang++` locally and optionally configure its path via `XCPC_CXX` or **Settings → Toolchain & Environment**. On macOS, install GNU GCC via `brew install gcc` for full `<bits/stdc++.h>` support; the desktop app automatically discovers versioned `g++-*` binaries in `/opt/homebrew/bin` and prefers them over Apple Clang. Pure statement authoring and PDF publishing do not require a C++ compiler.
+
+Release packages bundle Latin Modern and JetBrains Mono, and Chinese text falls back to system fonts automatically. To match the Founder font typography of the `olymp.sty` reference template, see [Font Configuration](../publishing/fonts.md).
 
 ## Next: C++ & Editor Environment Setup
 

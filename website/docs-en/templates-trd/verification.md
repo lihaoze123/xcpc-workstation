@@ -49,16 +49,15 @@ Declare one or more `[[verify]]` entries in `snippets/<slug>/snippet.toml`. The 
     adapter = "verify_conv.cpp"
     ```
 
-    - **On-demand fetch and global cache**: On first run, only `info.toml`, `checker.cpp`, `sol/correct.cpp`, `gen/`, and `common/` are fetched and cached in `~/.cache/xcpc/library-checker/<problem>/` (overridable via `XCPC_CACHE_DIR`). Test data is generated locally with the native compiler and reused, making subsequent runs completely offline with zero network traffic.
-    - **Standard limits**: Uses `timelimit` from `info.toml` and the standard Library Checker memory limit of `1024 MiB`.
+    On first run, only `info.toml`, `checker.cpp`, `sol/correct.cpp`, `gen/`, and `common/` are fetched and cached in `~/.cache/xcpc/library-checker/<problem>/` (overridable via `XCPC_CACHE_DIR`). Test data is generated locally with the native compiler and reused, making subsequent runs completely offline with zero network traffic. Runs use `timelimit` from `info.toml` and the standard Library Checker memory limit of `1024 MiB`.
 
 ## Library Checker Mirrors, Local Clones, and Offline Fallback
 
 To work reliably in restricted networks or offline pre-contest environments, Library Checker problem resolution follows a strict priority order:
 
-1. **Local cache hit**: If `info.toml`, `checker.cpp`, and `sol/correct.cpp` already exist in `~/.cache/xcpc/library-checker/<problem>/`, they are reused offline with no network request.
-2. **Local Git clone**: If a local `library-checker-problems` clone is configured (under **Settings → Extensions → Library Checker Source → Local Clone Directory**, or via the `XCPC_LC_REPO` environment variable), files are copied directly from the local repository into the cache.
-3. **Remote HTTP fetch (with optional mirror)**: Fetches from GitHub Raw; configure **Mirror Prefix** in Settings or set `XCPC_LC_MIRROR` (e.g., `https://ghproxy.net/https://raw.githubusercontent.com`).
+1. Reuse the local cache first: if `info.toml`, `checker.cpp`, and `sol/correct.cpp` already exist in `~/.cache/xcpc/library-checker/<problem>/`, they are reused offline with no network request.
+2. Fall back to a local Git clone: if a local `library-checker-problems` clone is configured (under **Settings → Extensions → Library Checker Source → Local Clone Directory**, or via the `XCPC_LC_REPO` environment variable), files are copied directly from the local repository into the cache.
+3. Fetch over HTTP with an optional mirror: download from GitHub Raw, optionally configuring **Mirror Prefix** in Settings or setting `XCPC_LC_MIRROR` (e.g., `https://ghproxy.net/https://raw.githubusercontent.com`).
 
 !!! note "Safe Offline Degradation (Never Corrupts Verified Status)"
     If a verification run involving `library_checker` is triggered while offline or experiencing network errors and the problem is not yet cached locally, that verification case returns `UNAVAILABLE` rather than `failed`. The engine **never** downgrades an already-`passed` snippet to `failed` due to network unavailability: if the content hash is unchanged, the existing `passed` status and disk cache remain intact; if the code changed, the status stays `stale`.
@@ -81,12 +80,10 @@ The engine computes a deterministic SHA-256 verification key (`content_hash`) co
 
 Reading snippet status requires zero compilation or execution. The engine statically compares the current `content_hash` against `.xcpc/snippet-verify/<slug>.json` and validates the persisted `compiled_deps` local `#include` header manifest; when an included local header or the active compiler changes without `--force`, cached `passed` or `failed` reports become `stale`:
 
-| Status | Meaning |
-| :--- | :--- |
-| `passed` | All `[[verify]]` cases passed, the current `content_hash` matches the cache, and all local headers in `compiled_deps` remain unchanged |
-| `stale` | Previously cached as `passed` or `failed`, but the snippet, any upstream dependency, an included local header, a verification script, linked problem data, or the active C++ compiler has changed |
-| `failed` | The most recent run for the current content hash had at least one failing case (`WA` / `TLE` / `MLE` / `RE` / `CE` / `JE`) |
-| `unverified` | Never verified, or no `[[verify]]` entries declared |
+- `passed`: All `[[verify]]` cases passed, the current `content_hash` matches the cache, and all local headers in `compiled_deps` remain unchanged.
+- `stale`: Previously cached as `passed` or `failed`, but the snippet, any upstream dependency, an included local header, a verification script, linked problem data, or the active C++ compiler has changed.
+- `failed`: The most recent run for the current content hash had at least one failing case (`WA` / `TLE` / `MLE` / `RE` / `CE` / `JE`).
+- `unverified`: Never verified, or no `[[verify]]` entries declared.
 
 !!! tip "Automatic Staleness Propagation from Upstream Edits"
     Suppose `ntt` depends on `modint`. As soon as you edit `snippets/modint/code.hpp`, `ntt`'s `content_hash` changes immediately even without touching `ntt`, turning its status to `stale` so you know to re-run regression tests.

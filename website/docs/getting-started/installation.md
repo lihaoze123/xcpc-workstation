@@ -128,19 +128,18 @@
 
 切换通道不支持自动降级。若当前安装的版本高于目标通道的最新版本，应用会停留在当前版本，直到目标通道发布更高版本。
 
-- **支持应用内就地更新的形态**：macOS `.app`（`.dmg` 拖入 `/Applications` 或 `.tar.gz` 解压版）、Windows 每用户安装器（`setup.exe`）、Windows 绿色便携包（`.zip` 用户可写目录解压版）与 Linux `.tar.gz` 用户可写目录解压版。
-- **系统包与只读运行形态**：Debian / Ubuntu `.deb` 与 Arch Linux `.pkg.tar.zst` 安装在 `/opt/xcpc-workstation/` 下，更新时请下载新版本包并通过 `apt` 或 `pacman` 升级；Linux `AppImage` 运行在只读挂载环境，请从 [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases) 下载新版替换。
-- **开发构建**：从源码运行的开发构建默认不启用自动更新。
+macOS `.app`（从 `.dmg` 拖入 `/Applications` 或 `.tar.gz` 解压版）、Windows 每用户安装器（`setup.exe`）、Windows 便携包（解压至用户可写目录的 `.zip`）以及 Linux `.tar.gz`（用户可写目录解压版）均支持应用内就地更新。Debian / Ubuntu `.deb` 与 Arch Linux `.pkg.tar.zst` 安装在 `/opt/xcpc-workstation/` 下，升级时请下载新版并通过 `apt` 或 `pacman` 安装；Linux `AppImage` 运行在只读挂载环境，请直接从 [GitHub Releases](https://github.com/lihaoze123/xcpc-workstation/releases) 下载新版替换。从源码运行的开发构建默认不启用自动更新。
 
 ## 可选环境依赖
 
-- **C++ 编译器（用于本地做题评测、算法模板验证与题目构建）**：如果需要使用 [做题队列与悬浮小窗](../training/practice-workbench.md)、[三源自动验证](../templates-trd/verification.md) 或 [题目构建与数据包](../problem-build/index.md)，请确保本机已安装 `g++` 或 `clang++`（可通过环境变量 `XCPC_CXX` 或桌面端 **「设置 → 工具链与环境」** 指定路径）。macOS 推荐通过 `brew install gcc` 安装 GNU GCC（完整支持 `<bits/stdc++.h>`，桌面端会自动扫描 `/opt/homebrew/bin` 下的 `g++-*` 并优先选用）。纯题面编写与 PDF 出版不需要 C++ 编译器。
-- **中文字体**：安装包已内置 Latin Modern 与 JetBrains Mono，中文默认自动回退到系统字体。若需要与 `olymp.sty` 基准一致的方正字体效果，请参阅 [字体配置](../publishing/fonts.md)。
+如需使用[做题队列与悬浮小窗](../training/practice-workbench.md)、[三源自动验证](../templates-trd/verification.md)或[题目构建与数据包](../problem-build/index.md)，本机需安装 `g++` 或 `clang++`，可通过环境变量 `XCPC_CXX` 或桌面端 **「设置 → 工具链与环境」** 指定路径。macOS 建议通过 `brew install gcc` 安装 GNU GCC 以完整支持 `<bits/stdc++.h>`，桌面端会自动扫描 `/opt/homebrew/bin` 下的 `g++-*` 并优先选用。纯题面编写与 PDF 出版不需要 C++ 编译器。
+
+安装包已内置 Latin Modern 与 JetBrains Mono，中文默认回退到系统字体。若需要与 `olymp.sty` 基准一致的方正字体效果，请参阅[字体配置](../publishing/fonts.md)。
 
 ## 下一步：C++ 与编辑器环境配置
 
-安装完成后，建议前往 [C++ 与编辑器环境配置](./cpp-environment.md) 完成一站式环境准备（通过桌面端 **「设置 → 工具链与环境」** 或 `xcpc env` 命令行）：
+安装完成后，建议前往[C++ 与编辑器环境配置](./cpp-environment.md)，通过桌面端 **「设置 → 工具链与环境」** 或 `xcpc env` 命令行完成本地环境准备：
 
 - 运行 `xcpc env doctor` 检查本地编译器、`<bits/stdc++.h>`、预编译头、ASan/UBSan、`gdb`/`clangd` 与 Competitive Companion 监听端口；
-- 运行 `xcpc env pch build` 构建 `bits/stdc++.h.gch` 预编译头，大幅加速本地编译；
-- 运行 `xcpc env setup` 一键无损生成 VS Code / Cursor 与 `clangd` 配置（自动注入 `-I snippets` 与 `-DLOCAL`），并配置浏览器接题插件。
+- 运行 `xcpc env pch build` 构建 `bits/stdc++.h.gch` 预编译头，加速本地编译；
+- 运行 `xcpc env setup` 无损生成 VS Code / Cursor 与 `clangd` 配置（自动注入 `-I snippets` 与 `-DLOCAL`），并配置浏览器接题插件。

@@ -181,12 +181,9 @@ xcpc package build a-plus-b --sanitize
 xcpc package build a-plus-b --sanitize --tests 1,2,max --solutions std,alt_ac
 ```
 
-体检模式的隔离与放宽策略：
+体检模式采用 `-O1 -std=c++<ver> -fsanitize=address,undefined -fno-omit-frame-pointer -g -fno-sanitize-recover=undefined` 编译，并将可执行文件独立缓存在 `~/.cache/xcpc/sanitize/bin/`、报告写入 `build/problems/<slug>/sanitizer-report.json`，**绝不覆盖**正常的 `report.json`、`verified_report.json` 或 `samples/`。
 
-- **编译标志**：`-O1 -std=c++<ver> -fsanitize=address,undefined -fno-omit-frame-pointer -g -fno-sanitize-recover=undefined`。
-- **缓存与产物隔离**：可执行文件存入 `~/.cache/xcpc/sanitize/bin/`，报告独立写入 `build/problems/<slug>/sanitizer-report.json`，**绝不覆盖**正常的 `report.json`、`verified_report.json` 或 `samples/`。
-- **限制自动放宽**：时间限制自动放宽为 $\max(5 \times \text{TL}, 5000\text{ms})$，并禁用虚拟内存 `RLIMIT_AS` 与 RSS MLE 拦截，避免 ASan 影子内存与插桩开销造成误报。
-- **结构化诊断**：自动从 stderr 提取 `AddressSanitizer` / `UndefinedBehaviorSanitizer` 摘要与关键栈帧。
+运行时时间限制自动放宽为 $\max(5 \times \text{TL}, 5000\text{ms})$，并禁用虚拟内存 `RLIMIT_AS` 与 RSS MLE 拦截，避免 ASan 影子内存与插桩开销造成误报；同时自动从 stderr 提取 `AddressSanitizer` / `UndefinedBehaviorSanitizer` 摘要与关键栈帧。
 
 ## 外部验题人试跑与收编
 

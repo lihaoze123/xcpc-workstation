@@ -52,18 +52,11 @@ xcpc trd show icpc-regional
 
 ## Built-in Typesetting Templates
 
-XCPC Workstation ships with two print-ready grayscale Typst templates tailored to different workflows. Both support declarative tuning via `[template-options.<template>]` and can be forked into custom workspace templates using `xcpc template fork` (with optional `templates/<name>/` companion directories); an individual handbook can also use a local `trds/<id>/template.typ` with an optional `trds/<id>/template/` companion directory:
+XCPC Workstation ships with two print-ready grayscale Typst templates tailored to different workflows. Both support declarative tuning via `[template-options.<template>]` and can be forked into custom workspace templates using `xcpc template fork` (with optional `templates/<name>/` companion directories); an individual handbook can also use a local `trds/<id>/template.typ` with an optional `trds/<id>/template/` companion directory.
 
-| Template ID | Paper & Layout | Default Columns / Size | Typical Use Case |
-| :--- | :--- | :--- | :--- |
-| `trd-compact` (default) | Landscape A4, compact multi-column, grayscale print | 3 columns / `7.5pt` (2/3/4 columns) | 25-page printed contest reference handbook |
-| `trd-book` | Portrait A4, serif prose, grayscale print | 1 column / `10pt` (1/2 columns) | Pre-contest study notes, derivations, and mixed formula/code booklets |
+The default `trd-compact` template uses a compact multi-column landscape A4 layout (3 columns and `7.5pt` body text by default, configurable to 2/3/4 columns) built for 25-page printed contest handbooks. The `trd-book` template uses a portrait A4 serif layout (1 column and `10pt` body text by default, configurable to 1/2 columns) suited for pre-contest study notes, derivations, and mixed formula/code booklets.
 
-Both templates natively provide:
-
-- **Automatic table of contents and headers/footers**: Generates chapter navigation and page numbers for fast lookup during a contest.
-- **KACTL++ cumulative checksum margin**: Prints line numbers and 6-character cumulative MD5 digests at every `hash-interval`, along with the terminal verification command below the table of contents when `hash-interval > 0`. When `strip-comments = true`, comments are stripped and blank lines collapsed **before** computing checksums so the printed code and printed digests match exactly.
-- **Dependency badges**: Automatically strips `#include "<slug>/code.hpp"` from the code body and displays required upstream snippets cleanly in the item header.
+Both templates generate a table of contents with headers and page numbers, strip `#include "<slug>/code.hpp"` from code bodies, and display upstream dependencies in each item header. They also print a KACTL++ cumulative checksum margin—line numbers and 6-character cumulative MD5 digests every `hash-interval` lines, plus the terminal verification command below the table of contents when `hash-interval > 0`. When `strip-comments = true`, comments are stripped and blank lines collapsed **before** computing checksums so the printed code and printed digests match exactly.
 
 ## Pre-Print Checks (`xcpc trd check`)
 
@@ -113,10 +106,9 @@ xcpc trd freeze icpc-regional
 xcpc trd freeze icpc-regional --strict
 ```
 
-Post-finalization guarantees match contest finalization (see [Contest Assembly & Finalization](../publishing/contests.md)):
+Post-finalization guarantees match contest finalization (see [Contest Assembly & Finalization](../publishing/contests.md)). A handbook with `frozen = true` in `trd.toml` rejects all mutations at the Core layer, and subsequent previews, checks, and exports read directly from `trds/<id>/snapshot/`, completely unaffected by later edits to `snippets/`.
 
-- **Strict read-only enforcement**: A handbook with `frozen = true` in `trd.toml` rejects all mutations at the Core layer. Subsequent previews, checks, and exports read directly from `trds/<id>/snapshot/` and are **completely unaffected** by later edits to `snippets/`.
-- **Reversible reopening with diff summary**: To revise a finalized handbook against the latest snippet library, reopen it from the desktop UI (**Reopen**) or CLI. Before unfreezing, the system compares `snapshot/` against current `snippets/` (code changes, note changes, metadata changes, or deleted snippets) and requires confirmation (pass `--yes` in CLI to skip interactive prompt):
+To revise a finalized handbook against the latest snippet library, reopen it from the desktop UI (**Reopen**) or CLI. Before unfreezing, the system compares `snapshot/` against current `snippets/` (code changes, note changes, metadata changes, or deleted snippets) and requires confirmation (pass `--yes` in CLI to skip the interactive prompt):
 
 ```bash
 xcpc trd unfreeze icpc-regional

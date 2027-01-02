@@ -4,6 +4,8 @@ In XCPC Workstation, a contest (`contests/<id>/contest.toml`) is an ordered coll
 
 ## Live-Reference Composition & Metadata Overrides
 
+A contest declares its problem ordering and contest-specific overrides in `contest.toml`, referencing problems live from the library until finalized.
+
 ### `contest.toml` Example
 
 ```toml
@@ -38,14 +40,11 @@ sample-layout = "wide"            # Per-problem template option override
 
 ### Live-Reference Rules & Override Boundaries
 
-- **Automatic Sync**: Fixing a typo or updating a sample in the problem library immediately updates every **unfinalized** contest that references that problem.
-- **Automatic Label Reordering**: Reordering problems by dragging in the desktop app or via the CLI automatically reassigns labels `A`, `B`, `C`, … up to a maximum of 26 problems (`A`–`Z`).
-- **Removing a Problem from a Draft Contest**: Right-click any problem in the contest view or Publishing Studio outline and select **Remove from Contest** (available only for draft, unlocked contests). If the problem has contest-level overrides, a confirmation prompt appears before clearing them; remaining problems are automatically re-lettered `A`–`Z`, while the problem itself remains intact in the library.
-- **Allowed Overrides**:
-  - Metadata: `title`, `limits` (`time` / `memory` / `input` / `output`)
-  - Per-problem template options: `[problem.options.<template>]` (e.g., `show-metadata`, `sample-layout`, `prob-type`)
-- **Disallowed Overrides**: **Statement prose, samples, and images cannot be overridden at the contest layer.** If a contest needs a modified statement or sample variant, duplicate the problem in the library first (**Duplicate Problem…** in the desktop app or `xcpc problem duplicate <src> <new>`), then reference the new problem in the contest.
-- **Scope of Limit Overrides**: `limits` overrides in `contest.toml` apply to statement publishing, contest-scoped builds (`--contest <id>`), contest readiness audit, finalization, and OJ export. Contest audit, finalization, and OJ export require `xcpc package build <slug> --strict --contest <id>` so verification artifacts exist under `build/contests/<id>/<label>/`.
+Fixing a typo or updating a sample in the problem library immediately updates every **unfinalized** contest that references that problem. Reordering problems by dragging in the desktop app or via the CLI automatically reassigns labels `A`, `B`, `C`, … up to a maximum of 26 problems (`A`–`Z`). To remove a problem from a draft contest, right-click it in the contest view or Publishing Studio outline and select **Remove from Contest** (available only for draft, unlocked contests); if the problem has contest-level overrides, a confirmation prompt appears before clearing them, remaining problems are re-lettered `A`–`Z`, and the problem itself remains intact in the library.
+
+Only metadata (`title` and `limits`: `time` / `memory` / `input` / `output`) and per-problem template options (`[problem.options.<template>]`, such as `show-metadata`, `sample-layout`, and `prob-type`) can be overridden at the contest layer. **Statement prose, samples, and images cannot be overridden at the contest layer.** If a contest needs a modified statement or sample variant, duplicate the problem in the library first (**Duplicate Problem…** in the desktop app or `xcpc problem duplicate <src> <new>`), then reference the new problem in the contest.
+
+`limits` overrides in `contest.toml` apply to statement publishing, contest-scoped builds (`--contest <id>`), contest readiness audit, finalization, and OJ export. Contest audit, finalization, and OJ export require `xcpc package build <slug> --strict --contest <id>` so verification artifacts exist under `build/contests/<id>/<label>/`.
 
 ### CLI Composition & Override Commands
 
@@ -70,9 +69,9 @@ xcpc show contest spring-2026
 
 XCPC Workstation supports three publishing formats. The desktop app (**Export PDF** in the studio top bar), CLI (`xcpc build`), and MCP produce identical PDFs (written to `build/` by default with automatic title-based filenames and embedded PDF metadata such as Title and Author):
 
-1. **Contest Statement Booklet**: Includes cover page and problem list page (enabled by default when there is more than 1 problem), per-problem page breaks, and consistent headers/footers.
-2. **A4 Editorial Booklet (`--editorial`)**: Uses the same paper size, margins, and typography as the statement booklet, opening with a title page and clickable table of contents, per-problem page breaks, PDF bookmarks, problem metadata, and monochrome-highlighted code blocks. Problems without `editorial.md` are skipped with a warning.
-3. **Single-Problem PDF / Ad-hoc Booklet**: `xcpc build problem <id>` exports a standalone problem without a cover page or letter prefix; `xcpc build problems <id1> <id2> ...` combines arbitrary problems into an ad-hoc booklet.
+1. Contest Statement Booklet: includes cover page and problem list page (enabled by default when there is more than 1 problem), per-problem page breaks, and consistent headers/footers.
+2. A4 Editorial Booklet (`--editorial`): uses the same paper size, margins, and typography as the statement booklet, opening with a title page and clickable table of contents, per-problem page breaks, PDF bookmarks, problem metadata, and monochrome-highlighted code blocks. Problems without `editorial.md` are skipped with a warning.
+3. Single-Problem PDF / Ad-hoc Booklet: `xcpc build problem <id>` exports a standalone problem without a cover page or letter prefix; `xcpc build problems <id1> <id2> ...` combines arbitrary problems into an ad-hoc booklet.
 
 ### Duplex Blank Pages (`blank-pages`)
 
@@ -94,13 +93,13 @@ xcpc contest freeze spring-2026 --strict
 
 `--stage` accepts `ready` or `release` and defaults to `ready`. `--strict` is an alias for `--stage release` that blocks finalization on readiness audit failures, and cannot be combined with `--stage`. The Core executes finalization atomically in three steps:
 
-1. **Integrity Preflight**: Compiles both statement and editorial booklets in full and runs `xcpc-lint`. Any `error`-level diagnostic blocks finalization, while warnings do not. For problems with authoring packages, it also verifies the contest-scoped strict verification report, content hash, and built test outputs under `build/contests/<id>/<label>/` without compiling or running code. When `--stage release` or `--strict` is set, the contest readiness audit must also pass.
-2. **Read-Only Snapshot Creation**: Writes `frozen = true` and saves the following into `contests/<id>/snapshot/`:
+1. Integrity preflight: compiles both statement and editorial booklets in full and runs `xcpc-lint`. Any `error`-level diagnostic blocks finalization, while warnings do not. For problems with authoring packages, it also verifies the contest-scoped strict verification report, content hash, and built test outputs under `build/contests/<id>/<label>/` without compiling or running code. When `--stage release` or `--strict` is set, the contest readiness audit must also pass.
+2. Read-only snapshot creation: writes `frozen = true` and saves the following into `contests/<id>/snapshot/`:
    - Per-problem archives under `contests/<id>/snapshot/<label>/` containing `problem.toml` with contest overrides merged, `statement*.md`, `editorial.md`, root `*.typ` helper files, problem-root C/C++ headers (`*.h`, `*.hpp`, `*.hh`, `*.hxx`), judge sources (`checker*.cpp`, `validator*.cpp`, `interactor*.cpp`), `[[attachment]]` files declared in `problem.toml` (including paths outside `attachments/`), and the `samples/`, `assets/`, `attachments/`, `resources/`, `generators/`, `solutions/`, `tests/`, and `grader/` directories
    - Workspace-root `testlib.h` archived at `contests/<id>/snapshot/testlib.h` when present
    - Active template and config: single-file templates remain flat as `template.typ`, while multi-file template bundles (including plugin templates or workspace/contest templates with companion directories) are archived under `snapshot/template/` and `snapshot/editorial-template/` with the entry recorded in `template.toml`, alongside `templates/preamble.typ`, template assets, and `template.toml`
    - Exported statement booklet PDF and editorial booklet PDF (omitted if no editorials exist)
-3. **Read-Only Guard**: Once finalized, the Core enforces strict read-only protection on the entire contest and `snapshot/`, rejecting any edits to metadata, problem ordering, or overrides. Subsequent previews, renders, and exports read directly from `snapshot/`, unaffected by later edits in the library or workspace templates.
+3. Read-only guard: once finalized, the Core enforces strict read-only protection on the entire contest and `snapshot/`, rejecting any edits to metadata, problem ordering, or overrides. Subsequent previews, renders, and exports read directly from `snapshot/`, unaffected by later edits in the library or workspace templates.
 
 !!! tip "Commit `snapshot/` to Git"
     `contests/<id>/snapshot/` is a formal contest archive and should be committed to Git alongside `contest.toml` so the exact booklet can be viewed or reprinted years later.

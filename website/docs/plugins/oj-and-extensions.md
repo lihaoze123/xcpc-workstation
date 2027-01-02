@@ -16,6 +16,8 @@ title: OJ 数据源与扩展点
 
 ### 完整可运行示例
 
+下面的 `manifest.toml` 与 `index.js` 组成一个可直接校验、测试与链接的最小 `oj_source` 插件。
+
 #### `manifest.toml`
 
 `oj_source` 插件必须通过 `[permissions].domains` 显式声明允许访问的 HTTPS 域名白名单（禁止使用 `*`）；若平台接口需要 API Token，可同时声明 `credentials` 能力与 `[[credentials]]` 表单项，由操作系统安全凭据库托管：
@@ -213,16 +215,17 @@ module.exports = {
 
 ### 原生难度、Rating 色阶与平台信息（`[difficulty]` / `[rating]` / `[oj]`）
 
-自 `@xcpc-workstation/plugin-sdk` `v0.4.0` 起，宿主不再做跨平台难度换算（`normalizeRating`）；原生难度只作参考显示，题目难度由用户自己评（1–5 五档）：
+自 `@xcpc-workstation/plugin-sdk` `v0.4.0` 起，宿主不再做跨平台难度换算（`normalizeRating`）；原生难度只作参考显示，题目难度由用户自己评（1–5 五档）。
 
-- **`[difficulty]`（题目难度体系）**：支持 `kind = "rating"`（连续数值分档，按严格递增 `min` 匹配，字段 `{ min, label, label_en?, color }`）与 `kind = "tiers"`（离散整数档位，按 `value == raw_rating` 匹配，字段 `{ value, label, label_en?, color }`）。宿主只用它在提交、题单题目等处显示原生难度标签与颜色。
-- **`[rating]`（账号 / 比赛 Rating 色阶，可选）**：结构为 `tiers = [{ min, label, label_en?, color }]`；未声明且 `[difficulty].kind == "rating"` 时自动复用 `[difficulty]`。
-- **`[oj]`（OJ 通用元信息，可选）**：
-  - `handle_placeholder` / `handle_placeholder_en`：账号输入框占位提示；
-  - `short_name`：可选平台短名称（如 `"QOJ"`），用于训练看板、筛选标签与图表 Tab；缺省时回退到插件 `name`。
-  - `slug_prefix`：通过 URL 收录题目时生成建议 ID 的前缀（`1..=16` 位小写字母/数字/`-`，缺省回退插件 ID）。
-  - `[oj.web_login]`（可选）：声明桌面端内置 WebView 网页登录配置（`login_url`、可选 `origin`、`check_js`、`extract_handle_js`）。用户通过网页登录后，`host.session.isLoggedIn()` 返回 `true`，未显式附带 `Cookie` 请求头的同源 `host.http.fetch` 将自动由桌面端隐藏 WebView 代理执行（完整保留 `HttpOnly` 与会话 Cookie）；手动 Cookie 仍作为 CLI/高级回退保留。
-- **不参与统计**：分组、筛选、看板统计、技能树与成就门槛只用用户自评的难度（`training/difficulty.toml` 与 `problem.toml` 的 `difficulty`），原生难度不换算、不排序；旧清单档位上的 `priority` 字段会被忽略。
+`[difficulty]` 定义题目难度体系，支持 `kind = "rating"`（连续数值分档，按严格递增 `min` 匹配，字段 `{ min, label, label_en?, color }`）与 `kind = "tiers"`（离散整数档位，按 `value == raw_rating` 匹配，字段 `{ value, label, label_en?, color }`）。宿主只用它在提交、题单题目等处显示原生难度标签与颜色。
+
+`[rating]` 为可选的账号与比赛 Rating 色阶，结构为 `tiers = [{ min, label, label_en?, color }]`；未声明且 `[difficulty].kind == "rating"` 时自动复用 `[difficulty]`。
+
+`[oj]` 提供可选的平台通用元信息，包含账号输入框占位提示 `handle_placeholder` / `handle_placeholder_en`、用于训练看板与图表标签页的短名称 `short_name`（如 `"QOJ"`，缺省回退插件 `name`），以及通过 URL 收录题目时生成建议 ID 的前缀 `slug_prefix`（`1..=16` 位小写字母、数字或 `-`，缺省回退插件 ID）。
+
+如需支持浏览器 Cookie 或安全校验，可在 `[oj.web_login]` 中声明桌面端内置 WebView 网页登录配置（`login_url`、可选 `origin`、`check_js`、`extract_handle_js`）。用户通过网页登录后，`host.session.isLoggedIn()` 返回 `true`，未显式附带 `Cookie` 请求头的同源 `host.http.fetch` 将自动由桌面端隐藏 WebView 代理执行（完整保留 `HttpOnly` 与会话 Cookie）；手动 Cookie 仍作为 CLI 或高级回退保留。
+
+原生难度不参与统计：分组、筛选、看板统计、技能树与成就门槛只使用用户自评的难度（`training/difficulty.toml` 与 `problem.toml` 的 `difficulty`），原生难度不换算、不排序；旧清单档位上的 `priority` 字段会被忽略。
 
 ### `oj_source` 钩子契约速查
 
@@ -353,11 +356,11 @@ extension = "zip"
 
 导出 `exportPackage(ctx, exporterId?)`（`ctx: ExportContext` 包含 `kind: "problem" | "contest"`、`id`、`title`、`metadata`、`statement_md?`、`editorial_md?`、`samples?`、`pdf_base64?`、`problems?`），返回 `ExportOutput`（`{ files: [{ path, text?, content_base64? }], summary? }`）：
 
-当导出对象为比赛（`kind: "contest"`）时，`ExportContext` 按以下规则组装：
+当导出对象为比赛（`kind: "contest"`）时，`ExportContext` 的顶层 `title` 取自 `contest.meta.name`，`metadata` 为序列化后的 `contest.meta`，`problems` 为按赛题顺序排列的子 `ExportContext` 数组，顶层的 `statement_md`、`editorial_md` 与 `samples` 均省略。
 
-- **顶层字段**：`title` 取自 `contest.meta.name`，`metadata` 为序列化后的 `contest.meta`，`problems` 为按赛题顺序排列的子 `ExportContext` 数组；顶层的 `statement_md`、`editorial_md` 与 `samples` 均省略。
-- **冻结快照与覆写合并**：已冻结比赛从 `contests/<id>/snapshot/` 读取隔离快照，不受题库后续修改影响。每道子题的 `metadata` 与 `title` 均已合并比赛级覆写（`title`、`limits` 与按模板分命名空间的 `template_options`），`statement_md` 优先选取与比赛语言 `contest.meta.language` 匹配的题面，缺失时依次回退到无语言标记的 `statement.md` 及首个可用题面。
-- **`pdf_base64` 填充规则**：子题条目中的 `pdf_base64` 始终不设置；顶层 `pdf_base64` 在桌面端导出时读取缓存 PDF——已冻结比赛仅读取 `contests/<id>/snapshot/<id>.pdf`（缺失时不回退到 `build/<id>.pdf`），未冻结比赛读取 `build/<id>.pdf`；在 CLI 中执行 `xcpc export <plugin>:<exporter>` 时，仅在传入 `--with-pdf` 时现场编译并附带 `pdf_base64`，否则省略。
+已冻结比赛从 `contests/<id>/snapshot/` 读取隔离快照，不受题库后续修改影响。每道子题的 `metadata` 与 `title` 均已合并比赛级覆写（`title`、`limits` 与按模板分命名空间的 `template_options`），`statement_md` 优先选取与比赛语言 `contest.meta.language` 匹配的题面，缺失时依次回退到无语言标记的 `statement.md` 及首个可用题面。
+
+子题条目中的 `pdf_base64` 始终不设置。顶层 `pdf_base64` 在桌面端导出时读取缓存 PDF：已冻结比赛仅读取 `contests/<id>/snapshot/<id>.pdf`（缺失时不回退到 `build/<id>.pdf`），未冻结比赛读取 `build/<id>.pdf`。在 CLI 中执行 `xcpc export <plugin>:<exporter>` 时，仅在传入 `--with-pdf` 时现场编译并附带 `pdf_base64`，否则省略。
 
 ```js
 function exportPackage(ctx) {
@@ -377,6 +380,8 @@ module.exports = { exportPackage };
 ---
 
 ## 3. 工作区读写与通用宿主 API
+
+除特定扩展点钩子外，插件还可按权限申请工作区读写能力，或直接调用宿主内置的渲染、归档、哈希与 HTML 解析工具。
 
 ### 工作区访问（`workspace_read` / `workspace_write`）
 
@@ -459,9 +464,9 @@ const digestBin = host.crypto.sha256(zipB64, "base64");
 
 ## 4. 信息源插件（`info_source`） {#info-source}
 
-在 `manifest.toml` 中声明 `capabilities = ["info_source"]`，可向「信息」空间提供资源导航包、纯声明式公告提取规则、QuickJS 动态抓取源或赛站榜单数据源（上述形态可自由组合，且至少声明 `[[nav_packs]]`、`[[declarative_feeds]]`、`[[info_feeds]]`、`[[board_sources]]` 或 `nav_dynamic = true` 之一）。
+在 `manifest.toml` 中声明 `capabilities = ["info_source"]`，可向「信息」空间提供资源导航包、纯声明式公告提取规则、QuickJS 动态抓取源或赛站榜单数据源（上述模式可自由组合，且至少声明 `[[nav_packs]]`、`[[declarative_feeds]]`、`[[info_feeds]]`、`[[board_sources]]` 或 `nav_dynamic = true` 之一）。
 
-### 形态 A：纯声明式导航包与声明式提取（零 JS、免信任弹窗）
+### 模式 A：纯声明式导航包与声明式提取（零 JS、免信任弹窗）
 
 仅声明本地只读 `.toml` / `.json` 清单且无敏感权限时，无需提供 `index.js`，安装即可启用且不触发 `pending_trust` 信任弹窗：
 
@@ -486,7 +491,7 @@ entry = "feeds/announcements.toml"
 - 导航包布局与字段：导航包分类支持 `layout = "grid"`（默认）与 `layout = "table"`（可配 `column_labels = { copy?, meta?, note? }`）；条目支持可选 `url` 与 `copy_value`（至少提供其一，`copy_value` 上限 256 字符），以及 `copy_label`、`meta`、`note`、可展开的 `detail`（单语言上限 4096 字符）与 `icon`（导航包内相对路径的图片文件，不超过 256 KiB，或 `https://` 图标地址；动态 `fetchInfoNav()` 只接受 `https://`）。省略 `icon` 时，桌面端直接从条目所在站点获取图标，取不到则显示首字母徽标。
 - 清单格式：导航包（`nav/*.toml`）与声明式提取描述符（`feeds/*.toml`）的完整示例与大小护栏详见[信息中心](../info/index.md)。
 
-### 形态 B：QuickJS 动态信息源（`[[info_feeds]]` / `nav_dynamic`）
+### 模式 B：QuickJS 动态信息源（`[[info_feeds]]` / `nav_dynamic`）
 
 需要聚合 JSON API 或执行自定义 HTML 解析时，可声明 `entry = "index.js"` 与 `[permissions].domains`（触发 `pending_trust`，需执行 `xcpc plugin trust <id>`）：
 
@@ -534,7 +539,7 @@ module.exports = { fetchInfoFeed };
 
 > 插件返回的 `content`（`content_format` 支持 `"markdown"`、`"html"`、`"text"`）与链接均由 Rust Core 统一清洗与协议校验（仅允许 `http://`/`https://`，远程图片不自动拉取）。
 
-### 形态 C：QuickJS 榜单数据源（`[[board_sources]]`）
+### 模式 C：QuickJS 榜单数据源（`[[board_sources]]`）
 
 如需为「信息 → 榜单」提供在线赛站目录索引（例如指向公开 RankLand `.srk.json` / XCPCIO / CLICS 镜像）或接入非标准外榜，可在 `manifest.toml` 中声明 `[[board_sources]]` 与 `[permissions].domains`（触发 `pending_trust`，需执行 `xcpc plugin trust <id>`）：
 
@@ -628,7 +633,7 @@ module.exports = { fetchBoardIndex, fetchBoardContest };
 
 在 `manifest.toml` 中声明 `capabilities = ["knowledge_pack"]` 与 `[[knowledge_packs]]`，即可向「信息 → 百科」分发离线算法知识库（目录或 `.kpack.tar.zst` 归档）。纯声明式 `knowledge_pack` 插件**无需 `index.js`**，未声明敏感权限时**不触发** `pending_trust` 信任弹窗。
 
-使用 CLI 一键初始化脚手架（生成 `manifest.toml`、`pack/pack.toml`、`pack/LICENSE` 与 `pack/docs/index.md`）：
+使用 CLI 初始化脚手架（生成 `manifest.toml`、`pack/pack.toml`、`pack/LICENSE` 与 `pack/docs/index.md`）：
 
 ```bash
 xcpc plugin init ./my-knowledge-pack --kind knowledge-pack
@@ -672,10 +677,11 @@ license_url = "https://creativecommons.org/licenses/by-sa/4.0/"
 
 ### 校验门禁与版权规范
 
-- **体积门禁与媒体拆分**：单个知识包目录或 `.kpack.tar.zst` 归档上限为 **`64 MiB`**（`pack.toml` 上限 `2 MiB`）。使用 `xcpc info wiki pack-build <source-dir> --out <dir>` 打包时，超限会自动将大体积位图拆分为伴生媒体包 `*-media.kpack.tar.zst` 并生成文件 SHA-256 校验表。
-- **只读与路径隔离**：禁止在 `pack.toml` 中出现任何脚本、模板覆写、网络权限或远端拉取键；所有相对路径拒绝 `..` 穿越与符号链接逃逸。
-- **CC BY-SA 4.0 TASL 署名**：CC BY-SA 4.0 知识包必须填写完整 `[attribution]`（`title`、`author`、`source`、`license_url`）并附带 `LICENSE` 文件。
-- **署名与许可要求**：CC BY-SA 4.0 与非商用（NonCommercial / CC BY-NC-SA 等）知识包必须在 `pack.toml` 提供完整 TASL 四要素署名并附带 `LICENSE` 文件。
+单个知识包目录或 `.kpack.tar.zst` 归档上限为 **`64 MiB`**（`pack.toml` 上限 `2 MiB`）。使用 `xcpc info wiki pack-build <source-dir> --out <dir>` 打包时，超限会自动将大体积位图拆分为伴生媒体包 `*-media.kpack.tar.zst` 并生成文件 SHA-256 校验表。
+
+`pack.toml` 仅允许只读元数据，禁止出现任何脚本、模板覆写、网络权限或远端拉取键；所有相对路径拒绝 `..` 穿越与符号链接逃逸。
+
+对于 CC BY-SA 4.0 以及非商用（NonCommercial / CC BY-NC-SA 等）知识包，必须在 `pack.toml` 中填写完整 TASL 四要素 `[attribution]`（`title`、`author`、`source`、`license_url`）并附带 `LICENSE` 文件。
 
 ---
 

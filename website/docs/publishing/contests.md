@@ -4,6 +4,8 @@
 
 ## 活引用组卷与元数据覆写
 
+比赛通过 `contest.toml` 声明题目顺序与单场覆写，默认直接引用题库中的题目源文件。
+
 ### `contest.toml` 结构示例
 
 ```toml
@@ -38,14 +40,11 @@ sample-layout = "wide"            # 单题级模板参数覆写
 
 ### 活引用规则与覆写边界
 
-- **自动同步**：题库中修改某道题的错别字或样例后，所有引用该题且**未冻结**的比赛都会立即同步更新。
-- **题号自动重排**：在桌面端拖拽或通过 CLI 调整题目顺序后，Core 自动按序重排为 `A`、`B`、`C`……最多支持 26 道题（`A`–`Z`）。
-- **从草稿比赛中移除题目**：在比赛视图或出版工作室大纲中右键任意题目，选择 **「从比赛中移除」**（仅未冻结的草稿比赛可用）；若该题存在本场比赛覆写，会先弹出确认提示并清空对应覆写，随后将其余题目自动重排为 `A`–`Z`，同时完整保留题库中的原题。
-- **允许覆写的范围**：
-  - 元数据：`title`、`limits`（`time` / `memory` / `input` / `output`）
-  - 单题级模板参数：`[problem.options.<template>]`（如 `show-metadata`、`sample-layout`、`prob-type`）
-- **不允许覆写的范围**：**题面正文、样例与配图不可在比赛层覆写**。如果某场比赛需要修改题面或样例形成独立变体，请先在题库中复制题目（桌面端「复制题目」或 `xcpc problem duplicate <src> <new>`），再在比赛中引用新题。
-- **时限与内存覆写的作用范围**：比赛中的 `limits` 覆写同时作用于题面出版、比赛作用域构建 `--contest <id>`、比赛验题体检、定稿以及 OJ 导出。执行比赛体检、定稿或整场 OJ 导出前，需运行 `xcpc package build <slug> --strict --contest <id>`，将验收报告与测试数据生成到 `build/contests/<id>/<label>/`。
+题库中修改某道题的错别字或样例后，所有引用该题且**未冻结**的比赛都会立即同步更新。在桌面端拖拽或通过 CLI 调整题目顺序后，Core 自动按序重排为 `A`、`B`、`C`……最多支持 26 道题（`A`–`Z`）。如需从草稿比赛中移除题目，可在比赛视图或出版工作室大纲中右键任意题目并选择 **「从比赛中移除」**（仅未冻结的草稿比赛可用）；若该题存在本场比赛覆写，会先弹出确认提示并清空对应覆写，随后将其余题目自动重排为 `A`–`Z`，同时完整保留题库中的原题。
+
+比赛层仅允许覆写元数据（`title` 与 `limits` 中的 `time`、`memory`、`input`、`output`）以及单题级模板参数 `[problem.options.<template>]`（如 `show-metadata`、`sample-layout`、`prob-type`）。**题面正文、样例与配图不可在比赛层覆写**；如果某场比赛需要修改题面或样例形成独立变体，请先在题库中复制题目（桌面端「复制题目」或 `xcpc problem duplicate <src> <new>`），再在比赛中引用新题。
+
+比赛中的 `limits` 覆写同时作用于题面出版、比赛作用域构建 `--contest <id>`、比赛验题体检、定稿以及 OJ 导出。执行比赛体检、定稿或整场 OJ 导出前，需运行 `xcpc package build <slug> --strict --contest <id>`，将验收报告与测试数据生成到 `build/contests/<id>/<label>/`。
 
 ### CLI 组卷与覆写命令
 
@@ -68,11 +67,11 @@ xcpc show contest spring-2026
 
 ## PDF 出版与奇偶留白页
 
-XCPC Workstation 支持三种出版形态，桌面端（工作室顶部导出按钮）、CLI（`xcpc build`）与 MCP 产出完全一致的 PDF（默认写入 `build/` 并按标题自动命名，自动注入 Title/Author 等 PDF 元数据）：
+XCPC Workstation 支持三种出版输出，桌面端（工作室顶部导出按钮）、CLI（`xcpc build`）与 MCP 产出完全一致的 PDF（默认写入 `build/` 并按标题自动命名，自动注入 Title/Author 等 PDF 元数据）：
 
-1. **整本试题册**：包含封面与试题列表页（多于 1 题时默认开启）、每题独立起页与统一页眉页脚。
-2. **A4 题解册（`--editorial`）**：沿用题面册的纸张、版心与字体体系，首页为扉页与带跳转链接的目录，每题独立起页并自动生成 PDF 书签，展示元信息与单色高亮代码块；未撰写 `editorial.md` 的题目自动跳过并输出警告。
-3. **单题 PDF / 临时合集**：`xcpc build problem <id>` 导出无封面无题号前缀的单题 PDF；`xcpc build problems <id1> <id2> ...` 可临时将多道题合并为一本册子。
+1. 整本试题册：包含封面与试题列表页（多于 1 题时默认开启）、每题独立起页与统一页眉页脚。
+2. A4 题解册（`--editorial`）：沿用题面册的纸张、版心与字体体系，首页为扉页与带跳转链接的目录，每题独立起页并自动生成 PDF 书签，展示元信息与单色高亮代码块；未撰写 `editorial.md` 的题目自动跳过并输出警告。
+3. 单题 PDF 与临时合集：`xcpc build problem <id>` 导出无封面无题号前缀的单题 PDF；`xcpc build problems <id1> <id2> ...` 可临时将多道题合并为一本册子。
 
 ### 双面打印奇偶留白页（`blank-pages`）
 
@@ -94,13 +93,13 @@ xcpc contest freeze spring-2026 --strict
 
 `--stage` 可选 `ready` 或 `release`，默认为 `ready`；`--strict` 等价于 `--stage release`，不可与 `--stage` 同时传入，会在定稿前额外执行整场验题体检门禁。冻结流程在 Core 层按以下步骤原子执行：
 
-1. **完整性校验**：完整编译试题册与题解册并执行 `xcpc-lint`，存在 `error` 级诊断时拒绝冻结。带题目包的题目还会校验 `build/contests/<id>/<label>/` 下该比赛作用域的最近一次严格验收报告、内容哈希与已构建测试文件是否一致，不暗中编译或跑数；启用 `--stage release` 或 `--strict` 时，还会要求整场验题体检通过。
-2. **生成只读快照**：在 `contests/<id>/snapshot/` 中固化以下内容并写入 `frozen = true`：
+1. 完整性校验：完整编译试题册与题解册并执行 `xcpc-lint`，存在 `error` 级诊断时拒绝冻结。带题目包的题目还会校验 `build/contests/<id>/<label>/` 下该比赛作用域的最近一次严格验收报告、内容哈希与已构建测试文件是否一致，不暗中编译或跑数；启用 `--stage release` 或 `--strict` 时，还会要求整场验题体检通过。
+2. 生成只读快照：在 `contests/<id>/snapshot/` 中固化以下内容并写入 `frozen = true`：
    - 每道题归档到 `contests/<id>/snapshot/<label>/`，包含合并覆写后的 `problem.toml`、`statement*.md`、`editorial.md`、根目录 `*.typ` 辅助文件、题目根目录 C/C++ 头文件（`*.h`、`*.hpp`、`*.hh`、`*.hxx`）、评测源码（`checker*.cpp`、`validator*.cpp`、`interactor*.cpp`）、`problem.toml` 中声明的 `[[attachment]]` 文件（含位于 `attachments/` 之外的路径），以及 `samples/`、`assets/`、`attachments/`、`resources/`、`generators/`、`solutions/`、`tests/` 与 `grader/` 目录
    - 若工作区根目录存在 `testlib.h`，同步归档至 `contests/<id>/snapshot/testlib.h`
    - 当前生效的模板与配置：单文件模板保持平铺的 `template.typ`，多文件模板包（含插件模板包或带伴随目录的工作区/比赛模板）归档到 `snapshot/template/` 与 `snapshot/editorial-template/`（并在 `template.toml` 记录入口），同时归档 `templates/preamble.typ`、模板静态资源与解析后的 `template.toml`
    - 当时导出的试题册 PDF 与题解册 PDF，无题解时不生成题解册 PDF
-3. **只读保护**：冻结后，Core 层对整场比赛与 `snapshot/` 强制只读，拒绝任何修改比赛元数据、题目列表或覆写的请求；后续渲染、预览与导出始终直接读取 `snapshot/`，不受题库或工作区模板后续改动影响。
+3. 只读保护：冻结后，Core 层对整场比赛与 `snapshot/` 强制只读，拒绝任何修改比赛元数据、题目列表或覆写的请求；后续渲染、预览与导出始终直接读取 `snapshot/`，不受题库或工作区模板后续改动影响。
 
 !!! tip "将 `snapshot/` 纳入 Git"
     `contests/<id>/snapshot/` 是正式赛事归档物，应随 `contest.toml` 一并提交到 Git 仓库，确保多年后仍可无损查看或重印完全一致的试题册。

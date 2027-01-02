@@ -10,40 +10,39 @@ XCPC Workstation keeps the main workspace free of technical noise by routing all
 
 ## 1. Standalone Multi-Window `nsh-o11y` Diagnostics Panel
 
+The desktop app isolates metrics, cross-thread traces, and structured logs in a standalone diagnostics window with Perfetto export support.
+
 ### Opening the Panel
 
-- **Shortcut**: `Ctrl+Shift+D` (opens or focuses the standalone **XCPC Diagnostics** window);
-- **Command Palette**: Press `Ctrl+K` and search for **Open Performance & Diagnostics Window** (matches keywords `o11y`, `diagnostics`, `perf`, `trace`);
-- **Launch environment variable**: Start the desktop app with `XCPC_O11Y=1` to open the diagnostics window automatically on startup.
+- Shortcut: `Ctrl+Shift+D` opens or focuses the standalone **XCPC Diagnostics** window.
+- Command Palette: Press `Ctrl+K` and search **Open Performance & Diagnostics Window** (`o11y`, `diagnostics`, `perf`, `trace`).
+- Environment variable: Launch with `XCPC_O11Y=1` to open the diagnostics window automatically on startup.
 
 ### Two-Tier Sampling & Zero Steady-State Overhead
 
-The diagnostics subsystem operates in two tiers so everyday editing and previewing incur no overhead:
+The diagnostics subsystem runs in two tiers so everyday editing and previewing incur no overhead. The default **Always-On Ring** performs zero `rAF` polling and zero disk writes, keeping an in-memory `LogStore` capped at 5,000 entries for slow IPC calls (`> 50 ms`), uncaught exceptions, and slow or error logs from Rust, fetched once when the window opens.
 
-1. **Always-On Ring (enabled by default)**: **Zero `rAF` polling and zero disk writes.** Maintains an in-memory `LogStore` capped at 5,000 entries that captures slow IPC calls (`> 50 ms`), uncaught exceptions, and slow/error logs from Rust. Entries are fetched once when the diagnostics window opens.
-2. **Live Diagnostics**: Activated while the diagnostics window is open (or launched with `XCPC_O11Y=1`). Setting `XCPC_TRACE=1` at launch additionally enables Rust and frontend trace recording. While open, the panel polls every `1000 ms` (1 second) and pushes samples into four synchronized time-series charts; closing the window stops polling immediately (and stops trace and frame-rate sampling unless `XCPC_TRACE=1` is set).
+**Live Diagnostics** activates while the diagnostics window is open (or launched with `XCPC_O11Y=1`), and setting `XCPC_TRACE=1` at launch additionally records Rust and frontend traces. While open, the panel polls every `1000 ms` and pushes samples into four synchronized time-series charts; closing the window stops polling immediately, and stops trace and frame-rate sampling unless `XCPC_TRACE=1` is set.
 
 ### Three Diagnostic Views
 
+The diagnostics window organizes telemetry into Metrics, Traces, and Logs views.
+
 #### Metrics
 
-Provides four time-series charts synchronized via `createChartSync()` (supporting `1m` / `5m` / `15m` time windows, drag-to-zoom, scroll-to-zoom, and double-click or **Reset Zoom** to reset all panels together):
+Metrics displays four time-series charts synchronized via `createChartSync()`, supporting `1m`, `5m`, and `15m` windows, drag-to-zoom, scroll-to-zoom, and double-click or **Reset Zoom** to reset all charts together. **Frame Time & Jank** tracks frame interval (`ms`, filtering idle gaps `> 120 ms` and clamping active spikes at `50 ms` while showing the true peak in the top-right) and missed frames against `120Hz (8.33 ms)` and `60Hz (16.67 ms)` reference lines. **Typesetting & Preview Pipeline** plots discrete impulses for `build_document` compilation and CPU-fallback `rasterize_cached` rasterization with latest value, `P95`, and a `50 ms` threshold line; Vello GPU vector preview is used by default when hardware supports it, and `XCPC_PREVIEW_RENDERER=auto|gpu|cpu` overrides it (`auto` default, `cpu` forces the tiled CPU rasterizer fallback).
 
-1. **Frame Time & Jank**: Frame interval (`ms`, filtering idle gaps `> 120 ms`, clamping active spikes at `50 ms` while displaying the true peak in the top-right) and missed frame counts, with `120Hz (8.33 ms)` and `60Hz (16.67 ms)` reference lines.
-2. **Typesetting & Preview Pipeline**: Discrete impulses for `build_document` (compilation) and CPU-fallback `rasterize_cached` (rasterization) durations, showing the latest value and `P95` in the top-right with a `50 ms` slow-threshold line. When hardware support is available, the desktop app uses the Vello GPU vector preview by default; set `XCPC_PREVIEW_RENDERER=auto|gpu|cpu` to override (`auto` is the default, `cpu` forces the tiled CPU rasterizer fallback).
-3. **IPC & Interaction Latency**: Discrete impulses for frontend↔Rust `IPC` calls and interaction latency `ux.inp.*` durations with `P95`.
-4. **Cache & Memory**: Pixel cache footprint on the CPU fallback path (`MB`, with a `48 MB` budget reference line) and cache hit rate (`%`). The desktop app automatically reclaims idle pixel caches, incremental typesetting caches, and idle plugin `<WebView>` instances when switching preview targets, leaving Studio, or closing the Diagnostics window to keep resident memory low.
+**IPC & Interaction Latency** plots discrete impulses and `P95` for frontend↔Rust `IPC` calls and `ux.inp.*` interaction latency. **Cache & Memory** tracks the CPU-fallback pixel cache footprint (`MB`, with a `48 MB` reference line) and cache hit rate (`%`); switching preview targets, leaving Studio, or closing Diagnostics automatically reclaims idle pixel caches, incremental typesetting caches, and idle plugin `<WebView>` instances to keep resident memory low.
 
 #### Traces
 
-- **Cross-thread Span waterfall**: Merges Rust Core thread spans and frontend UI thread spans into a unified span tree with a minimap, critical-path highlighting, and per-span attribute inspection.
-- **Stable list & filtering**: Filter by **All** / `>50ms` / `INP` / **Error**. When traces are already listed, newly arriving traces queue behind a top banner (`N new trace(s) — click to load`) so rows never jump while you inspect them.
-- **Named baselines & same-scenario diff**: Click **Save Baseline** to pin the current trace as a named baseline, then switch to **Compare** to diff span durations side by side before and after an optimization (with built-in scenario matching to prevent comparing unrelated workloads).
+Traces merges Rust Core thread spans and frontend UI thread spans into a cross-thread waterfall with a minimap, critical-path highlighting, and per-span attribute inspection. Filter by **All**, `>50ms`, `INP`, or **Error**; when traces are already listed, newly arriving traces queue behind a top banner (`N new trace(s) — click to load`) so rows never jump while you read.
+
+Click **Save Baseline** to pin the current trace as a named baseline, then switch to **Compare** to diff span durations side by side before and after an optimization, with built-in scenario matching to prevent comparing unrelated workloads.
 
 #### Logs
 
-- Includes a log-volume histogram and a virtualized log list filterable across eight subsystems: `engine`, `convert`, `judge`, `plugin`, `sync`, `ipc`, `ui`, and `desktop`;
-- Select any log entry and click **Copy Entry** to copy formatted JSON containing timestamp, level, subsystem, message, and attributes.
+Logs provides a log-volume histogram and virtualized log list filterable across eight subsystems: `engine`, `convert`, `judge`, `plugin`, `sync`, `ipc`, `ui`, and `desktop`. Select any log entry and click **Copy Entry** to copy formatted JSON containing timestamp, level, subsystem, message, and attributes.
 
 ### Exporting Perfetto JSON
 
@@ -51,7 +50,7 @@ Click **Export Perfetto** in the diagnostics toolbar to save the unified Rust + 
 
 ---
 
-## 2. About Page: One-Click Diagnostics Summary & Font Licenses
+## 2. About Page: Diagnostics Summary & Font Licenses
 
 When reporting bugs or troubleshooting environment issues, you do not need to gather system details manually:
 
@@ -71,6 +70,8 @@ When a desktop action fails, a centralized error toast appears at the bottom (au
 ---
 
 ## 3. Accessibility & Motion Degradation
+
+The desktop app maintains consistent keyboard reachability across all controls and follows operating-system motion preferences.
 
 ### Full Keyboard Navigation & Focus Rings
 

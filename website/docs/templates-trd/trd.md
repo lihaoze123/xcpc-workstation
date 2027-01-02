@@ -52,18 +52,11 @@ xcpc trd show icpc-regional
 
 ## 内置排版模板
 
-XCPC Workstation 内置两套面向不同使用场景的灰度印刷级 Typst 模板，均支持通过 `[template-options.<template>]` 声明式调整参数，或通过 `xcpc template fork` 派生为工作区自定义模板（支持伴随目录 `templates/<name>/`）；单份手册也可在 `trds/<id>/template.typ` 与可选伴随目录 `trds/<id>/template/` 中放置专属模板：
+XCPC Workstation 内置两套面向不同使用场景的灰度印刷级 Typst 模板，均支持通过 `[template-options.<template>]` 声明式调整参数，或通过 `xcpc template fork` 派生为工作区自定义模板（支持伴随目录 `templates/<name>/`）；单份手册也可在 `trds/<id>/template.typ` 与可选伴随目录 `trds/<id>/template/` 中放置专属模板。
 
-| 模板 ID | 纸张与版式 | 默认栏数 / 字号 | 适用场景 |
-| :--- | :--- | :--- | :--- |
-| `trd-compact`（默认） | 横版 A4，紧凑多栏，灰度印刷 | 3 栏 / `7.5pt`（可选 2/3/4 栏） | 赛场携带的 25 页上限纸质参考手册 |
-| `trd-book` | 竖版 A4，衬线正文，灰度印刷 | 1 栏 / `10pt`（可选 1/2 栏） | 赛前复习讲义、数学推导与公式代码混排读本 |
+默认模板 `trd-compact` 采用横版 A4 紧凑多栏排版（默认 3 栏、`7.5pt` 字号，可选 2/3/4 栏），适合赛场携带的 25 页上限纸质参考手册；`trd-book` 采用竖版 A4 衬线正文排版（默认 1 栏、`10pt` 字号，可选 1/2 栏），适合赛前复习讲义、数学推导与公式代码混排读本。
 
-两套模板均原生支持：
-
-- **自动目录与页眉页脚**：自动生成章节目录与页码，方便赛场快速定位。
-- **KACTL++ 累计哈希旁注**：按 `hash-interval` 在代码边栏印出行号与 6 位累计 MD5 哈希，并在手册开头目录后附带赛场终端核对命令（`hash-interval > 0` 时）；开启 `strip-comments = true` 时，系统会在计算哈希**之前**剥离注释并折叠空行，确保纸面代码与校验哈希完全一致。
-- **依赖索引标注**：自动剥离代码体内的 `#include "<slug>/code.hpp"`，并在条目头部以清晰的依赖标签标明所需前置模板。
+两套模板均原生支持自动生成章节目录与页眉页脚，并自动剥离代码体内的 `#include "<slug>/code.hpp"`，在条目头部以依赖标签标明所需前置模板。同时内置 KACTL++ 累计哈希旁注：按 `hash-interval` 在代码边栏印出行号与 6 位累计 MD5 哈希，并在手册开头目录后附带赛场终端核对命令（`hash-interval > 0` 时）；开启 `strip-comments = true` 时，系统会在计算哈希**之前**剥离注释并折叠空行，确保纸面代码与校验哈希完全一致。
 
 ## 印刷前预检（`xcpc trd check`）
 
@@ -113,10 +106,9 @@ xcpc trd freeze icpc-regional
 xcpc trd freeze icpc-regional --strict
 ```
 
-定稿后的只读保护与比赛定稿保持一致（参见 [组卷与定稿归档](../publishing/contests.md)）：
+定稿后的只读保护与比赛定稿保持一致（参见 [组卷与定稿归档](../publishing/contests.md)）。`trd.toml` 中 `frozen = true` 的手册在 Core 层拒绝一切修改操作；后续再次预览、检查或导出时，直接从 `trds/<id>/snapshot/` 读取快照，**完全不受**工作区 `snippets/` 后续迭代修改的影响。
 
-- **彻底只读**：`trd.toml` 中 `frozen = true` 的手册在 Core 层拒绝一切修改操作；后续再次预览、检查或导出时，直接从 `trds/<id>/snapshot/` 读取快照，**完全不受**工作区 `snippets/` 后续迭代修改的影响。
-- **可逆解冻与差异对比**：如需基于最新模板库重新修订手册，可在桌面端或 CLI 执行解冻。解冻前系统会自动比对 `snapshot/` 与当前 `snippets/` 之间的差异（代码变更、说明变更、元数据变更或模板已删除），并要求二次确认（CLI 可用 `--yes` 跳过交互确认）：
+如需基于最新模板库重新修订手册，可在桌面端或 CLI 执行解冻。解冻前系统会自动比对 `snapshot/` 与当前 `snippets/` 之间的差异（代码变更、说明变更、元数据变更或模板已删除），并要求二次确认（CLI 可用 `--yes` 跳过交互确认）：
 
 ```bash
 xcpc trd unfreeze icpc-regional

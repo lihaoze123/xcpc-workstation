@@ -94,15 +94,15 @@ blank-pages = false
 
 ## 并发写入保护与外部编辑器联动
 
-- **原子写入**：Core 层对工作区内所有文件的修改均采用「写临时文件 + 原子 `rename`」方式，避免异常中断导致文件损坏。
-- **冲突检测**：桌面端与 MCP 在写入前会比对文件上次读取时的内容哈希；若磁盘文件已被外部工具修改，Core 会返回冲突提示而非静默覆盖。
-- **文件监听热刷新**：桌面端打开工作区后会递归监听工作区文件变动（自动忽略 `build/`、`.xcpc/`、`.git/`、`.jj/` 与原子写入临时文件），覆盖 `problems/`、`contests/`、`snippets/`、`trds/`、`workspace.toml` 与 `templates/*.typ`。无论你是用 VS Code / Vim 编辑题面，还是通过 `xcpc mcp` 让 AI Agent 修改文件，桌面端都会在无闪白状态下自动刷新预览与模板参数。
+Core 层对工作区内所有文件的修改均采用「写临时文件 + 原子 `rename`」方式，避免异常中断导致文件损坏。桌面端与 MCP 在写入前还会比对文件上次读取时的内容哈希；若磁盘文件已被外部工具修改，Core 会返回冲突提示而非静默覆盖。
+
+桌面端打开工作区后会递归监听工作区文件变动（自动忽略 `build/`、`.xcpc/`、`.git/`、`.jj/` 与原子写入临时文件），覆盖 `problems/`、`contests/`、`snippets/`、`trds/`、`workspace.toml` 与 `templates/*.typ`。无论你是用 VS Code / Vim 编辑题面，还是通过 `xcpc mcp` 让 AI Agent 修改文件，桌面端都会在无闪白状态下自动刷新预览与模板参数。
 
 ## 多人 Git 协作实践
 
 XCPC Workstation 不设云端账号或在线协同服务器；多人命题推荐直接为单场赛事或命题组建立独立的 Git 仓库：
 
-1. **初始化赛事仓**：由命题组长执行 `xcpc init my-contest-2026`，并按需通过 `xcpc template add` 安装好本场赛事使用的模板。
-2. **分工独立目录**：每位出题人负责各自的 `problems/<slug>/` 目录，题目 ID（目录名 slug）创建后不再改名，天然避免目录间冲突。
-3. **统一字体与 CI 门禁**：团队约定统一的 `XCPC_FONT_DIRS`（或在 CI 中运行 `xcpc check contest <id>` 与 `xcpc package build <slug> --strict`），保证合并到主分支前题面排版与题目数据全部通过检查。
-4. **定稿归档**：赛前最终审校完成后，在主分支执行 `xcpc contest freeze <id>`（或在桌面端点击定稿），将 `contests/<id>/snapshot/` 连同最终 PDF 一并提交并打 Git Tag 归档。
+1. 初始化赛事仓：由命题组长执行 `xcpc init my-contest-2026`，并按需通过 `xcpc template add` 安装好本场赛事使用的模板。
+2. 分工独立目录：每位出题人负责各自的 `problems/<slug>/` 目录，题目 ID（目录名 slug）创建后不再改名，天然避免目录间冲突。
+3. 统一字体与 CI 门禁：团队约定统一的 `XCPC_FONT_DIRS`（或在 CI 中运行 `xcpc check contest <id>` 与 `xcpc package build <slug> --strict`），保证合并到主分支前题面排版与题目数据全部通过检查。
+4. 定稿归档：赛前最终审校完成后，在主分支执行 `xcpc contest freeze <id>`（或在桌面端点击定稿），将 `contests/<id>/snapshot/` 连同最终 PDF 一并提交并打 Git Tag 归档。

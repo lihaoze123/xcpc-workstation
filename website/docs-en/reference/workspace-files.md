@@ -58,13 +58,11 @@ XCPC Workstation uses a **global baseline + workspace override** storage model: 
 
 ### `.xcpc/profile.toml`, `.xcpc/info.toml`, and `training/vp/<session_id>.json`
 
-- **`.xcpc/profile.toml`**: Stores portable personal preferences by section; every field is optional and falls back to your global `<dataDir>` baseline when omitted:
-  - `[practice]`: `path_template_contest`, `path_template_single`, `path_template_vp`, `source_file_template`, `companion_enabled`, `companion_ports`, `companion_action`, `editor_preset`, and `[practice.platform_aliases]`;
-  - `[appearance]`: `theme_preset`, `language`, `nav_order`, `nav_hidden`, `practice_group_by`, `library_group_by`, `ai_enabled`, `ai_mode`;
-  - `[accounts]`: Public OJ handles only (never cookies);
-  - `[extensions]`: `[[extensions.repos]]` (custom repositories) and `[[extensions.plugins]]` (extension IDs and enabled state).
-- **`.xcpc/info.toml`**: Stores manually configured remote feeds/sources (`[[sources]]`, excluding local-path `local_board` entries and fetch caches) and custom directory entries (`[[custom_nav]]`), synced idempotently by stable `id` into the local search index when the workspace opens. Exporting to `.xcpc/info.toml` automatically scrubs embedded URL credentials, sensitive query parameters, and secret JSON fields in `config_json` with `[REDACTED]`.
-- **`training/vp/<session_id>.json`**: One pretty-printed JSON file per local VP session storing `id`, `contest_id`, `contest_title`, `team_name`, `started_at`, `ended_at`, `elapsed_seconds`, `apply_freeze`, `rule_set`, final summary fields, and `runs` sorted deterministically by `(timestamp_seconds, id)` for clean Git diffs.
+`.xcpc/profile.toml` stores portable personal preferences by section, with every field optional and falling back to your global `<dataDir>` baseline when omitted: `[practice]` holds `path_template_contest`, `path_template_single`, `path_template_vp`, `source_file_template`, `companion_enabled`, `companion_ports`, `companion_action`, `editor_preset`, and `[practice.platform_aliases]`; `[appearance]` holds `theme_preset`, `language`, `nav_order`, `nav_hidden`, `practice_group_by`, `library_group_by`, `ai_enabled`, and `ai_mode`; `[accounts]` holds public OJ handles only (never cookies); and `[extensions]` holds `[[extensions.repos]]` (custom repositories) and `[[extensions.plugins]]` (extension IDs and enabled state).
+
+`.xcpc/info.toml` stores manually configured remote feeds and sources (`[[sources]]`, excluding local-path `local_board` entries and fetch caches) and custom directory entries (`[[custom_nav]]`), synced idempotently by stable `id` into the local search index when the workspace opens. Exporting to `.xcpc/info.toml` automatically scrubs embedded URL credentials, sensitive query parameters, and secret JSON fields in `config_json` with `[REDACTED]`.
+
+`training/vp/<session_id>.json` stores one pretty-printed JSON file per local VP session with `id`, `contest_id`, `contest_title`, `team_name`, `started_at`, `ended_at`, `elapsed_seconds`, `apply_freeze`, `rule_set`, final summary fields, and `runs` sorted deterministically by `(timestamp_seconds, id)` for clean Git diffs.
 
 ---
 
@@ -138,11 +136,7 @@ Located under the workspace's `notes/`, one Markdown file per note; the file ste
 
 ### Frontmatter Fields
 
-| Field | Type | Required | Description |
-| :--- | :--- | :--- | :--- |
-| `created` | `string` | No | Creation time (ISO-8601). When absent, the time in the file name is used, then the file's modification time. |
-| `updated` | `string` | No | Time of the last edit (ISO-8601), updated by the app on save. |
-| `links` | `table` | No | Linked objects; each list holds strings and may be omitted: `problems` (`board:<contest>/<label>` or `<platform>:<key>`), `vps` (VP session IDs), `wikis` (wiki `doc_uid`s), `skills` (skill node IDs), `snippets` (snippet slugs). |
+Optional fields include ISO-8601 string `created` (falling back to the filename timestamp, then the file modification time), ISO-8601 string `updated` (updated by the app on save), and the `links` table. Each key in `links` is an optional string array: `problems` (`board:<contest>/<label>` or `<platform>:<key>`), `vps` (VP session IDs), `wikis` (wiki `doc_uid`s), `skills` (skill node IDs), and `snippets` (snippet slugs).
 
 Tags are written inline in the body (`#tag`, outside code and math); an existing frontmatter `tags` field is read as well but never written by the app. Any other field is kept as it is on save. See [Notes](../notes/index.md).
 
@@ -152,11 +146,7 @@ Tags are written inline in the body (`#tag`, outside code and math); an existing
 
 Located at `training/difficulty.toml` (optional, Git-tracked). Records the 5-tier difficulty you assign to training problems (practice problems, synced OJ problems, VP problems). Written atomically by the desktop app, `xcpc training difficulty`, or MCP `set_training_difficulty`, preserving comments and other entries.
 
-### Fields
-
-| Field | Type | Required | Description |
-| :--- | :--- | :--- | :--- |
-| `[problems]` | `table` | No | Keys are lowercase training keys (`<platform>:<problem_key>`, or `board:<contest>/<label>` for VP problems); values are `1`–`5` (`1` very easy … `5` very hard). |
+The file contains a single optional `[problems]` table mapping lowercase training keys (`<platform>:<problem_key>`, or `board:<contest>/<label>` for VP problems) to values `1`–`5` (`1` very easy … `5` very hard).
 
 ### Example
 
@@ -173,13 +163,7 @@ Located at `training/difficulty.toml` (optional, Git-tracked). Records the 5-tie
 
 Located at `training/bindings.json` (optional, Git-tracked). Links a local VP board contest to an online judge contest (such as Codeforces Gym or QOJ) so OJ sync records automatically mark post-contest upsolves.
 
-### Fields
-
-| Field | Type | Required | Description |
-| :--- | :--- | :--- | :--- |
-| `contests` | `object` | No | Map keyed by board contest ID. |
-| `contests.<board_id>.url` | `string` | Yes | Bound OJ contest URL. |
-| `contests.<board_id>.problems` | `object` | No | Map from board problem label (e.g. `"A"`) to `{ url, platform?, id?, manual? }` (`manual = true` preserves user-set row bindings when re-binding the contest). |
+The root object contains an optional `contests` map keyed by board contest ID. Each entry requires `url` (the bound OJ contest URL) and accepts an optional `problems` map from board problem label (e.g. `"A"`) to `{ url, platform?, id?, manual? }`, where `manual = true` preserves user-set row bindings when re-binding the contest.
 
 ### Example
 
@@ -271,12 +255,7 @@ tags = ["slope-trick"]
 
 Located at `training/skill-states.toml` (optional). Stores manual status overrides set in the desktop skill tree inspector, via `xcpc training skill-set`, or via `xcpc training domain-set`, written atomically without modifying `problem.toml`. Only non-`auto` entries are persisted.
 
-### Fields
-
-| Field | Type | Required | Description |
-| :--- | :--- | :--- | :--- |
-| `[states]` | `table` | No | Map of `<node_id> = "learning" \| "proficient"`. `auto` entries are omitted. |
-| `[marked_at]` | `table` | No | Map of `<node_id> = "<RFC 3339>"` recording when each manual override was set for achievement unlock-date backtracking. |
+The file holds two optional tables: `[states]` maps `<node_id> = "learning" | "proficient"` (`auto` entries are omitted), and `[marked_at]` maps `<node_id> = "<RFC 3339>"` to record when each manual override was set for achievement unlock-date backtracking.
 
 ### Minimal Example
 

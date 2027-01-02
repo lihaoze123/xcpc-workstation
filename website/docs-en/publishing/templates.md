@@ -6,20 +6,18 @@ Multi-file template bundles keep helper modules and static assets inside `templa
 
 ## Comparison of the Three Built-in Statement Templates
 
-| Template ID | Style & Positioning | Key Layout Characteristics | Typical Template Options (`#let schema`) |
-| :--- | :--- | :--- | :--- |
-| **`olymp-classic`** | XCPC / ICPC Classic (Default) | Closely aligned with `lihaoze123/polygon-chinese-template` (`olymp.sty` + `ctexart` 12pt): A4 portrait, left-aligned problem header and two-column limits table, ruled header and `Page X of Y` footer, two-column sample tables (repeating header on page breaks), cover page and problem list page, clean A4 editorial booklet. | `cover`, `logo`, `show-metadata`, `blank-pages`, `body-size`, `margin-x`, `margin-y`, `cjk-body-font`, `cjk-heading-font`; per-problem `show-metadata`, `sample-layout` (two-column / wide). |
-| **`cnoi-classic`** | CCF CSP-J/S & NOI Official Style | 2.4cm margins, official cover with source-file table / compiler-options table / notices, `【Section】` headings, Chinese dotted emphasis, line-numbered blue-bordered sample boxes, three-line constraint tables, `第 N 页 共 M 页` footer. | `cover`, `logo`, `compile-opts`, `show-submit-table`, `show-compile-table`, `notices`, `sample-border-color`, `sample-line-numbers`, `dotted-emphasis`, `blank-pages`; per-problem `prob-type`, `source-file`. |
-| **`minimal`** | Minimal Blank Starter | ~90 lines of concise source preserving only the minimal page setup, fonts, and problem loop—ideal for building a custom university or organization layout from scratch. | `body-size`, `margin`, `show-cover`. |
+`olymp-classic` is the default XCPC / ICPC classic layout, closely aligned with `lihaoze123/polygon-chinese-template` (`olymp.sty` + `ctexart` 12pt): A4 portrait, left-aligned problem header and two-column limits table, ruled header and `Page X of Y` footer, two-column sample tables (repeating headers across page breaks), cover page and problem list page, and a clean A4 editorial booklet. Typical options include `cover`, `logo`, `show-metadata`, `blank-pages`, `body-size`, `margin-x`, `margin-y`, `cjk-body-font`, and `cjk-heading-font`, plus per-problem `show-metadata` and `sample-layout` (two-column or wide).
+
+`cnoi-classic` follows the official CCF CSP-J/S and NOI style: 2.4cm margins, an official cover with source-file, compiler-options, and notices tables, `【Section】` headings, Chinese dotted emphasis, line-numbered blue-bordered sample boxes, three-line constraint tables, and a `第 N 页 共 M 页` footer. Typical options include `cover`, `logo`, `compile-opts`, `show-submit-table`, `show-compile-table`, `notices`, `sample-border-color`, `sample-line-numbers`, `dotted-emphasis`, and `blank-pages`, plus per-problem `prob-type` and `source-file`.
+
+`minimal` is a ~90-line blank starter preserving only the minimal page setup, fonts, and problem loop—intended for writing a custom university or organization layout from scratch—with basic options `body-size`, `margin`, and `show-cover`.
 
 !!! note "Template Resolution Precedence & Independent Editorial Templates"
-    - **Statement builds**:
-      1. **Contest-specific template**: `contests/<id>/template.typ` and its optional companion directory `contests/<id>/template/` (when present and no CLI `--template` override is passed, takes immediate precedence under the `local` namespace).
-      2. **Configured template**: Resolves `contest.toml`'s `template` → `workspace.toml`'s `template` → default `"olymp-classic"`.
-    - **Independent editorial template (`editorial-template`)**: When compiling editorials (`--editorial`), the engine checks `contest.toml`'s `editorial-template`, falling back to `workspace.toml`'s `editorial-template`. Whenever an `editorial-template` is configured, it takes precedence over `contests/<id>/template.typ` and the contest's statement `template` (for example, pairing `olymp-classic` statements with a plugin-provided editorial slide template). If neither is set, editorial builds inherit the contest's effective statement template.
-    - **Target resolution**: Template identifiers prefixed with `plugin:<plugin-id>/<template-id>` are loaded from enabled `template` plugins (mounted at `/plugins/<plugin-id>/<entry>`); all other names resolve to workspace files at `templates/<name>.typ` and optional companion directory `templates/<name>/`. If the target file is missing or the plugin is disabled, compilation fails explicitly rather than silently falling back to an embedded copy.
+    For statement builds, the engine first checks for a contest-specific `contests/<id>/template.typ` and optional companion directory `contests/<id>/template/` (taking immediate precedence under the `local` namespace when no CLI `--template` override is passed). Otherwise, it resolves `contest.toml`'s `template`, then `workspace.toml`'s `template`, and finally defaults to `"olymp-classic"`.
 
-    To bundle a template together with custom fonts and static assets for distribution, see [Template Plugins](../plugins/template-plugins.md).
+    For editorial builds (`--editorial`), the engine checks `contest.toml`'s `editorial-template`, falling back to `workspace.toml`'s `editorial-template`. Whenever an `editorial-template` is configured, it overrides both `contests/<id>/template.typ` and the contest's statement `template` (for example, pairing `olymp-classic` statements with a plugin-provided editorial slide template); if neither is set, editorial builds inherit the effective statement template.
+
+    Template identifiers prefixed with `plugin:<plugin-id>/<template-id>` load from enabled `template` plugins (mounted at `/plugins/<plugin-id>/<entry>`); all other names resolve to workspace files at `templates/<name>.typ` and optional companion directory `templates/<name>/`. Missing files or disabled plugins fail explicitly rather than silently falling back to an embedded copy. To bundle a template with custom fonts and static assets for distribution, see [Template Plugins](../plugins/template-plugins.md).
 
 ## Declarative `#let schema` & Single-Entry Contract
 
@@ -65,9 +63,9 @@ A template file only needs to export `#let render(doc)` to take full control ove
 
 Template options are stored **namespaced by template ID** (contest-specific `contests/<id>/template.typ` uses the `local` namespace), so switching templates never erases previously configured options:
 
-1. **Workspace defaults**: `[template-options.<template>]` in `workspace.toml`
-2. **Contest overrides**: `[template-options.<template>]` in `contest.toml` (`scope: "book"`)
-3. **Per-problem options**: `[template-options.<template>]` in `problem.toml`, and `[problem.options.<template>]` under `[[problem]]` in `contest.toml` (`scope: "problem"`)
+1. Workspace defaults: `[template-options.<template>]` in `workspace.toml`
+2. Contest overrides: `[template-options.<template>]` in `contest.toml` (`scope: "book"`)
+3. Per-problem options: `[template-options.<template>]` in `problem.toml`, and `[problem.options.<template>]` under `[[problem]]` in `contest.toml` (`scope: "problem"`)
 
 ## `#let render(doc)` Data Structure Reference
 
@@ -154,6 +152,8 @@ Save the following ~25-line template as `templates/my-simple.typ` to use it imme
 
 ## `templates/preamble.typ` & Offline Built-in Typst Packages
 
+Alongside individual templates, workspaces support a shared preamble file and offline mirrors of common Typst drawing and slide packages.
+
 ### Shared Custom Macros (`templates/preamble.typ`)
 
 Create `templates/preamble.typ` in your workspace (a reserved filename that is not listed as a standalone contest template). Its definitions are injected automatically into scope before compiling any template or statement—ideal for workspace-wide math macros, color constants, or shared package imports:
@@ -205,7 +205,7 @@ xcpc template eject <plugin-id>/<template-id> [target-name]
 
 Publishing templates control **PDF layout**, whereas desktop UI color presets, corner radius, and editor typography use `<dataDir>/theme.toml` as the global baseline with optional Git-tracked workspace overrides in `<workspace>/.xcpc/theme.toml`.
 
-In the desktop app under **Settings → Appearance**, you can switch between **9 built-in light/dark color presets** with one click. Switching a preset atomically updates the top-level `preset` field in `<dataDir>/theme.toml` while preserving existing `[editor]`, `[radius]`, manual `[colors.*]` overrides, and comments. Click **Customize Colors…** below the preset grid to open and fine-tune the file directly; changes apply automatically on save without restarting:
+In the desktop app under **Settings → Appearance**, you can switch directly between **9 built-in light/dark color presets**. Switching a preset atomically updates the top-level `preset` field in `<dataDir>/theme.toml` while preserving existing `[editor]`, `[radius]`, manual `[colors.*]` overrides, and comments. Click **Customize Colors…** below the preset grid to open and fine-tune the file directly; changes apply automatically on save without restarting:
 
 ```toml
 # <dataDir>/theme.toml (all fields are optional)
