@@ -178,13 +178,14 @@ impl SafeZipContents {
 
     /// Returns UTF-8 text of a file inside the archive, if present.
     pub fn get_text(&self, path: &str) -> Option<String> {
-        let bytes = self.files.get(path)?;
+        let bytes = self.get_bytes(path)?;
         Some(String::from_utf8_lossy(bytes).into_owned())
     }
 
     /// Returns raw bytes of a file inside the archive, if present.
     pub fn get_bytes(&self, path: &str) -> Option<&[u8]> {
-        self.files.get(path).map(Vec::as_slice)
+        let normalized = sanitize_zip_path(path).ok()??;
+        self.files.get(&normalized).map(Vec::as_slice)
     }
 
     /// Returns a sub-view containing all files under `prefix/` with the prefix stripped.
@@ -407,5 +408,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(contents.get_bytes("two.txt"), Some(b"second".as_slice()));
+    }
+
+    #[test]
+    fn safe_zip_contents_normalizes_backslash_lookups_and_blocks_zip_slip() {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            writer
+                .start_file("files/gen.cpp", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"int main(){}").unwrap();
+            writer.finish().unwrap();
+        }
+        cursor.set_position(0);
+        let contents = SafeZipContents::read_from_reader(
+            cursor,
+            DEFAULT_MAX_UNCOMPRESSED_BYTES,
+            DEFAULT_MAX_ENTRY_COUNT,
+        )
+        .unwrap();
+
+        assert_eq!(
+            contents.get_bytes(r"files\gen.cpp"),
+            Some(b"int main(){}".as_slice())
+        );
+        assert_eq!(
+            contents.get_text(r".\files\gen.cpp").as_deref(),
+            Some("int main(){}")
+        );
+        assert_eq!(contents.get_bytes(r"..\files\gen.cpp"), None);
+        assert_eq!(contents.get_text("/files/gen.cpp"), None);
+        assert_eq!(contents.get_bytes(r"C:\files\gen.cpp"), None);
     }
 }

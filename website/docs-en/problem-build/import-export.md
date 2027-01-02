@@ -144,7 +144,8 @@ xcpc export domjudge problem a-plus-b --force
     └── testdata/
         ├── config.yaml               # type, time, memory, checker/interactor, user_extra_files, and subtasks
         ├── checker.cpp               # Included for non-default built-in or custom checker.cpp
-        ├── interactor.cpp            # Included for interactive problems (with testlib.h)
+        ├── interactor.cpp            # Included for interactive problems
+        ├── testlib.h                 # Included for interactors, custom checker.cpp, or non-default built-in checkers with a local/workspace testlib.h override
         ├── grader.cpp                # Functional interactive: Judge grader (listed with headers in user_extra_files)
         ├── 01.in
         └── 01.out
