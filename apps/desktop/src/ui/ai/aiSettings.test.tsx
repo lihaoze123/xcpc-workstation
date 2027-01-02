@@ -206,4 +206,24 @@ describe("Phase 12B AiSettingsPane headless UI", () => {
     await app.waitUntil(() => app.texts().includes("save:5"));
     expect(app.value("id:ai-provider-url-deepseek")).toBe("https://reloaded.deepseek.example/v1");
   });
+
+  test("recovers from initial getSettings failure via Retry button without leaking raw error text", async () => {
+    const app = await open("./aiSettingsFailOnceHarness.tsx", {
+      width: 780,
+      height: 820,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:ai-settings-load-error");
+    expect(app.shows("id:ai-settings-retry-btn")).toBe(true);
+    expect(app.texts()).toContain("attempts:1");
+    // Raw OS/filesystem error string must stay behind Copy Details.
+    expect(app.texts().some((line) => line.includes("EACCES"))).toBe(false);
+    expect(app.texts().some((line) => line.includes("复制详情"))).toBe(true);
+
+    await app.press("id:ai-settings-retry-btn");
+    await app.waitFor("id:ai-provider-deepseek");
+    expect(app.shows("id:ai-settings-load-error")).toBe(false);
+    expect(app.texts()).toContain("attempts:2");
+  });
 });

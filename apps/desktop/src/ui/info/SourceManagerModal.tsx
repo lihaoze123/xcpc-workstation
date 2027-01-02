@@ -8,7 +8,10 @@
 import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { locale, resolveLocalized, t } from "../i18n";
+import { ErrorDisplay } from "../ErrorDisplay";
+import type { UiError } from "../errors";
 import { Btn, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
+import { toUiError } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
 import { boardFocusContestId } from "./infoStore";
@@ -298,7 +301,7 @@ export function SourceManagerModal(props: {
   const addMode = signal<AddMode>(props.initialMode);
   const boardKind = signal<BoardSourceKindInput>("auto");
   const urlInput = signal("");
-  const formError = signal<string | undefined>(undefined);
+  const formError = signal<{ error: UiError; fallbackText?: string } | undefined>(undefined);
   const busyIds = signal<ReadonlySet<string>>(new Set());
   const pendingRemove = signal<InfoSourceJs | null>(null);
   let suppressModalClose = false;
@@ -347,13 +350,15 @@ export function SourceManagerModal(props: {
   function handleAdd() {
     const rawUrl = urlInput().trim();
     if (!rawUrl) {
-      formError.set(
-        addMode() === "feed"
-          ? t("info.sources.feedUrlRequired")
-          : addMode() === "board"
-            ? t("info.sources.boardUrlRequired")
-            : t("info.sources.navUrlRequired"),
-      );
+      formError.set({
+        error: {},
+        fallbackText:
+          addMode() === "feed"
+            ? t("info.sources.feedUrlRequired")
+            : addMode() === "board"
+              ? t("info.sources.boardUrlRequired")
+              : t("info.sources.navUrlRequired"),
+      });
       return;
     }
     formError.set(undefined);
@@ -364,7 +369,7 @@ export function SourceManagerModal(props: {
           ? preview.infoAddBoardSource(rawUrl, boardKind() === "auto" ? null : boardKind(), null, null)
           : preview.infoAddNavSource(rawUrl, null, null);
     if (!res.ok) {
-      formError.set(res.code === "invalid_url" || res.code === "validation" ? t("info.sources.urlInvalid") : (res.error ?? t("info.sources.urlInvalid")));
+      formError.set({ error: toUiError(res) });
       return;
     }
     urlInput.set("");
@@ -562,10 +567,22 @@ export function SourceManagerModal(props: {
             </View>
           </If>
           {/* The error floats in the gap above the list: it never takes room or pushes the list. */}
-          <View style={{ position: "absolute", left: 0, right: 0, bottom: -LINE_HEIGHT.caption, height: LINE_HEIGHT.caption, pointerEvents: "none" }}>
-            <TruncText testID="info-source-form-error" style={{ ...TYPE.caption, numberOfLines: 1, textOverflow: "ellipsis" }} class="text-destructive">
-              {formError() ?? ""}
-            </TruncText>
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: -LINE_HEIGHT.caption,
+              height: LINE_HEIGHT.caption,
+              pointerEvents: formError() ? "auto" : "none",
+            }}
+          >
+            <ErrorDisplay
+              testID="info-source-form-error"
+              error={formError()?.error}
+              fallbackKey="info.sources.urlInvalid"
+              fallbackText={formError()?.fallbackText}
+            />
           </View>
         </View>
 

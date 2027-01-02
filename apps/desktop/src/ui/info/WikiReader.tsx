@@ -242,7 +242,7 @@ function WikiTabs(props: { node: TextViewCustomNode; renderBody: (blocks: TextVi
                 }}
               >
                 <Text
-                  style={{ ...TYPE.body, fontWeight: isActive() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular, numberOfLines: 1 }}
+                  style={{ ...TYPE.body, fontWeight: FONT_WEIGHT.regular, numberOfLines: 1 }}
                   class={isActive() ? "text-foreground" : "text-secondary-foreground hover:text-foreground"}
                 >
                   {tb().attributes?.label ?? ""}

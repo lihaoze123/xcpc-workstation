@@ -21,7 +21,7 @@ import { formatRelativeTime } from "../format";
 import { locale, t, type MessageKey } from "../i18n";
 import { Icon } from "../Icon";
 import { COMPACT_TEXT_CLASSES, COMPACT_TEXT_STYLES, openSafeExternalUrl } from "../markdown";
-import { Btn, Chevron, FOCUS_RING, IconBtn, tip } from "../kit";
+import { Btn, Chevron, FOCUS_RING, IconBtn, SOLID_FOCUS_RING, tip } from "../kit";
 import { EmptyState, Toolbar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import {
@@ -1671,6 +1671,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
         {/* Left draggable resize handle (320..560pt, commits width on release) */}
         <View
           testID="ai-panel-resize-handle"
+          // token-exempt: panel resize handle hover indicator
           class="hover:bg-primary/20"
           style={{
             width: SPACE[4],
@@ -1807,10 +1808,12 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                             >
                               <View
                                 onPress={() => void selectSession(s().sessionId)}
+                                class={FOCUS_RING}
                                 style={{
                                   flex: 1,
                                   minWidth: 0,
                                   height: "100%",
+                                  borderRadius: RADIUS.xs,
                                   flexDirection: "row",
                                   alignItems: "center",
                                   gap: SPACE[6],
@@ -2531,8 +2534,8 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
                     onPress={handleSend}
                     class={
                       aiRunning()
-                        ? `bg-destructive text-primary-foreground ${FOCUS_RING}`
-                        : `bg-primary text-primary-foreground ${FOCUS_RING}`
+                        ? `bg-destructive text-primary-foreground ${SOLID_FOCUS_RING}`
+                        : `bg-primary text-primary-foreground ${SOLID_FOCUS_RING}`
                     }
                     style={{
                       width: CONTROL.md,

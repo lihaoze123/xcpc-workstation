@@ -85,7 +85,7 @@ function FilterOptionPill(props: { label: string; active: boolean; onPress: () =
       onPress={props.onPress}
       class={
         props.active
-          ? `bg-accent border border-primary/40 text-foreground ${FOCUS_RING}`
+          ? `bg-accent border border-transparent text-foreground ${FOCUS_RING}`
           : `bg-accent/45 border border-transparent hover:bg-accent text-secondary-foreground ${FOCUS_RING}`
       }
       style={{
@@ -930,7 +930,7 @@ export function LibraryView(props: { active: boolean }) {
                         <View
                           testID="library-filter-dot"
                           style={{ width: 6, height: 6, borderRadius: RADIUS.full, flexShrink: 0 }}
-                          class="bg-primary"
+                          class="bg-secondary-foreground"
                         />
                       </If>
                       <Chevron size="sm" tone={hasFilterMenuActive() ? "foreground" : "muted-foreground"} />

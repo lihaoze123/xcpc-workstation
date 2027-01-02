@@ -6,7 +6,7 @@ import { effect, Image, signal, Text, View } from "nsh";
 import type { RichNodeViewProps } from "nsh/base";
 import { t } from "../i18n";
 import { MissingImage, naturalSize } from "../info/WikiReader";
-import { FOCUS_RING } from "../kit";
+import { FOCUS_RING, SOLID_FOCUS_RING } from "../kit";
 import { popoverShadow } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 import type { ResolvedImageAsset } from "../workspaceAsset";
@@ -195,7 +195,7 @@ export function createImageNodeView(
                     onPress={() => props.updateAttributes({ width: preset().value })}
                     class={
                       isActive()
-                        ? `bg-primary ${FOCUS_RING}`
+                        ? `bg-primary ${SOLID_FOCUS_RING}`
                         : `hover:bg-accent ${FOCUS_RING}`
                     }
                     style={{
@@ -210,7 +210,7 @@ export function createImageNodeView(
                     <Text
                       style={{
                         fontSize: FONT_SIZE.micro,
-                        fontWeight: isActive() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+                        fontWeight: FONT_WEIGHT.regular,
                         lineHeight: LINE_HEIGHT.micro,
                         fontVariant: ["tabular-nums"],
                         numberOfLines: 1,

@@ -5,7 +5,7 @@ import { signal, View } from "nsh";
 import type { ProblemSummaryJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
-import { DifficultyText, FOCUS_RING, tip, TruncText } from "../kit";
+import { DifficultyText, FOCUS_RING, SOLID_FOCUS_RING, tip, TruncText } from "../kit";
 import type { CheckboxTriState } from "../logic";
 import { colorTransition } from "../tokens";
 import { StatusMark } from "../studio/StatusSlot";
@@ -92,7 +92,7 @@ export function TriCheckbox(props: {
       onPress={props.onPress}
       class={
         checked()
-          ? `bg-primary border border-primary hover:opacity-90${props.onPress ? ` ${FOCUS_RING}` : ""}`
+          ? `bg-primary border border-primary hover:opacity-90${props.onPress ? ` ${SOLID_FOCUS_RING}` : ""}`
           : `bg-card border border-border hover:border-foreground/40${props.onPress ? ` ${FOCUS_RING}` : ""}`
       }
       style={{

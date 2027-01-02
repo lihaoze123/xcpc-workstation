@@ -437,6 +437,7 @@ export function PracticePane(props: PracticePaneProps = {}) {
               </Text>
             </If>
             <If when={portErrors().length > 0}>
+              {/* token-exempt: companion port bind error diagnostic */}
               <Text testID="settings-companion-error" style={{ ...TYPE.caption }} class="text-destructive">
                 {portErrors().map((p) => p.error ?? String(p.port)).join("\n")}
               </Text>

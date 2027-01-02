@@ -13,7 +13,7 @@ import {
 } from "nsh/base";
 import { t } from "../i18n";
 import { Icon, type IconName } from "../Icon";
-import { FOCUS_RING, tip } from "../kit";
+import { FOCUS_RING, SOLID_FOCUS_RING, tip } from "../kit";
 import { popoverShadow } from "../theme";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "../tokens";
 
@@ -205,7 +205,7 @@ export function BubbleMenuBar(props: {
               <View
                 testID="bubble-link-apply"
                 onPress={() => applyLink()}
-                class={`bg-primary ${FOCUS_RING}`}
+                class={`bg-primary ${SOLID_FOCUS_RING}`}
                 style={{
                   height: CONTROL.sm,
                   paddingHorizontal: SPACE[8],

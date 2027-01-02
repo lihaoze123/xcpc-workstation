@@ -5,7 +5,7 @@
 import { signal, Text, View, type JSX, type ViewStyle, type StyleProp } from "nsh";
 import { Menu, MenuItem, MenuSeparator } from "nsh/base";
 import { Icon, type IconName } from "./Icon";
-import { DifficultyDot, FOCUS_RING, Kbd, TruncText } from "./kit";
+import { DifficultyDot, FOCUS_RING, Kbd, SOLID_FOCUS_RING, TruncText } from "./kit";
 import type { DifficultyLevel } from "./logic";
 import {
   anchorOrigin,
@@ -190,7 +190,7 @@ export function SplitBtn(props: {
       ? disabled() ? "bg-card" : `bg-card hover:bg-muted active:bg-accent ${FOCUS_RING}`
       : disabled()
         ? "bg-primary"
-        : `bg-primary hover:bg-sidebar-primary active:opacity-90 ${FOCUS_RING}`;
+        : `bg-primary hover:bg-sidebar-primary active:opacity-90 ${SOLID_FOCUS_RING}`;
   return (
     <View
       style={{

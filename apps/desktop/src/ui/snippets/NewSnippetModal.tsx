@@ -5,7 +5,7 @@ import { effect, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { Icon } from "../Icon";
 import { t } from "../i18n";
-import { Btn, IconBtn, tip } from "../kit";
+import { Btn, FOCUS_RING, IconBtn, tip } from "../kit";
 import { Modal } from "../Modal";
 import {
   bumpSnippetsRevision,
@@ -143,7 +143,8 @@ export function NewSnippetModal() {
             <View
               testID="new-snippet-advanced-toggle"
               onPress={() => showAdvanced.set(!showAdvanced())}
-              style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], alignSelf: "flex-start" }}
+              class={FOCUS_RING}
+              style={{ flexDirection: "row", alignItems: "center", gap: SPACE[4], alignSelf: "flex-start", borderRadius: RADIUS.xs }}
             >
               <Icon name={showAdvanced() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
               <Text style={{ fontSize: FONT_SIZE.caption, numberOfLines: 1 }} class="text-muted-foreground">
@@ -187,8 +188,8 @@ export function NewSnippetModal() {
                 {t("snippets.newModal.importedPreview", { lines: importedLines() })}
               </Text>
               <View
-                style={{ padding: SPACE[8], borderRadius: RADIUS.sm, borderWidth: 1, maxHeight: 112, overflow: "hidden" }}
-                class="border-border bg-muted/60"
+                style={{ padding: SPACE[8], borderRadius: RADIUS.sm, maxHeight: 112, overflow: "hidden" }}
+                class="bg-muted/50"
               >
                 <Text style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontFamily: MONO }} class="text-secondary-foreground">
                   {importedPreview()}

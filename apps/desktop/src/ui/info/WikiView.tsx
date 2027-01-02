@@ -172,7 +172,7 @@ function WikiNavTreeNode(props: {
           rowRef = r;
           if (isSelected()) props.onSelectedRow(r);
         }}
-        class={isSelected() ? `bg-accent ${FOCUS_RING}` : `hover:bg-muted/70 ${FOCUS_RING}`}
+        class={isSelected() ? "bg-accent" : "hover:bg-muted/70"}
         style={{
           height: CONTROL.md,
           paddingLeft: SPACE[8] + props.depth * SPACE[12],
@@ -187,7 +187,8 @@ function WikiNavTreeNode(props: {
         <If when={hasChildren()} else={<View style={{ width: SPACE[16], flexShrink: 0 }} />}>
           <View
             onPress={() => props.onToggleExpand(nodeKey())}
-            style={{ width: SPACE[16], height: SPACE[16], alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+            class={FOCUS_RING}
+            style={{ width: SPACE[16], height: SPACE[16], borderRadius: RADIUS.xs, alignItems: "center", justifyContent: "center", flexShrink: 0 }}
           >
             <Icon name={expanded() ? "chevronDown" : "chevronRight"} size="sm" tone="muted-foreground" />
           </View>
@@ -206,13 +207,14 @@ function WikiNavTreeNode(props: {
               props.onSelectDoc(props.node, true);
             }
           }}
-          style={{ flex: 1, minWidth: 0, justifyContent: "center", height: "100%" }}
+          class={FOCUS_RING}
+          style={{ flex: 1, minWidth: 0, justifyContent: "center", height: "100%", borderRadius: RADIUS.xs }}
         >
           <TruncText
             style={{
               fontSize: FONT_SIZE.caption,
               lineHeight: LINE_HEIGHT.caption,
-              fontWeight: isSelected() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+              fontWeight: FONT_WEIGHT.regular,
               numberOfLines: 1,
               textOverflow: "ellipsis",
             }}
@@ -1120,12 +1122,12 @@ export function WikiView(props: { active: boolean }) {
                       return (
                         <View
                           testID={`wiki-tab-${tb().id}`}
-                          class={isActive() ? `group bg-muted ${FOCUS_RING}` : `group hover:bg-muted/60 ${FOCUS_RING}`}
+                          class={isActive() ? "group bg-muted" : "group hover:bg-muted/60"}
                           style={{ height: CONTROL.sm, maxWidth: 180, minWidth: 0, flexShrink: 1, paddingLeft: SPACE[8], paddingRight: SPACE[4], borderRadius: RADIUS.sm, flexDirection: "row", alignItems: "center", gap: SPACE[4], ...colorTransition() }}
                         >
-                          <View onPress={() => handleSwitchTab(tb().id)} style={{ flexShrink: 1, minWidth: 0, height: "100%", justifyContent: "center" }}>
+                          <View onPress={() => handleSwitchTab(tb().id)} class={FOCUS_RING} style={{ flexShrink: 1, minWidth: 0, height: "100%", justifyContent: "center", borderRadius: RADIUS.xs }}>
                             <Text
-                              style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontWeight: isActive() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular, numberOfLines: 1, textOverflow: "ellipsis" }}
+                              style={{ fontSize: FONT_SIZE.caption, lineHeight: LINE_HEIGHT.caption, fontWeight: FONT_WEIGHT.regular, numberOfLines: 1, textOverflow: "ellipsis" }}
                               class={isActive() ? "text-foreground" : "text-secondary-foreground"}
                             >
                               {tb().title}
@@ -1135,7 +1137,7 @@ export function WikiView(props: { active: boolean }) {
                           <View
                             testID={`wiki-tab-close-${tb().id}`}
                             onPress={() => handleCloseTab(tb().id)}
-                            class={isActive() ? "hover:bg-accent" : "opacity-0 group-hover:opacity-100 hover:bg-accent"}
+                            class={isActive() ? `hover:bg-accent ${FOCUS_RING}` : `opacity-0 group-hover:opacity-100 hover:bg-accent ${FOCUS_RING}`}
                             style={{ width: SPACE[16], height: SPACE[16], borderRadius: RADIUS.xs, alignItems: "center", justifyContent: "center", flexShrink: 0 }}
                           >
                             <Icon name="x" size="sm" tone="muted-foreground" />

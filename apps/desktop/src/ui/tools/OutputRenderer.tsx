@@ -463,6 +463,7 @@ function SvgBlockView(props: { block: Extract<ToolOutputBlock, { type: "svg" }> 
         <If
           when={rendered().ok && rendered().pngBase64}
           else={
+            // token-exempt: svg renderer diagnostic fallback
             <Text style={{ fontSize: FONT_SIZE.caption }} class="text-destructive">
               {rendered().error ?? t("tools.svgRenderFailed")}
             </Text>

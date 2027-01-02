@@ -1124,7 +1124,7 @@ export const en: Record<MessageKey, string> = {
   "settings.env.doctorMissingCount": "{count} Missing",
   "settings.env.fixBuildPch": "Build PCH",
   "settings.env.fixConfigureCompiler": "Re-detect",
-  "settings.env.doctorFailed": "Environment check could not complete: {error}",
+  "settings.env.doctorFailed": "Environment check could not complete",
 
   "settings.env.pchRebuild": "Rebuild PCH",
   "settings.env.pchBuilding": "Building",

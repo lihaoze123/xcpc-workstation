@@ -1174,7 +1174,7 @@ export function PracticeTab(props: {
         <Text
           style={{
             ...TYPE.caption,
-            fontWeight: scopeMatches({ kind: "all" }) ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+            fontWeight: FONT_WEIGHT.regular,
             flex: 1,
             minWidth: 0,
             numberOfLines: 1,
@@ -1201,7 +1201,7 @@ export function PracticeTab(props: {
           <Text
             style={{
               ...TYPE.caption,
-              fontWeight: scopeMatches({ kind: "ungrouped" }) ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+              fontWeight: FONT_WEIGHT.regular,
               flex: 1,
               minWidth: 0,
               numberOfLines: 1,
@@ -1249,7 +1249,7 @@ export function PracticeTab(props: {
               <TruncText
                 style={{
                   ...TYPE.caption,
-                  fontWeight: isSel() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+                  fontWeight: FONT_WEIGHT.regular,
                   flex: 1,
                   minWidth: 0,
                   numberOfLines: 1,
@@ -1331,7 +1331,7 @@ export function PracticeTab(props: {
               <TruncText
                 style={{
                   ...TYPE.caption,
-                  fontWeight: isSel() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+                  fontWeight: FONT_WEIGHT.regular,
                   flex: 1,
                   minWidth: 0,
                   numberOfLines: 1,
@@ -1374,7 +1374,7 @@ export function PracticeTab(props: {
                 <TruncText
                   style={{
                     ...TYPE.caption,
-                    fontWeight: isSel() ? FONT_WEIGHT.semibold : FONT_WEIGHT.regular,
+                    fontWeight: FONT_WEIGHT.regular,
                     flex: 1,
                     minWidth: 0,
                     numberOfLines: 1,
