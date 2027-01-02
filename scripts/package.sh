@@ -174,10 +174,10 @@ record_summary() {
 package_linux() {
   local linux_rustflags="${RUSTFLAGS:+${RUSTFLAGS} }-C force-unwind-tables=no"
   echo "==> Packaging Linux CLI (xcpc)..."
-  RUSTFLAGS="$linux_rustflags" cargo build --release -p xcpc-mcp
+  RUSTFLAGS="$linux_rustflags" cargo build --profile runner -p xcpc-mcp
   local cli_stage="$stage/linux-cli"
   mkdir -p "$cli_stage"
-  cp "$repo_root/target/release/xcpc" "$cli_stage/xcpc"
+  cp "$repo_root/target/runner/xcpc" "$cli_stage/xcpc"
   chmod +x "$cli_stage/xcpc"
   read -r cli_raw cli_upx < <(compress_bin "$cli_stage/xcpc" linux)
 
@@ -222,10 +222,10 @@ package_linux() {
 
 package_windows() {
   echo "==> Packaging Windows CLI (xcpc.exe)..."
-  cargo xwin build --release -p xcpc-mcp --target x86_64-pc-windows-msvc
+  cargo xwin build --profile runner -p xcpc-mcp --target x86_64-pc-windows-msvc
   local cli_stage="$stage/windows-cli"
   mkdir -p "$cli_stage"
-  cp "$repo_root/target/x86_64-pc-windows-msvc/release/xcpc.exe" "$cli_stage/xcpc.exe"
+  cp "$repo_root/target/x86_64-pc-windows-msvc/runner/xcpc.exe" "$cli_stage/xcpc.exe"
   read -r cli_raw cli_upx < <(compress_bin "$cli_stage/xcpc.exe" windows)
 
   local cli_archive="$out_dir/xcpc-cli-${app_version}-windows-x86_64.zip"
@@ -268,10 +268,10 @@ package_macos() {
     exit 1
   fi
   echo "==> Packaging macOS arm64 CLI (xcpc)..."
-  cargo build --release -p xcpc-mcp --target aarch64-apple-darwin
+  cargo build --profile runner -p xcpc-mcp --target aarch64-apple-darwin
   local cli_stage="$stage/macos-cli"
   mkdir -p "$cli_stage"
-  cp "$repo_root/target/aarch64-apple-darwin/release/xcpc" "$cli_stage/xcpc"
+  cp "$repo_root/target/aarch64-apple-darwin/runner/xcpc" "$cli_stage/xcpc"
   chmod +x "$cli_stage/xcpc"
   local cli_raw
   cli_raw=$(file_size "$cli_stage/xcpc")

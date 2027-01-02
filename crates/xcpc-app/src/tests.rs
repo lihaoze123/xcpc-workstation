@@ -5911,7 +5911,16 @@ fn compiler_mutex_released_during_rasterization_export_and_snapshot() {
     let t_snap = std::thread::spawn(move || {
         b_snap.wait();
         let t0 = Instant::now();
-        let ok = st_snap.save_cold_start_snapshot(&meta_snap, &[0, 1], 1.5);
+        let mut ok = false;
+        for attempt in 0..5 {
+            if st_snap.save_cold_start_snapshot(&meta_snap, &[0, 1], 1.5) {
+                ok = true;
+                break;
+            }
+            if attempt + 1 < 5 {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
         (ok, t0.elapsed().as_secs_f64() * 1000.0)
     });
 

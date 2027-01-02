@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
   NSH_VERSION: "0.10.1"
@@ -26,6 +27,7 @@ jobs:
   prepare:
     name: Check main & resolve nightly version
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       should_build: ${{ steps.meta.outputs.should_build }}
       sha: ${{ steps.meta.outputs.sha }}
@@ -43,27 +45,71 @@ jobs:
       - id: meta
         env:
           FORCE_BUILD: ${{ inputs.force }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           HEAD_SHA=$(git rev-parse HEAD)
-          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          HEAD_SHORT_SHA=$(git rev-parse --short=7 HEAD)
           NIGHTLY_SHA=$(git rev-parse --verify "refs/tags/nightly^{commit}" 2>/dev/null || true)
 
-          echo "main HEAD: ${HEAD_SHA} (${SHORT_SHA})"
+          echo "main HEAD: ${HEAD_SHA} (${HEAD_SHORT_SHA})"
           echo "current nightly tag: ${NIGHTLY_SHA:-<none>}"
           echo "force: ${FORCE_BUILD:-false}"
 
-          if [[ -n "$NIGHTLY_SHA" && "$NIGHTLY_SHA" == "$HEAD_SHA" && "$FORCE_BUILD" != "true" ]]; then
-            echo "::notice::main (${SHORT_SHA}) has no new commits since nightly tag; skipping nightly build."
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-            echo "sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
-            echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-            echo "previous_nightly_sha=${NIGHTLY_SHA}" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [[ "$FORCE_BUILD" == "true" ]]; then
+            TARGET_SHA="$HEAD_SHA"
+          else
+            if [[ -n "$NIGHTLY_SHA" && "$NIGHTLY_SHA" == "$HEAD_SHA" ]]; then
+              echo "::notice::main (${HEAD_SHORT_SHA}) has no new commits since nightly tag; skipping nightly build."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+              echo "short_sha=${HEAD_SHORT_SHA}" >> "$GITHUB_OUTPUT"
+              echo "previous_nightly_sha=${NIGHTLY_SHA}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            mapfile -t PASSING_LIST < <(
+              gh api \
+                "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=50" \
+                --jq '.workflow_runs[] | select(.conclusion == "success") | .head_sha'
+            )
+
+            declare -A PASSING_SET=()
+            for sha in "${PASSING_LIST[@]}"; do
+              [[ -n "$sha" ]] && PASSING_SET["$sha"]=1
+            done
+
+            TARGET_SHA=""
+            if [[ -n "$NIGHTLY_SHA" ]]; then
+              CANDIDATES=$(git rev-list "${NIGHTLY_SHA}..${HEAD_SHA}")
+            else
+              CANDIDATES=$(git rev-list -n 50 "${HEAD_SHA}")
+            fi
+
+            for sha in $CANDIDATES; do
+              if [[ -n "${PASSING_SET[$sha]+x}" ]]; then
+                if [[ -z "$NIGHTLY_SHA" ]] || ([[ "$sha" != "$NIGHTLY_SHA" ]] && git merge-base --is-ancestor "$NIGHTLY_SHA" "$sha"); then
+                  TARGET_SHA="$sha"
+                  break
+                fi
+              fi
+            done
+
+            if [[ -z "$TARGET_SHA" ]]; then
+              echo "::notice::No passing CI commit found on main newer than nightly (${NIGHTLY_SHA:-<none>}); skipping nightly build."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+              echo "short_sha=${HEAD_SHORT_SHA}" >> "$GITHUB_OUTPUT"
+              echo "previous_nightly_sha=${NIGHTLY_SHA}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
 
-          NEXT_BASE_VERSION=$(python3 - <<'PY'
+          SHORT_SHA=$(git rev-parse --short=7 "$TARGET_SHA")
+          echo "selected target commit: ${TARGET_SHA} (${SHORT_SHA})"
+
+          NEXT_BASE_VERSION=$(git show "${TARGET_SHA}:apps/desktop/nsh.json" | python3 - <<'PY'
           import json, re, sys
-          raw = json.load(open("apps/desktop/nsh.json"))["version"]
+          raw = json.load(sys.stdin)["version"]
           m = re.match(r"^(\d+)\.(\d+)\.(\d+)", raw.strip())
           if not m:
               sys.exit(f"Failed to parse MAJOR.MINOR.PATCH from nsh.json version: {raw!r}")
@@ -79,7 +125,7 @@ jobs:
 
           echo "Resolved nightly version: ${VERSION}"
           echo "should_build=true" >> "$GITHUB_OUTPUT"
-          echo "sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+          echo "sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "previous_nightly_sha=${NIGHTLY_SHA}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -101,6 +147,7 @@ jobs:
     needs: [prepare, build]
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -216,19 +263,43 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           TARGET_SHA: ${{ needs.prepare.outputs.sha }}
         run: |
-          git tag -f nightly "$TARGET_SHA"
-          git push --force origin "refs/tags/nightly"
-
           RELEASE_TITLE="XCPC Workstation Nightly (${VERSION})"
 
           if gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             mapfile -t OLD_ASSETS < <(
               gh release view nightly --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
             )
+
+            UPLOAD_FILES=()
+            declare -A NEW_ASSET_SET=()
+            for f in dist/*; do
+              [[ -f "$f" ]] || continue
+              base=$(basename "$f")
+              NEW_ASSET_SET["$base"]=1
+              if [[ "$base" != "SHA256SUMS.txt" ]]; then
+                UPLOAD_FILES+=("$f")
+              fi
+            done
+
+            if [[ ${#UPLOAD_FILES[@]} -gt 0 ]]; then
+              gh release upload nightly \
+                --repo "$GITHUB_REPOSITORY" \
+                --clobber \
+                "${UPLOAD_FILES[@]}"
+            fi
+            if [[ -f dist/SHA256SUMS.txt ]]; then
+              gh release upload nightly \
+                --repo "$GITHUB_REPOSITORY" \
+                --clobber \
+                dist/SHA256SUMS.txt
+            fi
+
             for asset in "${OLD_ASSETS[@]}"; do
               [[ -n "$asset" ]] || continue
-              echo "Deleting old nightly asset: ${asset}"
-              gh release delete-asset nightly "$asset" --repo "$GITHUB_REPOSITORY" --yes
+              if [[ -z "${NEW_ASSET_SET[$asset]+x}" ]]; then
+                echo "Deleting superseded nightly asset: ${asset}"
+                gh release delete-asset nightly "$asset" --repo "$GITHUB_REPOSITORY" --yes
+              fi
             done
 
             gh release edit nightly \
@@ -239,10 +310,8 @@ jobs:
               --prerelease \
               --draft=false
 
-            gh release upload nightly \
-              --repo "$GITHUB_REPOSITORY" \
-              --clobber \
-              dist/*
+            git tag -f nightly "$TARGET_SHA"
+            git push --force origin "refs/tags/nightly"
           else
             gh release create nightly dist/* \
               --repo "$GITHUB_REPOSITORY" \
@@ -250,4 +319,7 @@ jobs:
               --title "$RELEASE_TITLE" \
               --notes-file release-notes.md \
               --prerelease
+
+            git tag -f nightly "$TARGET_SHA"
+            git push --force origin "refs/tags/nightly"
           fi

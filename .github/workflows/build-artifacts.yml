@@ -44,6 +44,7 @@ jobs:
   build-linux:
     name: Build Linux x86_64 (.tar.gz, .deb, .AppImage)
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
@@ -58,14 +59,28 @@ jobs:
       - name: Install mold linker
         uses: taiki-e/install-action@mold
 
+      - name: Cache Linux APT packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/apt-archives
+          key: apt-build-linux-${{ runner.os }}-ubuntu24.04-gtk4-webkit6-dpkg-fuse2-v1
+
       - name: Install system build & packaging dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          NEEDRESTART_MODE: l
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          mkdir -p "$HOME/.cache/apt-archives/partial"
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq --no-install-recommends \
+            -o Dir::Cache::archives="$HOME/.cache/apt-archives" \
+            -o APT::Keep-Downloaded-Packages=true \
             libgtk-4-dev \
             libwebkitgtk-6.0-dev \
             dpkg-dev \
             libfuse2
+          sudo rm -rf "$HOME/.cache/apt-archives/partial" "$HOME/.cache/apt-archives/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/apt-archives"
 
       - name: Cache NSH CLI
         id: cache-nsh
@@ -116,25 +131,23 @@ jobs:
           mkdir -p apps/desktop/.nsh/rust
           test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
 
-      - name: Configure Cargo release profile
+      - name: Configure Cargo runner profile
         if: inputs.prerelease
         run: |
           {
-            echo "CARGO_PROFILE_RELEASE_LTO=thin"
-            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
             echo "CARGO_PROFILE_RUNNER_LTO=thin"
             echo "CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16"
           } >> "$GITHUB_ENV"
 
-      - name: Build xcpc CLI (release)
-        run: cargo build --release -p xcpc-mcp
+      - name: Build xcpc CLI (runner)
+        run: cargo build --profile runner -p xcpc-mcp
 
       - name: Package Linux desktop & CLI archives
         env:
           VERSION: ${{ inputs.version }}
         run: |
           mkdir -p dist stage/linux-desktop stage/linux-cli
-          cp target/release/xcpc stage/linux-cli/xcpc
+          cp target/runner/xcpc stage/linux-cli/xcpc
           chmod +x stage/linux-cli/xcpc
           GZIP=-9 tar -C stage/linux-cli -czf "dist/xcpc-cli-${VERSION}-linux-x86_64.tar.gz" xcpc
 
@@ -203,6 +216,7 @@ jobs:
     name: Package Arch Linux (.pkg.tar.zst)
     needs: [build-linux]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     container:
       image: archlinux:base-devel-20261220.0.641360@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
     steps:
@@ -243,6 +257,7 @@ jobs:
   build-windows:
     name: Build Windows x86_64 (Inno Setup .exe, .zip)
     runs-on: windows-latest
+    timeout-minutes: 60
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}\target
     steps:
@@ -304,18 +319,16 @@ jobs:
             Copy-Item Cargo.lock apps\desktop\.nsh\rust\Cargo.lock
           }
 
-      - name: Configure Cargo release profile
+      - name: Configure Cargo runner profile
         if: inputs.prerelease
         shell: pwsh
         run: |
-          Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RELEASE_LTO=thin"
-          Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
           Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RUNNER_LTO=thin"
           Add-Content -Path $env:GITHUB_ENV -Value "CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16"
 
-      - name: Build xcpc.exe (release)
+      - name: Build xcpc.exe (runner)
         shell: pwsh
-        run: cargo build --release -p xcpc-mcp
+        run: cargo build --profile runner -p xcpc-mcp
 
       - name: Package Windows desktop, portable .zip & Inno Setup installer
         shell: pwsh
@@ -323,7 +336,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           New-Item -ItemType Directory -Force -Path dist, stage\windows-desktop, stage\windows-cli | Out-Null
-          Copy-Item target\release\xcpc.exe stage\windows-cli\xcpc.exe
+          Copy-Item target\runner\xcpc.exe stage\windows-cli\xcpc.exe
           Compress-Archive -Path stage\windows-cli\xcpc.exe -DestinationPath "dist\xcpc-cli-$($env:VERSION)-windows-x86_64.zip" -CompressionLevel Optimal -Force
 
           Push-Location apps\desktop
@@ -347,6 +360,7 @@ jobs:
   build-macos:
     name: Build macOS arm64 (.dmg, .tar.gz, CLI)
     runs-on: macos-15
+    timeout-minutes: 60
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
@@ -402,12 +416,10 @@ jobs:
           mkdir -p apps/desktop/.nsh/rust
           test -f apps/desktop/.nsh/rust/Cargo.lock || cp Cargo.lock apps/desktop/.nsh/rust/Cargo.lock
 
-      - name: Configure Cargo release profile
+      - name: Configure Cargo runner profile
         if: inputs.prerelease
         run: |
           {
-            echo "CARGO_PROFILE_RELEASE_LTO=thin"
-            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
             echo "CARGO_PROFILE_RUNNER_LTO=thin"
             echo "CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16"
           } >> "$GITHUB_ENV"
@@ -437,8 +449,8 @@ jobs:
           rm -f "$CERT_PATH"
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build xcpc CLI (release)
-        run: cargo build --release -p xcpc-mcp
+      - name: Build xcpc CLI (runner)
+        run: cargo build --profile runner -p xcpc-mcp
 
       - name: Package macOS desktop (.app, .tar.gz, .dmg) & CLI
         env:
@@ -450,7 +462,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           mkdir -p dist stage/macos-desktop stage/macos-cli
-          cp target/release/xcpc stage/macos-cli/xcpc
+          cp target/runner/xcpc stage/macos-cli/xcpc
           chmod +x stage/macos-cli/xcpc
           COPYFILE_DISABLE=1 GZIP=-9 tar -C stage/macos-cli -czf "dist/xcpc-cli-${VERSION}-macos-aarch64.tar.gz" xcpc
 
