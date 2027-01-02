@@ -94,16 +94,25 @@ export interface WorkspaceProblemFileEntry {
   path: string;
   /** File size in bytes. */
   size: number;
+  /** File category (`"meta"`, `"judging"`, `"tests"`, `"solutions"`, `"generators"`, `"assets"`, or `"attachments"`). */
+  category: string;
 }
 
 export interface ListProblemFilesOptions {
+  /** Filter to a single file category (e.g. `"tests"`, `"solutions"`, `"judging"`). */
+  category?: string;
+  /** Filter to files matching any of the given categories. */
+  categories?: string[];
   /** Optional relative subdirectory prefix within the problem allowlist (e.g. `"tests"`). */
   prefix?: string;
 }
 
 export interface ReadProblemFileOptions {
-  /** Returned encoding: `"base64"` (default) or `"utf8"`. */
-  encoding?: "base64" | "utf8";
+  /**
+   * Returned encoding: `"auto"` (default — returns `text` for valid UTF-8,
+   * otherwise `content_base64`), `"text"` / `"utf8"`, or `"base64"`.
+   */
+  encoding?: "auto" | "text" | "utf8" | "base64";
 }
 
 export interface WorkspaceProblemFileContent {
@@ -111,9 +120,11 @@ export interface WorkspaceProblemFileContent {
   path: string;
   /** File size in bytes. */
   size: number;
-  /** UTF-8 text content when `encoding === "utf8"`. */
+  /** File category (`"meta"`, `"judging"`, `"tests"`, `"solutions"`, `"generators"`, `"assets"`, or `"attachments"`). */
+  category: string;
+  /** UTF-8 text content when `encoding` is `"text"` / `"utf8"`, or under `"auto"` (default) when the file is valid UTF-8. */
   text?: string;
-  /** Base64-encoded raw bytes when `encoding === "base64"` (default). */
+  /** Base64-encoded raw bytes when `encoding` is `"base64"`, or under `"auto"` (default) when the file is not valid UTF-8. */
   content_base64?: string;
 }
 
