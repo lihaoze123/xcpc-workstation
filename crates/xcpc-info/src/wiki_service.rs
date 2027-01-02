@@ -57,6 +57,32 @@ fn dir_has_markdown(dir: &Path) -> bool {
     walk(dir, 6)
 }
 
+/// Strips Windows verbatim path prefixes (`\\?\C:\...` -> `C:\...`,
+/// `\\?\UNC\server\share\...` -> `\\server\share\...`) returned by `fs::canonicalize()`.
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let Some(s) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn canonicalize_clean(path: &Path) -> std::io::Result<PathBuf> {
+    fs::canonicalize(path).map(|p| strip_verbatim_prefix(&p))
+}
+
 /// Maximum local asset file size served via `wiki_read_asset` (16 MiB).
 const MAX_WIKI_ASSET_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -73,7 +99,7 @@ impl InfoService {
                 dir_path.display()
             )));
         }
-        let canon_dir = fs::canonicalize(dir_path)?;
+        let canon_dir = canonicalize_clean(dir_path)?;
         let root_str = canon_dir.to_string_lossy().to_string();
         if !dir_has_markdown(&canon_dir) {
             return Err(InfoError::WikiNoMarkdown(root_str));
@@ -260,7 +286,7 @@ impl InfoService {
             let (m, dir) = import_kpack(path, &target_packs_dir)?;
             (dir, Some(m))
         } else if path.is_dir() {
-            let canon = fs::canonicalize(path)?;
+            let canon = canonicalize_clean(path)?;
             let manifest_path = canon.join("pack.toml");
             let m = if manifest_path.is_file() {
                 let raw = fs::read_to_string(&manifest_path)?;
@@ -382,7 +408,7 @@ impl InfoService {
                 new_dir.display()
             )));
         }
-        let canon_dir = fs::canonicalize(new_dir)?;
+        let canon_dir = canonicalize_clean(new_dir)?;
         let root_str = canon_dir.to_string_lossy().to_string();
         if !dir_has_markdown(&canon_dir) {
             return Err(InfoError::WikiNoMarkdown(root_str));
@@ -435,7 +461,7 @@ impl InfoService {
         {
             let pack_path = Path::new(&pack.root_path);
             if let (Ok(canon_base), Ok(canon_pack)) =
-                (fs::canonicalize(packs_dir), fs::canonicalize(pack_path))
+                (canonicalize_clean(packs_dir), canonicalize_clean(pack_path))
                 && canon_pack.starts_with(&canon_base)
                 && canon_pack != canon_base
             {
@@ -697,11 +723,11 @@ impl InfoService {
 
         let norm = normalize_rel_path(raw);
         let mut search_roots = Vec::new();
-        if let Ok(canon_root) = fs::canonicalize(&pack.root_path) {
+        if let Ok(canon_root) = canonicalize_clean(Path::new(&pack.root_path)) {
             search_roots.push(canon_root);
         }
         if let Some(overlay_dir) = self.wiki_media_overlay_dir(pack_id)
-            && let Ok(canon_overlay) = fs::canonicalize(&overlay_dir)
+            && let Ok(canon_overlay) = canonicalize_clean(&overlay_dir)
         {
             search_roots.push(canon_overlay);
         }
@@ -717,7 +743,7 @@ impl InfoService {
                 root.join(&norm),
             ];
             for cand in candidates {
-                if let Ok(c) = fs::canonicalize(&cand) {
+                if let Ok(c) = canonicalize_clean(&cand) {
                     if !c.starts_with(root) {
                         return Err(InfoError::Validation(format!(
                             "blocked symlink asset escape: {rel_path}"
@@ -927,4 +953,25 @@ fn filter_markdown_code_lang(md: &str, code_lang: &str) -> String {
     }
 
     out.trim().to_string()
+}
+
+#[cfg(test)]
+mod verbatim_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn strip_verbatim_prefix_handles_drive_unc_and_unix_paths() {
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\C:\Users\alice\wiki")),
+            PathBuf::from(r"C:\Users\alice\wiki")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\UNC\server\share\wiki")),
+            PathBuf::from(r"\\server\share\wiki")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new("/tmp/wiki")),
+            PathBuf::from("/tmp/wiki")
+        );
+    }
 }

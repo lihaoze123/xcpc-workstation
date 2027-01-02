@@ -479,21 +479,27 @@ impl Workspace {
         self.check_writable(&new_ws_rel)?;
         let assets_abs = self.resolve(&assets_rel)?;
         let old_abs = self.resolve(&old_ws_rel)?;
-        let new_abs = self.resolve(&new_ws_rel)?;
+        let new_abs_resolved = self.resolve(&new_ws_rel)?;
         if old_abs.parent() != Some(assets_abs.as_path()) {
             return Err(Error::PathEscape(old_ws_rel));
         }
-        if new_abs.parent() != Some(assets_abs.as_path()) {
+        if new_abs_resolved.parent() != Some(assets_abs.as_path()) {
             return Err(Error::PathEscape(new_ws_rel));
         }
         if !old_abs.is_file() {
             return Err(Error::NotFound(old_ws_rel));
         }
-        if new_abs.symlink_metadata().is_ok() {
-            return Err(Error::Invalid {
-                path: new_ws_rel,
-                message: format!("目标素材「{new_name}」已存在"),
-            });
+        let target_abs = assets_abs.join(new_name);
+        let is_case_only = old_name.eq_ignore_ascii_case(new_name);
+        if let Ok(meta) = target_abs.symlink_metadata() {
+            let same_case_only_target =
+                is_case_only && !meta.file_type().is_symlink() && new_abs_resolved == old_abs;
+            if !same_case_only_target {
+                return Err(Error::Invalid {
+                    path: new_ws_rel,
+                    message: format!("目标素材「{new_name}」已存在"),
+                });
+            }
         }
 
         // Pre-read and compute all Markdown updates before mutating disk.
@@ -523,7 +529,12 @@ impl Workspace {
             }
         }
 
-        if let Err(e) = fs::rename(&old_abs, &new_abs) {
+        let rename_res = if is_case_only {
+            rename_via_temp_sibling(&old_abs, &target_abs)
+        } else {
+            fs::rename(&old_abs, &target_abs)
+        };
+        if let Err(e) = rename_res {
             if let Some(tracker) = &self.self_writes {
                 tracker.unrecord(&old_ws_rel);
                 tracker.unrecord(&new_ws_rel);
@@ -547,7 +558,11 @@ impl Workspace {
                         tracker.record(&old_ws_rel, h);
                     }
                 }
-                let _ = fs::rename(&new_abs, &old_abs);
+                let _ = if is_case_only {
+                    rename_via_temp_sibling(&target_abs, &old_abs)
+                } else {
+                    fs::rename(&target_abs, &old_abs)
+                };
                 return Err(err);
             }
             written.push((doc_rel, orig_bytes));
@@ -640,4 +655,31 @@ impl Workspace {
             failed,
         })
     }
+}
+
+fn rename_via_temp_sibling(old_abs: &Path, new_abs: &Path) -> std::io::Result<()> {
+    let parent = old_abs.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing parent directory")
+    })?;
+    let pid = std::process::id();
+    let mut tmp_abs = None;
+    for attempt in 0u32..1000 {
+        let candidate = parent.join(format!(".xcpc-rename-{pid}-{attempt}.tmp"));
+        if candidate.symlink_metadata().is_err() {
+            tmp_abs = Some(candidate);
+            break;
+        }
+    }
+    let tmp_abs = tmp_abs.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "failed to allocate temporary sibling path for case-only rename",
+        )
+    })?;
+    fs::rename(old_abs, &tmp_abs)?;
+    if let Err(e) = fs::rename(&tmp_abs, new_abs) {
+        let _ = fs::rename(&tmp_abs, old_abs);
+        return Err(e);
+    }
+    Ok(())
 }

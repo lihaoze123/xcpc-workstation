@@ -2838,27 +2838,67 @@ pub fn rename_grader_header(
             "header not found: {old_valid}"
         )));
     }
-    if new_abs.exists() {
-        return Err(JudgeError::InvalidConfig(format!(
-            "header already exists: {new_valid}"
-        )));
-    }
-    let canon_prob = fs::canonicalize(&prob_dir)
+    let canon_prob = xcpc_storage::canonicalize_clean(&prob_dir)
         .map_err(|e| io_err(format!("canonicalize {}", prob_dir.display()), e))?;
-    let canon_old = fs::canonicalize(&old_abs)
+    let canon_old = xcpc_storage::canonicalize_clean(&old_abs)
         .map_err(|e| io_err(format!("canonicalize {}", old_abs.display()), e))?;
     if !canon_old.starts_with(&canon_prob) {
         return Err(JudgeError::Storage(xcpc_storage::Error::PathEscape(
             old_valid,
         )));
     }
-    fs::rename(&canon_old, &new_abs).map_err(|e| {
+    let is_case_only = old_valid.eq_ignore_ascii_case(&new_valid);
+    if let Ok(meta) = fs::symlink_metadata(&new_abs) {
+        let same_case_only_target = is_case_only
+            && !meta.file_type().is_symlink()
+            && xcpc_storage::canonicalize_clean(&new_abs)
+                .map(|c| c == canon_old)
+                .unwrap_or(false);
+        if !same_case_only_target {
+            return Err(JudgeError::InvalidConfig(format!(
+                "header already exists: {new_valid}"
+            )));
+        }
+    }
+    let rename_res = if is_case_only {
+        rename_via_temp_sibling(&canon_old, &new_abs)
+    } else {
+        fs::rename(&canon_old, &new_abs)
+    };
+    rename_res.map_err(|e| {
         io_err(
             format!("rename {} -> {}", canon_old.display(), new_abs.display()),
             e,
         )
     })?;
     Ok(new_valid)
+}
+
+fn rename_via_temp_sibling(old_abs: &Path, new_abs: &Path) -> std::io::Result<()> {
+    let parent = old_abs.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing parent directory")
+    })?;
+    let pid = std::process::id();
+    let mut tmp_abs = None;
+    for attempt in 0u32..1000 {
+        let candidate = parent.join(format!(".xcpc-rename-{pid}-{attempt}.tmp"));
+        if candidate.symlink_metadata().is_err() {
+            tmp_abs = Some(candidate);
+            break;
+        }
+    }
+    let tmp_abs = tmp_abs.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "failed to allocate temporary sibling path for case-only rename",
+        )
+    })?;
+    fs::rename(old_abs, &tmp_abs)?;
+    if let Err(e) = fs::rename(&tmp_abs, new_abs) {
+        let _ = fs::rename(&tmp_abs, old_abs);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Updates `[package].runs` in `problem.toml` via `toml_edit`.

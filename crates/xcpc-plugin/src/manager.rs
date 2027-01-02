@@ -567,18 +567,19 @@ impl PluginManager {
                     entry_path.display()
                 )));
             };
-            let canonical_entry = std::fs::canonicalize(entry_path).map_err(|e| {
+            let canonical_entry = xcpc_storage::canonicalize_clean(entry_path).map_err(|e| {
                 PluginError::InvalidPackage(format!(
                     "broken plugin symlink '{}': {e}",
                     entry_path.display()
                 ))
             })?;
-            let canonical_registered = std::fs::canonicalize(&reg.target).map_err(|e| {
-                PluginError::InvalidPackage(format!(
-                    "broken registered plugin link target '{}': {e}",
-                    reg.target
-                ))
-            })?;
+            let canonical_registered = xcpc_storage::canonicalize_clean(Path::new(&reg.target))
+                .map_err(|e| {
+                    PluginError::InvalidPackage(format!(
+                        "broken registered plugin link target '{}': {e}",
+                        reg.target
+                    ))
+                })?;
             if canonical_entry != canonical_registered || !canonical_entry.is_dir() {
                 return Err(PluginError::SymlinkEscape(format!(
                     "symlink '{}' does not match registered target '{}'",
@@ -588,7 +589,7 @@ impl PluginManager {
             }
             Ok(Some((canonical_entry.clone(), true, Some(canonical_entry))))
         } else if meta.is_dir() {
-            let canonical_entry = std::fs::canonicalize(entry_path)?;
+            let canonical_entry = xcpc_storage::canonicalize_clean(entry_path)?;
             if !canonical_entry.starts_with(canonical_plugins_dir) {
                 return Err(PluginError::SymlinkEscape(format!(
                     "plugin directory '{}' escapes plugins root",
@@ -689,7 +690,7 @@ impl PluginManager {
 
         let plugins_dir = self.plugins_dir();
         if plugins_dir.is_dir() {
-            let canonical_plugins_dir = std::fs::canonicalize(&plugins_dir)?;
+            let canonical_plugins_dir = xcpc_storage::canonicalize_clean(&plugins_dir)?;
             for entry in std::fs::read_dir(&plugins_dir)? {
                 let entry = entry?;
                 let path = entry.path();
@@ -757,7 +758,7 @@ impl PluginManager {
         if let Ok(meta) = std::fs::symlink_metadata(&direct_path)
             && crate::safe_fs::is_symlink_or_reparse_point(&meta)
         {
-            let canonical_plugins_dir = std::fs::canonicalize(self.plugins_dir())?;
+            let canonical_plugins_dir = xcpc_storage::canonicalize_clean(&self.plugins_dir())?;
             let links = self.list_links().unwrap_or_default();
             let _ = self.validate_plugin_root(&direct_path, id, &canonical_plugins_dir, &links)?;
         }
@@ -808,7 +809,7 @@ impl PluginManager {
         if let Ok(meta) = std::fs::symlink_metadata(&direct_path)
             && crate::safe_fs::is_symlink_or_reparse_point(&meta)
         {
-            let canonical_plugins_dir = std::fs::canonicalize(self.plugins_dir())?;
+            let canonical_plugins_dir = xcpc_storage::canonicalize_clean(&self.plugins_dir())?;
             let links = self.list_links().unwrap_or_default();
             let _ = self.validate_plugin_root(&direct_path, id, &canonical_plugins_dir, &links)?;
         }
@@ -862,7 +863,7 @@ impl PluginManager {
                 dir.display()
             )));
         }
-        let canonical_target = std::fs::canonicalize(dir)?;
+        let canonical_target = xcpc_storage::canonicalize_clean(dir)?;
         let manifest_raw = read_plugin_file_safe(&canonical_target, "manifest.toml", "manifest")?;
         let manifest = PluginManifest::from_toml_str(&manifest_raw)?;
         validate_plugin_id(&manifest.id)?;

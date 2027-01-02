@@ -3707,7 +3707,7 @@ fn scan_verified_snippets(workspace: &Workspace) -> Vec<VerifiedSnippetRecord> {
 /// Canonical workspace key for training progression state.
 pub fn progression_workspace_key(ws: Option<&Workspace>) -> String {
     match ws {
-        Some(ws) => fs::canonicalize(ws.root())
+        Some(ws) => xcpc_storage::canonicalize_clean(ws.root())
             .unwrap_or_else(|_| ws.root().to_path_buf())
             .to_string_lossy()
             .into_owned(),

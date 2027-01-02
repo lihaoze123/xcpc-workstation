@@ -3456,6 +3456,120 @@ fn check_writable_rejects_directory_level_frozen_and_archived_entities() {
 }
 
 #[test]
+fn check_writable_and_write_reject_mixed_case_frozen_and_archived_entities() {
+    let (dir, ws) = workspace();
+    freeze(&ws);
+
+    // Archived contest
+    fs::create_dir_all(dir.path().join("contests/arch-c")).unwrap();
+    fs::write(
+        dir.path().join("contests/arch-c/contest.toml"),
+        "name = \"Archived\"\narchived = true\n",
+    )
+    .unwrap();
+
+    // Frozen & archived TRDs (minimal manifests)
+    fs::create_dir_all(dir.path().join("trds/frozen-t")).unwrap();
+    fs::write(
+        dir.path().join("trds/frozen-t/trd.toml"),
+        "title = \"Frozen TRD\"\nfrozen = true\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("trds/arch-t")).unwrap();
+    fs::write(
+        dir.path().join("trds/arch-t/trd.toml"),
+        "title = \"Archived TRD\"\narchived = true\n",
+    )
+    .unwrap();
+
+    for rel in [
+        "Contests/old/new-file.txt",
+        "CONTESTS/OLD/sub/new-file.txt",
+        "contests/OLD/new-file.txt",
+    ] {
+        assert_eq!(
+            ws.check_writable(rel).unwrap_err().code(),
+            "contest_frozen",
+            "expected contest_frozen for {rel}"
+        );
+        assert_eq!(
+            ws.write(rel, b"blocked").unwrap_err().code(),
+            "contest_frozen",
+            "expected write contest_frozen for {rel}"
+        );
+    }
+    assert_eq!(
+        ws.check_writable("Contests/ARCH-C/new-file.txt")
+            .unwrap_err()
+            .code(),
+        "contest_archived"
+    );
+    assert_eq!(
+        ws.check_writable("TRDS/FROZEN-T/new.typ")
+            .unwrap_err()
+            .code(),
+        "trd_frozen"
+    );
+    assert_eq!(
+        ws.write("Trds/Frozen-T/sub/new.typ", b"blocked")
+            .unwrap_err()
+            .code(),
+        "trd_frozen"
+    );
+    assert_eq!(
+        ws.check_writable("TRDS/ARCH-T/new.typ").unwrap_err().code(),
+        "trd_archived"
+    );
+    // Mutable contest stays writable even with mixed-case path.
+    assert!(ws.check_writable("Contests/LIVE/new.txt").is_ok());
+}
+
+#[test]
+fn rename_asset_supports_case_only_rename_and_rejects_distinct_collision() {
+    let (_dir, ws) = workspace();
+    ws.write("problems/p1/problem.toml", b"title = \"P1\"\n")
+        .unwrap();
+    ws.write(
+        "problems/p1/statement.md",
+        b"See ![fig](assets/diagram.png)\n",
+    )
+    .unwrap();
+    ws.write("problems/p1/assets/diagram.png", b"png-bytes")
+        .unwrap();
+
+    let res = ws
+        .rename_asset_with(
+            "problems/p1",
+            "diagram.png",
+            "Diagram.png",
+            |md, old, new| {
+                let replaced = md.replace(old, new);
+                let count = usize::from(replaced != md);
+                Ok((replaced, count))
+            },
+        )
+        .unwrap();
+    assert_eq!(res.old_ws_rel, "problems/p1/assets/diagram.png");
+    assert_eq!(res.new_ws_rel, "problems/p1/assets/Diagram.png");
+    assert_eq!(res.updated_docs, vec!["problems/p1/statement.md"]);
+    assert_eq!(
+        ws.read_text("problems/p1/statement.md").unwrap(),
+        "See ![fig](assets/Diagram.png)\n"
+    );
+    assert!(ws.root().join("problems/p1/assets/Diagram.png").is_file());
+
+    // True collision with a distinct file must still fail.
+    ws.write("problems/p1/assets/other.png", b"other-bytes")
+        .unwrap();
+    let err = ws
+        .rename_asset_with("problems/p1", "Diagram.png", "other.png", |md, _, _| {
+            Ok((md.to_owned(), 0))
+        })
+        .unwrap_err();
+    assert_eq!(err.code(), "invalid_file");
+}
+
+#[test]
 fn concurrent_freeze_commit_yields_one_ok_and_one_already_frozen_with_intact_snapshot() {
     let (dir, ws) = workspace();
 

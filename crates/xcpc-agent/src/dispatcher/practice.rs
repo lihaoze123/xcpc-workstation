@@ -151,10 +151,9 @@ fn resolve_sandboxed_path_with_roots(
 }
 
 fn check_write_target_safe(ws: &Workspace, target: &Path) -> Result<(), ToolErr> {
-    if target
-        .components()
-        .any(|c| matches!(c, Component::Normal(s) if s == ".git"))
-    {
+    if target.components().any(
+        |c| matches!(c, Component::Normal(s) if s.to_string_lossy().eq_ignore_ascii_case(".git")),
+    ) {
         return Err(fail(
             "sandbox_violation",
             "refusing to write inside `.git` directory",
@@ -873,5 +872,21 @@ mod tests {
             xcpc_storage::strip_verbatim_prefix(Path::new(r"C:\Users\alice\a&b.cpp")),
             PathBuf::from(r"C:\Users\alice\a&b.cpp")
         );
+    }
+
+    #[test]
+    fn check_write_target_safe_blocks_mixed_case_git_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = xcpc_storage::init_workspace(tmp.path()).unwrap();
+
+        for rel in [".git/config", ".GIT/config", ".Git/hooks/pre-commit"] {
+            let err = check_write_target_safe(&ws, &ws.root().join(rel))
+                .expect_err("expected mixed-case .git write to be rejected");
+            assert_eq!(
+                err.as_ref().map(|(c, _)| c.as_str()),
+                Some("sandbox_violation"),
+                "expected sandbox_violation for {rel}"
+            );
+        }
     }
 }

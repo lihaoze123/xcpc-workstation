@@ -2225,22 +2225,22 @@ pub fn parse_compiler_diagnostics(stderr: &str) -> Vec<CompileDiagnostic> {
         for sev in ["fatal error", "error", "warning", "note"] {
             let marker = format!(": {sev}: ");
             if let Some((loc, msg)) = trimmed.split_once(&marker) {
-                let parts: Vec<&str> = loc.rsplitn(3, ':').collect();
-                let (file, line_no, col_no) = match parts.as_slice() {
-                    [col_s, line_s, file_s]
-                        if col_s.chars().all(|c| c.is_ascii_digit())
-                            && line_s.chars().all(|c| c.is_ascii_digit()) =>
+                let (file, line_no, col_no) = if let Some((rest, last)) = loc.rsplit_once(':')
+                    && !last.is_empty()
+                    && last.bytes().all(|b| b.is_ascii_digit())
+                    && let Ok(last_num) = last.parse::<u32>()
+                {
+                    if let Some((file_s, prev)) = rest.rsplit_once(':')
+                        && !prev.is_empty()
+                        && prev.bytes().all(|b| b.is_ascii_digit())
+                        && let Ok(line_num) = prev.parse::<u32>()
                     {
-                        (
-                            Some((*file_s).to_owned()),
-                            line_s.parse::<u32>().ok(),
-                            col_s.parse::<u32>().ok(),
-                        )
+                        (Some(file_s.to_owned()), Some(line_num), Some(last_num))
+                    } else {
+                        (Some(rest.to_owned()), Some(last_num), None)
                     }
-                    [line_s, file_s] if line_s.chars().all(|c| c.is_ascii_digit()) => {
-                        (Some((*file_s).to_owned()), line_s.parse::<u32>().ok(), None)
-                    }
-                    _ => (Some(loc.to_owned()), None, None),
+                } else {
+                    (Some(loc.to_owned()), None, None)
                 };
                 out.push(CompileDiagnostic {
                     file,
@@ -2953,5 +2953,48 @@ int main(int argc, char* argv[]) {
             !sanitizer_probe_marker_path(&cache2, &fail_key).exists(),
             "negative sanitizer probe must never be persisted on disk"
         );
+    }
+
+    #[test]
+    fn parse_compiler_diagnostics_handles_windows_drive_letters_and_unix_paths() {
+        let stderr = concat!(
+            "C:\\Users\\alice\\main.cpp:42: error: expected ';' before '}' token\n",
+            "C:\\Users\\alice\\main.cpp:42:7: warning: unused variable 'x'\n",
+            "C:\\Users\\alice\\main.cpp: fatal error: missing.h: No such file or directory\n",
+            "/tmp/sol.cpp:12:5: error: 'foo' was not declared in this scope\n",
+            "/tmp/sol.cpp:15: note: suggested alternative: 'bar'\n",
+            "main.cpp: error: linker command failed\n",
+        );
+
+        let diags = parse_compiler_diagnostics(stderr);
+        assert_eq!(diags.len(), 6);
+
+        assert_eq!(diags[0].file.as_deref(), Some(r"C:\Users\alice\main.cpp"));
+        assert_eq!(diags[0].line, Some(42));
+        assert_eq!(diags[0].column, None);
+        assert_eq!(diags[0].severity, "error");
+        assert_eq!(diags[0].message, "expected ';' before '}' token");
+
+        assert_eq!(diags[1].file.as_deref(), Some(r"C:\Users\alice\main.cpp"));
+        assert_eq!(diags[1].line, Some(42));
+        assert_eq!(diags[1].column, Some(7));
+        assert_eq!(diags[1].severity, "warning");
+
+        assert_eq!(diags[2].file.as_deref(), Some(r"C:\Users\alice\main.cpp"));
+        assert_eq!(diags[2].line, None);
+        assert_eq!(diags[2].column, None);
+        assert_eq!(diags[2].severity, "fatal error");
+
+        assert_eq!(diags[3].file.as_deref(), Some("/tmp/sol.cpp"));
+        assert_eq!(diags[3].line, Some(12));
+        assert_eq!(diags[3].column, Some(5));
+
+        assert_eq!(diags[4].file.as_deref(), Some("/tmp/sol.cpp"));
+        assert_eq!(diags[4].line, Some(15));
+        assert_eq!(diags[4].column, None);
+
+        assert_eq!(diags[5].file.as_deref(), Some("main.cpp"));
+        assert_eq!(diags[5].line, None);
+        assert_eq!(diags[5].column, None);
     }
 }

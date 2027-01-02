@@ -935,6 +935,16 @@ pub fn resolve_confined_path(canonical_root: &Path, rel: &str) -> Result<PathBuf
                                 std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
                             ) =>
                         {
+                            path.pop();
+                            if path != canonical_root {
+                                let real = canonicalize_clean(&path)
+                                    .map_err(|err| io(path.display(), err))?;
+                                if !real.starts_with(canonical_root) {
+                                    return Err(escape());
+                                }
+                                path = real;
+                            }
+                            path.push(part);
                             checking = false;
                         }
                         Err(e) => return Err(io(path.display(), e)),
@@ -953,6 +963,83 @@ pub fn resolve_confined_path(canonical_root: &Path, rel: &str) -> Result<PathBuf
         return Ok(real);
     }
     Ok(path)
+}
+
+/// Checks whether writing to `resolved_path` (which must already be confined inside
+/// `canonical_root`) is allowed with respect to frozen or archived contests and TRDs.
+///
+/// Matches `contests` / `trds` directory segments ASCII case-insensitively and normalizes
+/// candidate entity IDs to lowercase before validating with [`check_id`] so mixed-case paths
+/// on case-insensitive filesystems (Windows/macOS) cannot bypass write guards.
+pub fn check_workspace_entity_writable(canonical_root: &Path, resolved_path: &Path) -> Result<()> {
+    let Ok(rel) = resolved_path.strip_prefix(canonical_root) else {
+        return Ok(());
+    };
+    let mut comps = rel.components();
+    let Some(Component::Normal(collection_os)) = comps.next() else {
+        return Ok(());
+    };
+    let Some(Component::Normal(id_os)) = comps.next() else {
+        return Ok(());
+    };
+
+    let collection = collection_os.to_string_lossy();
+    let id = id_os.to_string_lossy().to_ascii_lowercase();
+    if check_id(&id).is_err() {
+        return Ok(());
+    }
+
+    if collection.eq_ignore_ascii_case("contests") {
+        check_entity_manifest_writable(
+            &canonical_root
+                .join("contests")
+                .join(&id)
+                .join("contest.toml"),
+            &id,
+            Error::Archived,
+            Error::Frozen,
+        )?;
+    } else if collection.eq_ignore_ascii_case("trds") {
+        check_entity_manifest_writable(
+            &canonical_root.join("trds").join(&id).join("trd.toml"),
+            &id,
+            Error::TrdArchived,
+            Error::TrdFrozen,
+        )?;
+    }
+    Ok(())
+}
+
+fn check_entity_manifest_writable(
+    manifest_path: &Path,
+    id: &str,
+    archived_err: impl FnOnce(String) -> Error,
+    frozen_err: impl FnOnce(String) -> Error,
+) -> Result<()> {
+    if !manifest_path.is_file() {
+        return Ok(());
+    }
+    let Ok(raw) = fs::read_to_string(manifest_path) else {
+        return Ok(());
+    };
+    let Ok(table) = raw.parse::<toml::Table>() else {
+        return Ok(());
+    };
+    if table
+        .get("archived")
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Err(archived_err(id.to_owned()));
+    }
+    if table
+        .get("frozen")
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Err(frozen_err(id.to_owned()));
+    }
+    Ok(())
 }
 
 pub(crate) struct ScannedProblemDir {
@@ -2331,35 +2418,7 @@ impl Workspace {
             return Err(Error::ReadOnly);
         }
         let path = self.resolve(rel)?;
-        let inside = path.strip_prefix(self.root.join("contests")).ok();
-        if let Some(Component::Normal(id_os)) = inside.and_then(|p| p.components().next()) {
-            let id = id_os.to_string_lossy();
-            if check_id(&id).is_ok()
-                && let Ok(c) = self.load_contest(&id)
-            {
-                if c.meta.archived {
-                    return Err(Error::Archived(id.into_owned()));
-                }
-                if c.meta.frozen {
-                    return Err(Error::Frozen(id.into_owned()));
-                }
-            }
-        }
-        let inside_trd = path.strip_prefix(self.root.join("trds")).ok();
-        if let Some(Component::Normal(id_os)) = inside_trd.and_then(|p| p.components().next()) {
-            let id = id_os.to_string_lossy();
-            if check_id(&id).is_ok()
-                && let Ok(trd) = self.load_trd(&id)
-            {
-                if trd.meta.archived {
-                    return Err(Error::TrdArchived(id.into_owned()));
-                }
-                if trd.meta.frozen {
-                    return Err(Error::TrdFrozen(id.into_owned()));
-                }
-            }
-        }
-        Ok(())
+        check_workspace_entity_writable(&self.root, &path)
     }
 
     /// Writes `bytes` to `rel` atomically, creating its directory.
