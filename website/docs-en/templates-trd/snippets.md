@@ -19,14 +19,13 @@ int main() {
 }
 ```
 
-- **Whole-library precompilation**: When `#include "snippets.h"` is the first `#include`, local runs precompile the standard library and all snippets once (GCC), so editing your solution never reparses the library; editing any snippet rebuilds the precompiled header automatically. It must be the first `#include`—placing it after `<bits/stdc++.h>` still compiles, but the snippets are not precompiled.
-- **One-click Copy code in the practice window**: Clicking **Copy code** in the floating practice window (or running `xcpc run --bundle --copy`) expands only the snippets actually used by your solution (matched by declared symbols plus their transitive dependencies) and compiles the expanded file locally to verify it; if that compile check fails, it falls back to expanding all snippets and notifies you.
-- **Name clashes**: Snippets are not wrapped in an extra `namespace`, so two snippets defining the same symbol fail to compile; rename one as the compiler error indicates.
-- **Outside a workspace**: `snippets.h` is equivalent to `<bits/stdc++.h>`, so standalone solutions still compile.
+When `#include "snippets.h"` is the first `#include`, local GCC runs precompile the standard library and all snippets once so editing your solution never reparses the library, and editing any snippet rebuilds the precompiled header automatically. Placing it after `<bits/stdc++.h>` still compiles, but the snippets are not precompiled. Clicking **Copy code** in the floating practice window (or running `xcpc run --bundle --copy`) expands only the snippets actually used by your solution—matched by declared symbols plus their transitive dependencies—and compiles the expanded file locally to verify it; if that compile check fails, it falls back to expanding all snippets and notifies you.
 
-## Single-File Bundler (`xcpc bundle`)
+Snippets are not wrapped in an extra `namespace`, so two snippets defining the same symbol fail to compile and should be renamed as the compiler error indicates. Outside a workspace, `snippets.h` is equivalent to `<bits/stdc++.h>`, so standalone solutions still compile.
 
-When you want to explicitly expand any local solution file (including custom `#include "..."` headers) or a specific workspace snippet into a single self-contained C++ file for OJ submission, use `xcpc bundle` (`xcpc bundle` always expands all referenced headers):
+## Single-File Bundler
+
+When you want to explicitly expand any local solution file (including custom `#include "..."` headers) or a specific workspace snippet into a single self-contained C++ file for OJ submission, use `xcpc bundle`, which always expands all referenced headers:
 
 ```bash
 # Bundle a local solution file and copy directly to the system clipboard
@@ -69,10 +68,9 @@ Dependencies between snippets are **never duplicated by hand in `snippet.toml`**
 #include <vector>
 ```
 
-- **Include format**: Use `#include "<slug>/code.hpp"` (relative paths such as `"../<slug>/code.hpp"` are also supported).
-- **Natively compilable**: Both local practice runs and the verification engine pass `-I <workspace>/snippets` automatically when compiling, so snippets and local solution files compile directly with `g++` or `clang++` without any custom preprocessor.
-- **Topological sort and cycle detection**: The engine scans `snippets/*/code.hpp` to build a DAG, maintaining direct dependencies (`deps`), transitive dependencies (`transitive_deps`), and reverse dependencies (`reverse_deps`) for every snippet. Any cyclic `#include` produces an exact cycle path error during bundling, verification, or TRD pre-checks.
-- **Automatic print-view stripping**: When rendering a Team Reference Document, `#pragma once` and `#include "<slug>/code.hpp"` lines are automatically stripped from the code body and turned into concise dependency badges in the snippet header to save page space.
+Reference other snippets with `#include "<slug>/code.hpp"` (relative paths such as `"../<slug>/code.hpp"` are also supported). Both local practice runs and the verification engine pass `-I <workspace>/snippets` automatically when compiling, so snippets and local solution files compile directly with `g++` or `clang++` without any custom preprocessor.
+
+The engine scans `snippets/*/code.hpp` to build a DAG, maintaining direct dependencies (`deps`), transitive dependencies (`transitive_deps`), and reverse dependencies (`reverse_deps`) for every snippet; any cyclic `#include` produces an exact cycle path error during bundling, verification, or TRD pre-checks. When rendering a Team Reference Document, `#pragma once` and `#include "<slug>/code.hpp"` lines are automatically stripped from the code body and turned into concise dependency badges in the snippet header to save page space.
 
 ## KACTL++ Cumulative Line Checksums
 
@@ -85,9 +83,9 @@ When transcribing code from a printed handbook during a contest, a single typo c
 3. An RFC 1321 MD5 digest is computed over the compacted byte stream, taking the first 6 lowercase hexadecimal characters as the short checksum.
 4. By default, cumulative checksums are printed every `hash-interval` lines (default `10`), at top-level function/struct closing braces `}`, and on the final line of code (lines inside an unclosed block comment `/* ...` are skipped automatically).
 
-### One-Line Terminal Verification During Contests
+### Terminal Verification During Contests
 
-This algorithm is **byte-for-byte identical** to the standard Linux contest terminal command (which is also printed below the TRD table of contents whenever `hash-interval > 0`):
+This algorithm is **byte-for-byte identical** to the standard Linux contest terminal command, which is also printed below the TRD table of contents whenever `hash-interval > 0`:
 
 ```bash
 sed -n '1,Np' a.cpp | cpp -dD -P -fpreprocessed | tr -d '[:space:]' | md5sum | cut -c-6
@@ -127,9 +125,7 @@ adapter = "verify_conv.cpp"
 | `source_problem` | No | Linked workspace problem slug (also accepts `source-problem`) |
 | `[[verify]]` | No | Verification sources: `self`, `problem`, `library_checker` (see [Three-Source Automatic Verification](./verification.md)) |
 
-### Formula Cards
-
-When a snippet directory **does not contain `code.hpp`** (only `snippet.toml` and `notes.md`), it is recognized as a **formula card** (e.g., number theory identities, inversion formulas, or geometry derivations). Formula cards render directly as Markdown + LaTeX math in the TRD, do not participate in code hashing, and do not require code verification during strict finalization.
+When a snippet directory **does not contain `code.hpp`** and only keeps `snippet.toml` and `notes.md`, it is recognized as a **formula card** for number theory identities, inversion formulas, or geometry derivations. Formula cards render directly as Markdown + LaTeX math in the TRD, do not participate in code hashing, and do not require code verification during strict finalization.
 
 ### Common Management Commands
 

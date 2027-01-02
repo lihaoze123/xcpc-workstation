@@ -1,6 +1,6 @@
 # Publishing Studio
 
-The Publishing Studio is the core writing and typesetting environment of XCPC Workstation: the left sidebar shows the problem outline and contest overview, the center pane hosts the statement and editorial editor (WYSIWYG by default, one click away from the Markdown source), and the right pane renders a native Typst live preview (using the Vello GPU vector preview by default when available with automatic CPU tiled fallback, supporting `0.1`–`24`x zoom and smooth 2D panning). Both single-problem editing and full-contest editing share this same studio interface.
+The Publishing Studio is the core writing and typesetting environment of XCPC Workstation, shared by both single-problem and full-contest editing: the left sidebar shows the problem outline and contest overview, the center pane hosts the statement and editorial editor (WYSIWYG by default, switchable to Markdown source at any time), and the right pane renders a native Typst live preview. When GPU support is available, the preview uses Vello GPU vector rendering with automatic CPU tiled fallback, supporting `0.1`–`24`x zoom and smooth 2D panning.
 
 ![XCPC Workstation Publishing Studio: outline sidebar, editor, and live preview](../assets/images/studio.png)
 
@@ -32,8 +32,9 @@ Any `##` heading not listed above is typeset as a standard custom section; level
 
 ### Math Expressions & Raw Typst Blocks
 
-- **LaTeX Math**: Write inline math with `$...$` and display math with `$$...$$`. The embedded MiTeX engine converts them to Typst math in real time. In Chinese mode, `\le` and `\ge` automatically render as slanted `⩽` and `⩾`, and `\left...\right` converts to adaptive Typst delimiters.
-- **Raw Typst Blocks**: When you need vector drawings (such as the bundled offline `cetz` package), custom layouts, or annotations (`pinit` / `mannot`), insert a fenced ```` ```typst ```` code block in Markdown. The conversion pipeline passes it directly to the Typst engine.
+Write inline LaTeX math with `$...$` and display math with `$$...$$`; the embedded MiTeX engine converts them to Typst math in real time. In Chinese mode, `\le` and `\ge` automatically render as slanted `⩽` and `⩾`, and `\left...\right` converts to adaptive Typst delimiters.
+
+When you need vector drawings such as the bundled offline `cetz` package, custom layouts, or `pinit` / `mannot` annotations, insert a fenced ```` ```typst ```` code block in Markdown. The conversion pipeline passes it directly to the Typst engine.
 
 ### Images & Width Control
 
@@ -47,23 +48,19 @@ Images without a `{width=...}` attribute are typeset inline.
 
 ## Rich Text Editing & Lossless Source Round-Trip
 
+Statements and editorials open on a block-based rich text paper by default while preserving a lossless round-trip with the underlying Markdown source.
+
 ### WYSIWYG Statement Paper
 
-Statements and editorials open on a block-based rich text paper by default: headings, lists, tables, and code blocks show as typeset, inline `$...$` and display `$$...$$` math render instantly via native KaTeX, and clicking a formula edits its TeX in place. Hover the `+` to the left of a block to add a block below it with the `/` menu open; selecting text brings up a format bar (bold, italic, inline code, inline math, link).
+Headings, lists, tables, and code blocks display as typeset, inline `$...$` and display `$$...$$` math render instantly via native KaTeX, and clicking a formula edits its TeX in place. Hover the `+` to the left of a block to add a block below it with the `/` menu open; selecting text brings up a format bar for bold, italic, inline code, inline math, and links.
 
-The file on disk stays the same `.md`: switching between the block editor and source mode is a lossless round-trip—opening or switching modes never rewrites the file, and only real edits are saved atomically as canonical Markdown.
+The file on disk stays the same `.md`: switching between the block editor and source mode never rewrites the file, and only real edits are saved atomically as canonical Markdown. Click **Source** at the top right of the editor to switch to the Markdown source editor and **Rich text** to switch back; this preference is shared across Notes, snippet notes, and the Publishing Studio, and both modes support `Ctrl+F` find and `Ctrl+H` replace. The source editor includes line numbers, ink-toned prose and headings, dimmed `#`, `*`, and `$` markers, and syntax-colored code blocks, with font, size, line height, and ligatures configurable in the Editor Typography section of **Settings → Appearance**.
 
 ### Slash Command Menu (`/`)
 
 Type `/` at the start of a line or after whitespace to open the block menu, filtered by Chinese or English keywords and pinyin prefixes: headings, lists, task list, quote, C++ code block, display math, piecewise function (`\begin{cases}`), matrix (`\begin{bmatrix}`), table, image (opens **Assets**), and divider. The Publishing Studio adds the subtask scoring table, the **Note** and **Interaction** sections, and the raw ```` ```typst ```` block. Prose templates (subtasks, notes, interaction) follow the problem's publishing language.
 
-### One-Click Source
-
-**Source** at the top right of the editor switches to the Markdown source editor and **Rich text** switches back. The choice is shared by Notes, snippet notes, and the Publishing Studio, and it is remembered; both modes support `Ctrl+F` find and `Ctrl+H` replace. The source editor has line numbers; prose and headings are in ink, markers such as `#`, `*`, and `$` are dimmed, and code blocks are syntax-colored. Font, size, line height, and ligatures are under **Settings → Appearance** (Editor Typography section).
-
 ## Samples & Assets
-
-### Split Sample Editor & `samples/`
 
 Samples are stored **only in the problem's `samples/` directory** (`01.in` / `01.ans`, `02.in` / `02.ans`, …) rather than embedded in statement Markdown, and are automatically rendered as sample tables during typesetting:
 
@@ -71,21 +68,20 @@ Samples are stored **only in the problem's `samples/` directory** (`01.in` / `01
 - By default, the sample table is inserted after the Input / Output / Interaction sections and before the next section. To place it elsewhere, add a `## Examples` (or `## 样例`) heading as an anchor; any text beneath that heading appears immediately after the sample table.
 - When using [Problem Authoring & Export](../problem-build/index.md), files in `samples/` are automatically included as the leading test cases during validation and verification.
 
-### Assets Gallery
-
 Open **Assets** from the image item of the `/` menu or the Properties panel to manage images under `problems/<slug>/assets/`: import local images, inspect thumbnails or full-size lightbox previews with pixel dimensions and file sizes, open the statement or editorial that references an image, safely rename files (automatically updating Markdown references), batch-clean unused files, insert Markdown references at the caret, or apply width presets (`50%` / `75%` / `100%`) to referenced images.
 
 ## Focus Mode, Split Export & Bilingual Writing
 
-- **Focus Mode & Contest Outline**: Collapse both the left outline and right preview with one click to leave a centered editing paper. Outside **Focus Mode**, you can also toggle the right preview pane independently. In a draft (unlocked) contest outline, right-click any problem and choose **Remove from Contest** to drop it from the contest (prompting first if contest overrides exist, clearing overrides, re-lettering remaining problems `A`–`Z`, and keeping the problem in the library).
-- **Split Export Button**: The studio top bar provides a split export button—click the primary action to export the current view as PDF (`Ctrl+Shift+E`), or open the dropdown arrow to export statement PDF, editorial PDF, per-page PNGs, or inspect the generated Typst source.
-- **Bilingual Writing**: A single problem directory can hold both `statement.zh.md` and `statement.en.md` (or a single `statement.md`) while sharing one set of `samples/`, limits, and `assets/`. Switch contest language in **Properties → Info** (or the `language` field in `contest.toml`), or pass `--language` when building a single problem via CLI; the engine selects the corresponding statement file and adapts template headings and limit labels automatically.
+Enabling **Focus Mode** collapses both the left outline and right preview to leave a centered editing paper, and outside Focus Mode you can still toggle the right preview pane independently. In a draft (unlocked) contest outline, right-click any problem and choose **Remove from Contest** to drop it from the contest—prompting first if contest overrides exist, clearing overrides, re-lettering remaining problems `A`–`Z`, and keeping the problem in the library.
+
+The studio top bar provides a split export button: click the primary action to export the current view as PDF (`Ctrl+Shift+E`), or open the dropdown arrow to export statement PDF, editorial PDF, per-page PNGs, or inspect the generated Typst source.
+
+A single problem directory can hold both `statement.zh.md` and `statement.en.md` (or a single `statement.md`) while sharing one set of `samples/`, limits, and `assets/`. Switch contest language in **Properties → Info** (or the `language` field in `contest.toml`), or pass `--language` when building a single problem via CLI; the engine selects the corresponding statement file and adapts template headings and limit labels automatically.
 
 ## Live Diagnostics & Preflight Checks
 
-As you edit, the studio continuously runs `xcpc-lint` preflight checks and Typst compilation in the background. Results are summarized in the floating HUD capsule at the bottom of the preview pane (silent when clean; displays a badge only when issues are detected):
+As you edit, the studio continuously runs `xcpc-lint` preflight checks and Typst compilation in the background. Results are summarized in the floating HUD capsule at the bottom of the preview pane, staying silent when clean and showing a badge only when issues are detected.
 
-- **Structural & Asset Preflight (`xcpc-lint`)**: Detects missing referenced problems or images (including external URLs or escaping paths), missing template files, unpaired or non-sequential sample numbering (not starting from `01`), missing Input/Output sections (or missing Interaction section for interactive problems, or missing Subtasks section when `[[subtask]]` is declared), and missing `editorial.md` when exporting editorials or finalizing a contest.
-- **Compilation & Layout Overflow Checks**: Detects LaTeX math conversion errors, Typst template or raw-block errors/warnings, and overflow warnings when prose, formulas, graphics, or images exceed the page margins.
+`xcpc-lint` structural and asset preflight checks detect missing referenced problems or images (including external URLs or escaping paths), missing template files, unpaired or non-sequential sample numbering (not starting from `01`), missing Input/Output sections (or missing Interaction section for interactive problems, or missing Subtasks section when `[[subtask]]` is declared), and missing `editorial.md` when exporting editorials or finalizing a contest.
 
-Click a diagnostic with a page number to turn the preview to that page.
+Compilation and layout overflow checks detect LaTeX math conversion errors, Typst template or raw-block errors and warnings, and overflow warnings when prose, formulas, graphics, or images exceed page margins. Click a diagnostic with a page number to turn the preview directly to that page.

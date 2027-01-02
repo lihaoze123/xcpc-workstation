@@ -58,7 +58,7 @@ Then configure them using either method below:
 
     Alternatively, install the Founder fonts into your OS system font directory (`C:\Windows\Fonts` on Windows, or `~/.local/share/fonts/` followed by `fc-cache -fv` on Linux); they are discovered automatically whenever `XCPC_FONT_DIRS` is unset.
 
-=== "Option 2: Set XCPC_FONT_DIRS (Recommended for CI / Isolated Environments)"
+=== "Option 2: Set XCPC_FONT_DIRS (CI / Isolated Environments)"
 
     Place the fonts in a dedicated directory (e.g., `~/fonts/founder`) and set the environment variable before launching the desktop app or CLI:
 

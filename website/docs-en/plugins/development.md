@@ -11,12 +11,12 @@ This page is the **workflow and CLI hub** for developing XCPC Workstation plugin
 | Topic Guide | Scope |
 | :--- | :--- |
 | [Tool Plugins](./tool-plugins.md) | Headless form tools, pure-Web `<WebView>` tools, `[[tools.inputs]]`, `ToolOutputBlock`, the `window.xcpc` bridge, and `--xcpc-*` theme variables. |
-| [Typesetting Template Plugins](./template-plugins.md) | `template` capability, `[[templates]]` (statement / editorial / Team Reference Document (TRD)), bundled `font_dirs`, and `#let render(doc)` / `#let schema`. |
+| [Typesetting Template Plugins](./template-plugins.md) | `template` capability, `[[templates]]` (statement / editorial / TRD), bundled `font_dirs`, and `#let render(doc)` / `#let schema`. |
 | [Training Packs](./training-packs.md) | Zero-JS declarative `training_pack` capability, `[[skill_trees]]` (`preset` / `overlay`), `[[problem_sheets]]`, and `[[achievement_packs]]`. |
 | [OJ Sources & Extensions](./oj-and-extensions.md) | `oj_source` hooks and credential injection, `info_source` feeds and scoreboards, `knowledge_pack` offline wikis, `commands` / `importer` / `exporter` extension points, `host.workspace.*`, `host.render`, `host.archive`, and `host.crypto`. |
 | [Security Boundaries & Trust Gate](./security.md) | `pending_trust` permission model, QuickJS sandbox limits, three-layer WebView isolation, and path-escape checks. |
 
-> **Authoritative API contracts** (TypeScript definitions and JSON Schema in the repository are the single source of truth):
+> **Authoritative API contracts** use the TypeScript definitions and JSON Schema in the repository as the single source of truth:
 > - QuickJS host global `host` and plugin export contracts: [`packages/plugin-sdk/host.d.ts`](https://github.com/lihaoze123/xcpc-workstation/blob/main/packages/plugin-sdk/host.d.ts)
 > - WebView bridge `window.xcpc` and `getXcpc()`: [`packages/plugin-sdk/ui.d.ts`](https://github.com/lihaoze123/xcpc-workstation/blob/main/packages/plugin-sdk/ui.d.ts)
 > - Single-file Vite bundler plugin `xcpcPlugin(options?)`: [`packages/plugin-sdk/vite.d.ts`](https://github.com/lihaoze123/xcpc-workstation/blob/main/packages/plugin-sdk/vite.d.ts)
@@ -32,22 +32,18 @@ This page is the **workflow and CLI hub** for developing XCPC Workstation plugin
 npm install -D @xcpc-workstation/plugin-sdk
 ```
 
-When scaffolding a project with `xcpc plugin init <dir> --vite`, this dependency is added to `package.json` automatically.
+When scaffolding a project with `xcpc plugin init <dir> --vite`, this dependency is added to `package.json` automatically. The SDK provides four subpath exports:
 
-`@xcpc-workstation/plugin-sdk` provides four subpath exports:
-
-| Subpath | Purpose |
-| :--- | :--- |
-| `@xcpc-workstation/plugin-sdk/host` | QuickJS sandbox `host` global types and capability module contracts (`OjSourcePlugin`, `ToolPlugin`, `CommandPlugin`, `ImporterPlugin`, `ExporterPlugin`, etc.). |
-| `@xcpc-workstation/plugin-sdk/ui` | Typed `window.xcpc` bridge interface (`XcpcBridge`) and the `getXcpc()` helper. |
-| `@xcpc-workstation/plugin-sdk/vite` | Zero-config `xcpcPlugin(options?)` Vite plugin: bundles the WebView UI into a self-contained single-file IIFE `dist/ui.html`, compiles `src/index.ts` to `dist/index.js` with compile-time guardrails against forbidden QuickJS APIs, and copies `manifest.toml`. |
-| `@xcpc-workstation/plugin-sdk/manifest.schema.json` | JSON Schema for `manifest.toml` autocompletion and static validation in editors (such as Taplo or YAML Language Server). |
+- `@xcpc-workstation/plugin-sdk/host`: QuickJS sandbox `host` global types and capability module contracts (`OjSourcePlugin`, `ToolPlugin`, `CommandPlugin`, `ImporterPlugin`, `ExporterPlugin`, etc.).
+- `@xcpc-workstation/plugin-sdk/ui`: Typed `window.xcpc` bridge interface (`XcpcBridge`) and the `getXcpc()` helper.
+- `@xcpc-workstation/plugin-sdk/vite`: Zero-config `xcpcPlugin(options?)` Vite plugin that bundles the WebView UI into a self-contained single-file IIFE `dist/ui.html`, compiles `src/index.ts` to `dist/index.js` with compile-time guardrails against forbidden QuickJS APIs, and copies `manifest.toml`.
+- `@xcpc-workstation/plugin-sdk/manifest.schema.json`: JSON Schema for `manifest.toml` autocompletion and static validation in editors such as Taplo or YAML Language Server.
 
 ---
 
-## 2. Scaffolding (`xcpc plugin init`)
+## 2. Scaffolding
 
-`xcpc plugin init` covers all seven plugin modes across a **zero-build (no Node.js)** track and a **Vite + TypeScript** track (`--kind` accepts `tool`, `oj`, `template`, `training-pack`, `info-source`, and `knowledge-pack`; `tool` covers both headless form tools and pure-Web `<WebView>` tools):
+`xcpc plugin init` covers all seven plugin modes across a **zero-build (no Node.js)** track and a **Vite + TypeScript** track. `--kind` accepts `tool`, `oj`, `template`, `training-pack`, `info-source`, and `knowledge-pack`, where `tool` covers both headless form tools and pure-Web `<WebView>` tools:
 
 ```bash
 # 1. Zero-build tool plugin (default --kind tool; generates manifest.toml + index.js + ui.html;
@@ -75,7 +71,7 @@ xcpc plugin init ./my-info-source --kind info-source
 xcpc plugin init ./my-knowledge-pack --kind knowledge-pack
 ```
 
-> Keep `# yaml-language-server: $schema=./node_modules/@xcpc-workstation/plugin-sdk/manifest.schema.json` on the first line of `manifest.toml` (or configure Taplo) to enable editor autocompletion and static checks.
+> Keep `# yaml-language-server: $schema=./node_modules/@xcpc-workstation/plugin-sdk/manifest.schema.json` on the first line of `manifest.toml`, or configure Taplo, to enable editor autocompletion and static checks.
 
 ---
 
@@ -101,17 +97,17 @@ xcpc plugin link ./dist
 npm run dev   # equivalent to vite build --watch; updates dist/ on save and triggers desktop hot reload
 ```
 
-### Approving Sensitive Permissions (`xcpc plugin trust`)
+### Approving Sensitive Permissions
 
-If a plugin declares `domains`, `credentials`, `workspace_read = true`, or `workspace_write = true`, it enters `pending_trust` after linking or installation and must be trusted once (declarative `template`, `training_pack`, `knowledge_pack`, and declarative-only `info_source` plugins using `[[nav_packs]]`/`[[declarative_feeds]]` require neither `index.js` nor a trust prompt; see [Security Boundaries & Trust Gate](./security.md)):
+If a plugin declares `domains`, `credentials`, `workspace_read = true`, or `workspace_write = true`, it enters `pending_trust` after linking or installation and must be trusted once. Declarative `template`, `training_pack`, `knowledge_pack`, and declarative-only `info_source` plugins using `[[nav_packs]]`/`[[declarative_feeds]]` require neither `index.js` nor a trust prompt; see [Security Boundaries & Trust Gate](./security.md):
 
 ```bash
 xcpc plugin trust my-tool
 ```
 
-### Headless Quick Testing (`xcpc plugin test`)
+### Headless Quick Testing
 
-Invoke plugin exports directly inside the QuickJS sandbox without installing the plugin or launching the desktop app:
+Invoke plugin exports directly inside the QuickJS sandbox with `xcpc plugin test` without installing the plugin or launching the desktop app:
 
 ```bash
 # Tool plugins default to invoking runTool with arguments [toolId, inputs]
@@ -126,7 +122,7 @@ xcpc -w ./my-workspace plugin test ./my-ext runCommand --args '["stats", {}]'
 
 ### Removing a Development Link
 
-Unlink the plugin when finished (this does not delete your local source directory):
+Unlink the plugin when finished; this does not delete your local source directory:
 
 ```bash
 xcpc plugin unlink my-tool
@@ -134,7 +130,7 @@ xcpc plugin unlink my-tool
 
 ---
 
-## 4. Validation & Packaging (`check` / `pack`)
+## 4. Validation & Packaging
 
 Before distribution, run `xcpc plugin check` and `xcpc plugin pack` to verify integrity and security rules:
 
@@ -157,6 +153,6 @@ xcpc plugin pack ./dist -o ./release/my-tool-0.1.0.zip
 ## 5. Publishing to `xcpc-plugins`
 
 1. Run `xcpc plugin pack ./dist` and record the generated `.zip` archive and the SHA-256 checksum printed to the terminal;
-2. Upload the `.zip` archive to a GitHub Release (or any static host served over HTTPS);
+2. Upload the `.zip` archive to a GitHub Release or any static host served over HTTPS;
 3. Users can install it directly from the local archive or via `xcpc plugin install <path-or-id>`;
-4. To list your plugin in the default official index, open a pull request to [lihaoze123/xcpc-plugins](https://github.com/lihaoze123/xcpc-plugins) adding your plugin's metadata, HTTPS `download_url`, and `sha256` to `registry.toml`. Repository CI automatically fetches the archive, verifies its SHA-256 checksum and security rules, and updates `index.json` upon merge. Index entries of info-source plugins carry `provides` (`nav` / `feed` / `board`, copied from what `xcpc plugin check --json` derives from the manifest, never written by hand), so each Info segment's Get More dialog lists only the plugins that fill it.
+4. To list your plugin in the default official index, open a pull request to [lihaoze123/xcpc-plugins](https://github.com/lihaoze123/xcpc-plugins) adding your plugin's metadata, HTTPS `download_url`, and `sha256` to `registry.toml`. Repository CI automatically fetches the archive, verifies its SHA-256 checksum and security rules, and updates `index.json` upon merge. Index entries of info-source plugins carry a `provides` field (`nav` / `feed` / `board`), derived from the manifest by `xcpc plugin check --json` rather than written by hand, so each Info segment's Get More dialog lists only the plugins that fill it.
