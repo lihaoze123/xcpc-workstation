@@ -96,8 +96,8 @@ pub use profile::{
     write_workspace_profile_toml,
 };
 pub use snippets::{
-    DEFAULT_HASH_INTERVAL, SNIPPETS_HEADER_REL_PATH, snippets_header_text,
-    snippets_header_text_with_skipped,
+    DEFAULT_HASH_INTERVAL, SNIPPETS_HEADER_DIR_REL_PATH, SNIPPETS_HEADER_REL_PATH,
+    snippets_header_text, snippets_header_text_with_skipped,
 };
 pub use vp::{
     TRAINING_VP_DIR, VP_SCHEMA_VERSION, WorkspaceVpRun, WorkspaceVpSessionFile,
@@ -1268,6 +1268,31 @@ impl Workspace {
         out
     }
 
+    fn append_training_log_unlocked(&self, entry: &TrainingLogEntry) -> Result<()> {
+        if let Some(ref id) = entry.problem_id {
+            check_id(id)?;
+        }
+        entry.validate().map_err(|msg| Error::Invalid {
+            path: TRAINING_LOGS_REL_PATH.to_owned(),
+            message: msg,
+        })?;
+        let line = entry.to_json_line().map_err(|msg| Error::Invalid {
+            path: TRAINING_LOGS_REL_PATH.to_owned(),
+            message: msg,
+        })?;
+        let mut updated = match self.read_text(TRAINING_LOGS_REL_PATH) {
+            Ok(existing) => existing,
+            Err(Error::NotFound(_)) => String::new(),
+            Err(e) => return Err(e),
+        };
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        updated.push_str(&line);
+        updated.push('\n');
+        self.write(TRAINING_LOGS_REL_PATH, updated.as_bytes())
+    }
+
     /// Atomically appends one status event line to `training/logs.jsonl`.
     ///
     /// Enforces read-only mode and workspace path boundaries, validates `problem_id`
@@ -1282,22 +1307,22 @@ impl Workspace {
             path: TRAINING_LOGS_REL_PATH.to_owned(),
             message: msg,
         })?;
-        let line = entry.to_json_line().map_err(|msg| Error::Invalid {
-            path: TRAINING_LOGS_REL_PATH.to_owned(),
-            message: msg,
-        })?;
         let _lock = self.lock_scope("training-logs")?;
-        let mut updated = match self.read_text(TRAINING_LOGS_REL_PATH) {
-            Ok(existing) => existing,
-            Err(Error::NotFound(_)) => String::new(),
-            Err(e) => return Err(e),
-        };
-        if !updated.is_empty() && !updated.ends_with('\n') {
-            updated.push('\n');
-        }
-        updated.push_str(&line);
-        updated.push('\n');
-        self.write(TRAINING_LOGS_REL_PATH, updated.as_bytes())
+        self.append_training_log_unlocked(entry)
+    }
+
+    /// Atomically reads `training/logs.jsonl`, invokes `build` with the latest log entries,
+    /// validates the returned entry, and appends it under a single `training-logs` lock.
+    pub fn append_training_log_with<F>(&self, build: F) -> Result<TrainingLogEntry>
+    where
+        F: FnOnce(&[TrainingLogEntry]) -> TrainingLogEntry,
+    {
+        self.check_writable(TRAINING_LOGS_REL_PATH)?;
+        let _lock = self.lock_scope("training-logs")?;
+        let logs = self.read_training_logs_arc()?;
+        let entry = build(&logs);
+        self.append_training_log_unlocked(&entry)?;
+        Ok(entry)
     }
 
     /// Reads `training/bindings.json` (empty when absent).

@@ -280,8 +280,9 @@ fn workspace_sheet_rel_path(sheet_id: &str) -> Result<String> {
     Ok(format!("{SHEETS_REL_DIR}/{file_stem}.toml"))
 }
 
-/// Reads and validates all `training/sheets/*.toml` files from `workspace` (sorted by filename).
-pub fn read_workspace_sheets(workspace: &Workspace) -> Result<Vec<ProblemSheetDef>> {
+fn read_workspace_sheets_with_paths(
+    workspace: &Workspace,
+) -> Result<Vec<(String, ProblemSheetDef)>> {
     let sheets_dir = workspace.root().join(SHEETS_REL_DIR);
     if !sheets_dir.is_dir() {
         return Ok(Vec::new());
@@ -296,6 +297,7 @@ pub fn read_workspace_sheets(workspace: &Workspace) -> Result<Vec<ProblemSheetDe
     }
     filenames.sort();
 
+    let mut seen_ids: HashMap<String, String> = HashMap::new();
     let mut out = Vec::with_capacity(filenames.len());
     for name in filenames {
         let rel = format!("{SHEETS_REL_DIR}/{name}");
@@ -305,9 +307,27 @@ pub fn read_workspace_sheets(workspace: &Workspace) -> Result<Vec<ProblemSheetDe
             .map_err(|e| SyncError::ConfigFile(ConfigFileIssue::from_toml(&rel, &raw, &e)))?;
         let _ = validate_problem_sheet(&sheet, None)
             .map_err(|e| SyncError::ConfigFile(ConfigFileIssue::new(&rel, e.to_string())))?;
-        out.push(sheet);
+        if let Some(first_rel) = seen_ids.get(&sheet.id) {
+            return Err(SyncError::ConfigFile(ConfigFileIssue::new(
+                &rel,
+                format!(
+                    "duplicate problem sheet id {:?}: already defined in {first_rel} (conflicts with {rel})",
+                    sheet.id
+                ),
+            )));
+        }
+        seen_ids.insert(sheet.id.clone(), rel.clone());
+        out.push((rel, sheet));
     }
     Ok(out)
+}
+
+/// Reads and validates all `training/sheets/*.toml` files from `workspace` (sorted by filename).
+pub fn read_workspace_sheets(workspace: &Workspace) -> Result<Vec<ProblemSheetDef>> {
+    Ok(read_workspace_sheets_with_paths(workspace)?
+        .into_iter()
+        .map(|(_, sheet)| sheet)
+        .collect())
 }
 
 /// Reads a single workspace sheet by `sheet_id`, returning `None` if absent.
@@ -319,12 +339,17 @@ pub fn read_workspace_sheet(
     Ok(all.into_iter().find(|s| s.id == sheet_id))
 }
 
-/// Atomically writes a validated [`ProblemSheetDef`] to `training/sheets/<id>.toml`.
+/// Atomically writes a validated [`ProblemSheetDef`] to its existing workspace sheet path
+/// when already present, or to `training/sheets/<id>.toml` when creating a new sheet.
 ///
 /// Enforces read-only mode, path boundaries, and schema validation in Core.
 pub fn save_workspace_sheet(workspace: &Workspace, sheet: &ProblemSheetDef) -> Result<()> {
     let _ = validate_problem_sheet(sheet, None)?;
-    let rel = workspace_sheet_rel_path(&sheet.id)?;
+    let canonical_rel = workspace_sheet_rel_path(&sheet.id)?;
+    let rel = read_workspace_sheets_with_paths(workspace)?
+        .into_iter()
+        .find_map(|(path, existing)| (existing.id == sheet.id).then_some(path))
+        .unwrap_or(canonical_rel);
     let body = toml::to_string_pretty(sheet)
         .map_err(|e| SyncError::InvalidInput(format!("failed to serialize problem sheet: {e}")))?;
     workspace.write(&rel, body.as_bytes())?;
@@ -476,35 +501,50 @@ pub fn toggle_sheet_item_ac(
         ));
     }
 
-    let status = if req.solved {
-        TrainingLogStatus::Ac
-    } else {
-        let logs = workspace.read_training_logs()?;
-        restore_status_on_uncheck(&logs, problem_id.as_deref(), source.as_ref())
-    };
+    let title = req
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let url = req
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
 
-    let entry = TrainingLogEntry {
-        at: crate::now_rfc3339_utc(),
-        status,
-        problem_id,
-        source,
-        title: req
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        platform,
-        url: req
-            .url
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        difficulty: None,
-        tags: Vec::new(),
-        note: None,
-    };
-    workspace.append_training_log(&entry)?;
-    Ok(entry)
+    if req.solved {
+        let entry = TrainingLogEntry {
+            at: crate::now_rfc3339_utc(),
+            status: TrainingLogStatus::Ac,
+            problem_id,
+            source,
+            title,
+            platform,
+            url,
+            difficulty: None,
+            tags: Vec::new(),
+            note: None,
+        };
+        workspace.append_training_log(&entry)?;
+        Ok(entry)
+    } else {
+        let entry = workspace.append_training_log_with(|logs| {
+            let status = restore_status_on_uncheck(logs, problem_id.as_deref(), source.as_ref());
+            TrainingLogEntry {
+                at: crate::now_rfc3339_utc(),
+                status,
+                problem_id,
+                source,
+                title,
+                platform,
+                url,
+                difficulty: None,
+                tags: Vec::new(),
+                note: None,
+            }
+        })?;
+        Ok(entry)
+    }
 }

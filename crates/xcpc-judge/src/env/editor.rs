@@ -174,6 +174,7 @@ pub fn setup_editor_configs(opts: &EditorSetupOptions) -> Result<EditorSetupRepo
             .to_string_lossy()
             .into_owned()
     });
+    let snippet_include_dirs = resolve_snippet_include_dirs(opts.snippets_dir.as_deref());
 
     let mut files = Vec::new();
 
@@ -183,14 +184,14 @@ pub fn setup_editor_configs(opts: &EditorSetupOptions) -> Result<EditorSetupRepo
             compiler.as_ref(),
             opts.std,
             opts.define_local,
-            snippets_str.as_deref(),
+            &snippet_include_dirs,
         )?);
         files.push(write_vscode_tasks(
             &opts.target_dir,
             compiler.as_ref(),
             opts.std,
             opts.define_local,
-            snippets_str.as_deref(),
+            &snippet_include_dirs,
         )?);
         files.push(write_vscode_launch(
             &opts.target_dir,
@@ -201,7 +202,7 @@ pub fn setup_editor_configs(opts: &EditorSetupOptions) -> Result<EditorSetupRepo
             compiler.as_ref(),
             opts.std,
             opts.define_local,
-            snippets_str.as_deref(),
+            &snippet_include_dirs,
         )?);
         files.push(write_vscode_extensions(&opts.target_dir)?);
     }
@@ -212,14 +213,14 @@ pub fn setup_editor_configs(opts: &EditorSetupOptions) -> Result<EditorSetupRepo
             compiler.as_ref(),
             opts.std,
             opts.define_local,
-            snippets_str.as_deref(),
+            &snippet_include_dirs,
             &extra_flags,
         )?);
         files.push(write_compile_flags_txt(
             &opts.target_dir,
             opts.std,
             opts.define_local,
-            snippets_str.as_deref(),
+            &snippet_include_dirs,
             &extra_flags,
         )?);
     }
@@ -233,6 +234,30 @@ pub fn setup_editor_configs(opts: &EditorSetupOptions) -> Result<EditorSetupRepo
         snippets_dir: snippets_str,
         files,
     })
+}
+
+fn resolve_snippet_include_dirs(snippets_dir: Option<&Path>) -> Vec<String> {
+    let Some(snippets_dir) = snippets_dir else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    if snippets_dir.file_name().and_then(|n| n.to_str()) == Some("snippets")
+        && let Some(ws_root) = snippets_dir.parent()
+    {
+        let cached = ws_root.join(xcpc_storage::SNIPPETS_HEADER_DIR_REL_PATH);
+        dirs.push(
+            xcpc_storage::strip_verbatim_prefix(&cached)
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    let snip_str = xcpc_storage::strip_verbatim_prefix(snippets_dir)
+        .to_string_lossy()
+        .into_owned();
+    if !dirs.iter().any(|d| d == &snip_str) {
+        dirs.push(snip_str);
+    }
+    dirs
 }
 
 fn cpp_standard_name(std: CppStd) -> &'static str {
@@ -278,7 +303,7 @@ fn write_vscode_c_cpp_properties(
     compiler: Option<&DetectedCompiler>,
     std: CppStd,
     define_local: bool,
-    snippets_dir: Option<&str>,
+    snippet_include_dirs: &[String],
 ) -> Result<EditorFileReport> {
     let rel = ".vscode/c_cpp_properties.json";
     let path = target_dir.join(rel);
@@ -287,7 +312,7 @@ fn write_vscode_c_cpp_properties(
     root.entry("version".to_owned()).or_insert_with(|| json!(4));
 
     let mut include_path = vec![json!("${workspaceFolder}/**")];
-    if let Some(snip) = snippets_dir {
+    for snip in snippet_include_dirs {
         include_path.push(json!(snip));
     }
     let defines = if define_local {
@@ -355,7 +380,7 @@ fn write_vscode_tasks(
     compiler: Option<&DetectedCompiler>,
     std: CppStd,
     define_local: bool,
-    snippets_dir: Option<&str>,
+    snippet_include_dirs: &[String],
 ) -> Result<EditorFileReport> {
     let rel = ".vscode/tasks.json";
     let path = target_dir.join(rel);
@@ -435,7 +460,7 @@ fn write_vscode_tasks(
     if define_local {
         args.push(json!("-DLOCAL"));
     }
-    if let Some(snip) = snippets_dir {
+    for snip in snippet_include_dirs {
         args.push(json!("-I"));
         args.push(json!(snip));
     }
@@ -522,7 +547,7 @@ fn write_vscode_settings(
     compiler: Option<&DetectedCompiler>,
     std: CppStd,
     define_local: bool,
-    snippets_dir: Option<&str>,
+    snippet_include_dirs: &[String],
 ) -> Result<EditorFileReport> {
     let rel = ".vscode/settings.json";
     let path = target_dir.join(rel);
@@ -545,14 +570,16 @@ fn write_vscode_settings(
             arr.push(json!("LOCAL"));
         }
     }
-    if let Some(snip) = snippets_dir {
+    if !snippet_include_dirs.is_empty() {
         let includes = root
             .entry("C_Cpp.default.includePath".to_owned())
             .or_insert_with(|| Value::Array(Vec::new()));
-        if let Some(arr) = includes.as_array_mut()
-            && !arr.iter().any(|v| v.as_str() == Some(snip))
-        {
-            arr.push(json!(snip));
+        if let Some(arr) = includes.as_array_mut() {
+            for snip in snippet_include_dirs {
+                if !arr.iter().any(|v| v.as_str() == Some(snip.as_str())) {
+                    arr.push(json!(snip));
+                }
+            }
         }
     }
 
@@ -572,14 +599,14 @@ fn write_dot_clangd(
     compiler: Option<&DetectedCompiler>,
     std: CppStd,
     define_local: bool,
-    snippets_dir: Option<&str>,
+    snippet_include_dirs: &[String],
     extra_flags: &[String],
 ) -> Result<EditorFileReport> {
     let rel = ".clangd";
     let path = target_dir.join(rel);
     let existing = fs::read_to_string(&path).ok();
 
-    let desired_flags = clangd_desired_flags(std, define_local, snippets_dir, extra_flags);
+    let desired_flags = clangd_desired_flags(std, define_local, snippet_include_dirs, extra_flags);
     let compiler_path = compiler.map(|c| c.path.as_str());
 
     let content = match existing.as_deref() {
@@ -594,14 +621,14 @@ fn write_compile_flags_txt(
     target_dir: &Path,
     std: CppStd,
     define_local: bool,
-    snippets_dir: Option<&str>,
+    snippet_include_dirs: &[String],
     extra_flags: &[String],
 ) -> Result<EditorFileReport> {
     let rel = "compile_flags.txt";
     let path = target_dir.join(rel);
     let existing = fs::read_to_string(&path).ok();
 
-    let desired_flags = clangd_desired_flags(std, define_local, snippets_dir, extra_flags);
+    let desired_flags = clangd_desired_flags(std, define_local, snippet_include_dirs, extra_flags);
     let content = match existing.as_deref() {
         None => {
             let mut s = desired_flags.join("\n");
@@ -617,7 +644,7 @@ fn write_compile_flags_txt(
 fn clangd_desired_flags(
     std: CppStd,
     define_local: bool,
-    snippets_dir: Option<&str>,
+    snippet_include_dirs: &[String],
     extra_flags: &[String],
 ) -> Vec<String> {
     let mut flags = vec![std.flag().to_owned()];
@@ -632,7 +659,7 @@ fn clangd_desired_flags(
             flags.push(trimmed.to_owned());
         }
     }
-    if let Some(snip) = snippets_dir {
+    for snip in snippet_include_dirs {
         let inc = format!("-I{snip}");
         if !flags.iter().any(|f| f == &inc) {
             flags.push(inc);

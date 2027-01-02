@@ -725,20 +725,17 @@ impl State {
         let Some(ws) = ws.filter(|w| !w.is_read_only()) else {
             return;
         };
-        let mut profile = ws
-            .read_workspace_profile()
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let existing_preset = profile
-            .appearance
-            .as_ref()
-            .and_then(|a| a.theme_preset.clone());
-        profile.appearance = Some(app_prefs_to_appearance_profile(
-            prefs,
-            theme_preset.or(existing_preset),
-        ));
-        let _ = ws.write_workspace_profile(&profile);
+        let _ = ws.update_workspace_profile(|profile| -> Result<(), std::convert::Infallible> {
+            let existing_preset = profile
+                .appearance
+                .as_ref()
+                .and_then(|a| a.theme_preset.clone());
+            profile.appearance = Some(app_prefs_to_appearance_profile(
+                prefs,
+                theme_preset.or(existing_preset),
+            ));
+            Ok(())
+        });
     }
 
     /// Writes `appearance.theme_preset` back to `.xcpc/profile.toml` when active & writable.
@@ -753,15 +750,12 @@ impl State {
         let Some(ws) = ws.filter(|w| !w.is_read_only()) else {
             return;
         };
-        let mut profile = ws
-            .read_workspace_profile()
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let mut app = profile.appearance.unwrap_or_default();
-        app.theme_preset = Some(preset.to_owned());
-        profile.appearance = Some(app);
-        let _ = ws.write_workspace_profile(&profile);
+        let _ = ws.update_workspace_profile(|profile| -> Result<(), std::convert::Infallible> {
+            let mut app = profile.appearance.take().unwrap_or_default();
+            app.theme_preset = Some(preset.to_owned());
+            profile.appearance = Some(app);
+            Ok(())
+        });
     }
 
     /// Writes portable `[practice]` changes back to `.xcpc/profile.toml` when active & writable.
@@ -776,13 +770,11 @@ impl State {
         let Some(ws) = ws.filter(|w| !w.is_read_only()) else {
             return;
         };
-        let mut profile = ws
-            .read_workspace_profile()
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        profile.practice = Some(practice_config_to_profile(config));
-        let _ = ws.write_workspace_profile(&profile);
+        let next_practice = practice_config_to_profile(config);
+        let _ = ws.update_workspace_profile(|profile| -> Result<(), std::convert::Infallible> {
+            profile.practice = Some(next_practice);
+            Ok(())
+        });
     }
 
     /// Writes public OJ handles back to `.xcpc/profile.toml` `[accounts]` when active & writable.
@@ -802,13 +794,10 @@ impl State {
         let Ok(cfg) = SyncConfig::load(data_dir) else {
             return;
         };
-        let mut profile = ws
-            .read_workspace_profile()
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        profile.accounts = cfg.handles;
-        let _ = ws.write_workspace_profile(&profile);
+        let _ = ws.update_workspace_profile(|profile| -> Result<(), std::convert::Infallible> {
+            profile.accounts = cfg.handles;
+            Ok(())
+        });
     }
 
     /// Writes installed external plugins & repos back to `.xcpc/profile.toml` `[extensions]`.
@@ -825,13 +814,11 @@ impl State {
         else {
             return;
         };
-        let mut profile = ws
-            .read_workspace_profile()
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        profile.extensions = Some(snapshot_extensions_profile(data_dir));
-        let _ = ws.write_workspace_profile(&profile);
+        let ext = snapshot_extensions_profile(data_dir);
+        let _ = ws.update_workspace_profile(|profile| -> Result<(), std::convert::Infallible> {
+            profile.extensions = Some(ext);
+            Ok(())
+        });
     }
 
     /// Writes custom info sources & custom nav back to `.xcpc/info.toml` when active & writable.
@@ -1349,5 +1336,113 @@ mod redaction_tests {
         state.sync_workspace_on_open(&ws);
         assert!(imported_path.is_file());
         assert_eq!(ws.list_vp_sessions().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn concurrent_desktop_profile_write_backs_preserve_all_sections() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let ws_dir = dir.path().join("ws");
+        let ws = xcpc_storage::init_workspace(&ws_dir).unwrap();
+
+        let mut sync_cfg = SyncConfig::default();
+        sync_cfg
+            .handles
+            .insert("codeforces".to_owned(), "tourist".to_owned());
+        sync_cfg.save(&data_dir).unwrap();
+
+        let state = Arc::new(crate::state::State::new_with_sources(
+            Some(data_dir),
+            None,
+            dir.path(),
+        ));
+        {
+            let mut core = state.session.core.lock().unwrap();
+            core.workspace = Some(ws.clone());
+            core.workspace_profile_active = true;
+        }
+
+        let barrier = Arc::new(Barrier::new(4));
+        let mut handles = Vec::new();
+
+        {
+            let state = Arc::clone(&state);
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                barrier.wait();
+                let prefs = AppPrefsJs {
+                    language: Some("en".to_owned()),
+                    ..Default::default()
+                };
+                state.write_back_workspace_appearance(&prefs, Some("paper".to_owned()));
+            }));
+        }
+        {
+            let state = Arc::clone(&state);
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                barrier.wait();
+                let cfg = PracticeConfig {
+                    source_file_template: "{problem}.cpp".to_owned(),
+                    ..Default::default()
+                };
+                state.write_back_workspace_practice(&cfg);
+            }));
+        }
+        {
+            let state = Arc::clone(&state);
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                barrier.wait();
+                state.write_back_workspace_accounts();
+            }));
+        }
+        {
+            let state = Arc::clone(&state);
+            let barrier = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                barrier.wait();
+                state.write_back_workspace_extensions();
+            }));
+        }
+
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let profile = ws
+            .read_workspace_profile()
+            .unwrap()
+            .expect("profile.toml must exist");
+        assert_eq!(
+            profile
+                .appearance
+                .as_ref()
+                .and_then(|a| a.language.as_deref()),
+            Some("en")
+        );
+        assert_eq!(
+            profile
+                .appearance
+                .as_ref()
+                .and_then(|a| a.theme_preset.as_deref()),
+            Some("paper")
+        );
+        assert_eq!(
+            profile
+                .practice
+                .as_ref()
+                .and_then(|p| p.source_file_template.as_deref()),
+            Some("{problem}.cpp")
+        );
+        assert_eq!(
+            profile.accounts.get("codeforces").map(String::as_str),
+            Some("tourist")
+        );
+        assert!(profile.extensions.is_some());
     }
 }

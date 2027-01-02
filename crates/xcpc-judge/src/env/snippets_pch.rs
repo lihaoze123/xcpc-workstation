@@ -1,5 +1,5 @@
-//! The aggregate snippet header (`snippets/snippets.h`) as one precompiled header (Phase 11C
-//! 第五轮批 4).
+//! The aggregate snippet header (`.xcpc/cache/snippets-header/snippets.h`) as one precompiled
+//! header (Phase 11C 第五轮批 4).
 //!
 //! `snippets.h` includes `<bits/stdc++.h>` and then every snippet, so a source whose first
 //! `#include` is `"snippets.h"` can take all of it from one `snippets.h.gch`. GCC looks for
@@ -7,18 +7,19 @@
 //! its own cache directory put first on the include path:
 //! `<cache_root>/pch-snippets/<fingerprint>/snippets.h.gch`. The fingerprint covers the
 //! compiler and flags (as for `bits/stdc++.h.gch`) and the text of `snippets.h` and every
-//! `<slug>/code.hpp`, so editing a snippet builds a fresh one. A header that does not compile
-//! (two snippets defining one name …) leaves a `failed` marker: the source then compiles
-//! `snippets.h` as usual and the compile error says why.
+//! `<slug>/code.hpp`, so editing a snippet builds a fresh one. If the PCH build fails, this
+//! call returns `None` without writing a persistent `failed` marker: the source compiles
+//! `snippets.h` as usual and subsequent calls can recover cleanly.
 //!
 //! Without a workspace there is no `snippets/`; a stand-in directory whose `snippets.h` only
 //! includes the standard library keeps `#include "snippets.h"` working.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -26,6 +27,8 @@ use sha2::{Digest, Sha256};
 use crate::cache::{default_cache_root, write_atomic};
 use crate::env::pch::{PchSpec, pch_compile_flags, pch_fingerprint, resolve_pch_include_dir};
 use crate::toolchain::{CompilerKind, DetectedCompiler, resolve_active_compiler};
+
+static SNIPPETS_PCH_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// The aggregate header's file name.
 pub const SNIPPETS_HEADER: &str = "snippets.h";
@@ -61,21 +64,31 @@ pub fn fallback_snippets_dir(cache_root: Option<&Path>) -> Option<PathBuf> {
     Some(dir)
 }
 
-/// The fingerprint of `snippets.h` in `snippets_dir` for `(compiler, spec)`.
-fn fingerprint(compiler: &DetectedCompiler, spec: &PchSpec, snippets_dir: &Path) -> Option<String> {
-    let header = fs::read(snippets_dir.join(SNIPPETS_HEADER)).ok()?;
+/// The fingerprint of `snippets.h` in `header_dir` (and `<slug>/code.hpp` across `include_dirs`)
+/// for `(compiler, spec)`.
+fn fingerprint(
+    compiler: &DetectedCompiler,
+    spec: &PchSpec,
+    header_dir: &Path,
+    include_dirs: &[PathBuf],
+) -> Option<String> {
+    let header = fs::read(header_dir.join(SNIPPETS_HEADER)).ok()?;
     let mut hasher = Sha256::new();
     hasher.update(b"xcpc-snippets-pch-v1\0");
     hasher.update(pch_fingerprint(compiler, spec).as_bytes());
     hasher.update(b"\0");
     hasher.update(&header);
-    let mut codes: Vec<PathBuf> = fs::read_dir(snippets_dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join("code.hpp"))
-        .filter(|p| p.is_file())
-        .collect();
-    codes.sort();
+    let mut codes = BTreeSet::new();
+    for dir in std::iter::once(header_dir).chain(include_dirs.iter().map(PathBuf::as_path)) {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let code = entry.path().join("code.hpp");
+                if code.is_file() {
+                    codes.insert(code);
+                }
+            }
+        }
+    }
     for code in codes {
         hasher.update(b"\0");
         hasher.update(code.to_string_lossy().as_bytes());
@@ -85,46 +98,62 @@ fn fingerprint(compiler: &DetectedCompiler, spec: &PchSpec, snippets_dir: &Path)
     Some(format!("{:x}", hasher.finalize())[..16].to_owned())
 }
 
-/// The directory holding `snippets.h.gch` for the header in `snippets_dir`, building it the
-/// first time. `None` when the compiler is not GCC, there is no header, or it did not compile.
+/// The directory holding `snippets.h.gch` for the header in `header_dir`, building it the
+/// first time under an exclusive OS advisory lock. `None` when the compiler is not GCC, there
+/// is no header, or it did not compile.
 pub fn ensure_snippets_pch(
     compiler: &DetectedCompiler,
     spec: &PchSpec,
-    snippets_dir: &Path,
+    header_dir: &Path,
+    include_dirs: &[PathBuf],
     cache_root: Option<&Path>,
 ) -> Option<PathBuf> {
     if compiler.kind != CompilerKind::Gpp {
         return None;
     }
-    let fp = fingerprint(compiler, spec, snippets_dir)?;
+    let fp = fingerprint(compiler, spec, header_dir, include_dirs)?;
     let dir = cache_dir(cache_root).join("pch-snippets").join(fp);
     let gch = dir.join(format!("{SNIPPETS_HEADER}.gch"));
     if gch.is_file() {
         return Some(dir);
     }
-    let failed = dir.join("failed");
-    if failed.is_file() {
-        return None;
-    }
     fs::create_dir_all(&dir).ok()?;
-    let tmp = dir.join(format!(".{SNIPPETS_HEADER}.{}.tmp.gch", std::process::id()));
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(".build.lock"))
+        .ok()?;
+    lock_file.lock().ok()?;
+    if gch.is_file() {
+        return Some(dir);
+    }
+    let seq = SNIPPETS_PCH_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(
+        ".{SNIPPETS_HEADER}.{}.{seq}.tmp.gch",
+        std::process::id()
+    ));
     let mut cmd = Command::new(&compiler.path);
     crate::runner::configure_no_window(&mut cmd);
     cmd.arg("-x").arg("c++-header");
     for f in pch_compile_flags(spec) {
         cmd.arg(f);
     }
-    cmd.arg("-I")
-        .arg(xcpc_storage::strip_verbatim_prefix(snippets_dir))
-        .arg(xcpc_storage::strip_verbatim_prefix(
-            &snippets_dir.join(SNIPPETS_HEADER),
-        ))
-        .arg("-o")
-        .arg(xcpc_storage::strip_verbatim_prefix(&tmp));
+    let mut seen_includes = HashSet::new();
+    for inc in std::iter::once(header_dir).chain(include_dirs.iter().map(PathBuf::as_path)) {
+        if seen_includes.insert(inc.to_path_buf()) {
+            cmd.arg("-I").arg(xcpc_storage::strip_verbatim_prefix(inc));
+        }
+    }
+    cmd.arg(xcpc_storage::strip_verbatim_prefix(
+        &header_dir.join(SNIPPETS_HEADER),
+    ))
+    .arg("-o")
+    .arg(xcpc_storage::strip_verbatim_prefix(&tmp));
     let ok = cmd.output().is_ok_and(|o| o.status.success());
     if !ok || fs::rename(&tmp, &gch).is_err() {
         let _ = fs::remove_file(&tmp);
-        let _ = write_atomic(&failed, b"");
         return None;
     }
     Some(dir)

@@ -515,11 +515,40 @@ impl Workspace {
         parse_workspace_profile(&raw).map(Some)
     }
 
-    /// Atomically writes `.xcpc/profile.toml` via `toml_edit`, preserving comments and unknown fields.
-    pub fn write_workspace_profile(&self, profile: &WorkspaceProfile) -> Result<()> {
+    fn write_workspace_profile_unlocked(&self, profile: &WorkspaceProfile) -> Result<()> {
         let existing = self.read_text(WORKSPACE_PROFILE_REL_PATH).ok();
         let rendered = write_workspace_profile_toml(existing.as_deref(), profile)?;
         self.write(WORKSPACE_PROFILE_REL_PATH, rendered.as_bytes())
+    }
+
+    /// Atomically writes `.xcpc/profile.toml` via `toml_edit`, preserving comments and unknown fields.
+    pub fn write_workspace_profile(&self, profile: &WorkspaceProfile) -> Result<()> {
+        self.check_writable(WORKSPACE_PROFILE_REL_PATH)?;
+        let _lock = self.lock_scope("workspace-profile")?;
+        self.write_workspace_profile_unlocked(profile)
+    }
+
+    /// Atomically reads, mutates, and writes `.xcpc/profile.toml` under the
+    /// `workspace-profile` workspace lock (refused when read-only).
+    ///
+    /// If `mutate` returns `Err(err)`, no write occurs and `Ok(Err(err))` is returned.
+    pub fn update_workspace_profile<T, E, F>(
+        &self,
+        mutate: F,
+    ) -> Result<std::result::Result<(WorkspaceProfile, T), E>>
+    where
+        F: FnOnce(&mut WorkspaceProfile) -> std::result::Result<T, E>,
+    {
+        self.check_writable(WORKSPACE_PROFILE_REL_PATH)?;
+        let _lock = self.lock_scope("workspace-profile")?;
+        let mut profile = self.read_workspace_profile()?.unwrap_or_default();
+        match mutate(&mut profile) {
+            Ok(extra) => {
+                self.write_workspace_profile_unlocked(&profile)?;
+                Ok(Ok((profile, extra)))
+            }
+            Err(err) => Ok(Err(err)),
+        }
     }
 
     /// Reads `.xcpc/info.toml`, returning `Ok(None)` if absent.
@@ -532,11 +561,17 @@ impl Workspace {
         parse_workspace_info_config(&raw).map(Some)
     }
 
-    /// Atomically writes `.xcpc/info.toml` via `toml_edit`, preserving comments and unknown fields.
-    pub fn write_workspace_info_config(&self, config: &WorkspaceInfoConfig) -> Result<()> {
+    fn write_workspace_info_config_unlocked(&self, config: &WorkspaceInfoConfig) -> Result<()> {
         let existing = self.read_text(WORKSPACE_INFO_REL_PATH).ok();
         let rendered = write_workspace_info_toml(existing.as_deref(), config)?;
         self.write(WORKSPACE_INFO_REL_PATH, rendered.as_bytes())
+    }
+
+    /// Atomically writes `.xcpc/info.toml` via `toml_edit`, preserving comments and unknown fields.
+    pub fn write_workspace_info_config(&self, config: &WorkspaceInfoConfig) -> Result<()> {
+        self.check_writable(WORKSPACE_INFO_REL_PATH)?;
+        let _lock = self.lock_scope("workspace-info")?;
+        self.write_workspace_info_config_unlocked(config)
     }
 
     /// Returns the absolute path `<workspace>/.xcpc/theme.toml` (may or may not exist).

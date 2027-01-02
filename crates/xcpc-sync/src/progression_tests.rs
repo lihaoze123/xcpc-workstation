@@ -1914,3 +1914,262 @@ fn compute_progression_preloads_sheet_metadata_with_constant_query_count() {
     assert_eq!(items[1].rating, Some(1500));
     assert_eq!(items[2].rating, Some(2100));
 }
+
+#[test]
+fn concurrent_set_skill_node_manual_status_preserves_all_overrides() {
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = Arc::new(init_workspace(tmp.path()).unwrap());
+    let threads = 16;
+    let barrier = Arc::new(Barrier::new(threads));
+    let mut handles = Vec::with_capacity(threads);
+
+    for i in 0..threads {
+        let ws = Arc::clone(&ws);
+        let barrier = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            barrier.wait();
+            let node_id = format!("node-{i:02}");
+            set_skill_node_manual_status(&ws, &node_id, SkillManualStatus::Proficient).unwrap();
+        }));
+    }
+
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let final_states = read_skill_states(&ws).unwrap();
+    assert_eq!(final_states.states.len(), threads);
+    for i in 0..threads {
+        let node_id = format!("node-{i:02}");
+        assert_eq!(
+            final_states.get(&node_id),
+            SkillManualStatus::Proficient,
+            "missing skill override for {node_id}"
+        );
+    }
+}
+
+#[test]
+fn toggle_sheet_item_ac_uncheck_reads_latest_logs_under_lock() {
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = Arc::new(init_workspace(tmp.path()).unwrap());
+
+    // Seed AC status so unchecking restores the prior open status (or clear).
+    let ac_req = ToggleSheetItemAcRequest {
+        platform: Some("codeforces".to_owned()),
+        problem_key: Some("1900A".to_owned()),
+        problem_id: None,
+        title: Some("Cover in Water".to_owned()),
+        url: None,
+        solved: true,
+    };
+    toggle_sheet_item_ac(&ws, &ac_req).unwrap();
+
+    // Run concurrent Todo appends and uncheck toggles; every append must survive without loss.
+    let threads = 8;
+    let barrier = Arc::new(Barrier::new(threads));
+    let mut handles = Vec::with_capacity(threads);
+
+    for i in 0..threads {
+        let ws = Arc::clone(&ws);
+        let barrier = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            barrier.wait();
+            if i % 2 == 0 {
+                ws.append_training_log(&TrainingLogEntry {
+                    at: format!("2026-06-01T00:00:{i:02}Z"),
+                    status: TrainingLogStatus::Todo,
+                    problem_id: None,
+                    source: Some(xcpc_domain::ProblemSource {
+                        platform: "codeforces".to_owned(),
+                        id: format!("{}A", 1900 + i),
+                        url: None,
+                        difficulty: None,
+                    }),
+                    title: Some(format!("Problem {i}")),
+                    platform: Some("codeforces".to_owned()),
+                    url: None,
+                    difficulty: None,
+                    tags: Vec::new(),
+                    note: None,
+                })
+                .unwrap();
+            } else {
+                let req = ToggleSheetItemAcRequest {
+                    platform: Some("codeforces".to_owned()),
+                    problem_key: Some("1900A".to_owned()),
+                    problem_id: None,
+                    title: Some("Cover in Water".to_owned()),
+                    url: None,
+                    solved: false,
+                };
+                toggle_sheet_item_ac(&ws, &req).unwrap();
+            }
+        }));
+    }
+
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let logs = ws.read_training_logs().unwrap();
+    assert_eq!(
+        logs.len(),
+        1 + threads,
+        "all concurrent log appends and unchecks must be persisted"
+    );
+}
+
+#[test]
+fn workspace_sheets_custom_filenames_save_in_place_before_and_after_canonical() {
+    for custom_name in ["01-dp.toml", "zz-dp.toml"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = init_workspace(tmp.path()).unwrap();
+        let custom_rel = format!("training/sheets/{custom_name}");
+        let canonical_rel = "training/sheets/dp-basics.toml";
+
+        let initial = ProblemSheetDef {
+            id: "dp-basics".to_owned(),
+            name: LocalizedText::Plain("DP Basics".to_owned()),
+            description: None,
+            attribution: None,
+            sections: vec![ProblemSheetSectionDef {
+                id: "intro".to_owned(),
+                name: LocalizedText::Plain("Intro".to_owned()),
+                description: None,
+                skill_nodes: Vec::new(),
+                items: vec![ProblemSheetItemDef {
+                    platform: Some("codeforces".to_owned()),
+                    problem_key: Some("1000A".to_owned()),
+                    problem_id: None,
+                    title: Some("1000A".to_owned()),
+                    url: None,
+                    rating: None,
+                    required: true,
+                    note: None,
+                }],
+            }],
+        };
+        let body = toml::to_string_pretty(&initial).unwrap();
+        ws.write(&custom_rel, body.as_bytes()).unwrap();
+
+        add_workspace_sheet_item(
+            &ws,
+            "dp-basics",
+            "intro",
+            ProblemSheetItemDef {
+                platform: Some("codeforces".to_owned()),
+                problem_key: Some("1000B".to_owned()),
+                problem_id: None,
+                title: Some("1000B".to_owned()),
+                url: None,
+                rating: None,
+                required: true,
+                note: None,
+            },
+        )
+        .unwrap();
+
+        upsert_workspace_sheet_section(
+            &ws,
+            "dp-basics",
+            ProblemSheetSectionDef {
+                id: "knapsack".to_owned(),
+                name: LocalizedText::Plain("Knapsack".to_owned()),
+                description: None,
+                skill_nodes: Vec::new(),
+                items: Vec::new(),
+            },
+        )
+        .unwrap();
+
+        add_workspace_sheet_item(
+            &ws,
+            "dp-basics",
+            "knapsack",
+            ProblemSheetItemDef {
+                platform: Some("codeforces".to_owned()),
+                problem_key: Some("1000C".to_owned()),
+                problem_id: None,
+                title: Some("1000C".to_owned()),
+                url: None,
+                rating: None,
+                required: true,
+                note: None,
+            },
+        )
+        .unwrap();
+
+        // Original custom file must be updated in place; canonical duplicate must NOT exist.
+        assert!(ws.root().join(&custom_rel).is_file());
+        assert!(
+            !ws.root().join(canonical_rel).exists(),
+            "unexpected duplicate canonical file for {custom_name}"
+        );
+
+        let loaded = crate::read_workspace_sheet(&ws, "dp-basics")
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.sections.len(), 2);
+        assert_eq!(loaded.sections[0].items.len(), 2);
+        assert_eq!(
+            loaded.sections[0].items[1].problem_key.as_deref(),
+            Some("1000B")
+        );
+        assert_eq!(loaded.sections[1].id, "knapsack");
+        assert_eq!(
+            loaded.sections[1].items[0].problem_key.as_deref(),
+            Some("1000C")
+        );
+
+        let active = crate::load_active_problem_sheets(Some(&ws), &[], &[]).unwrap();
+        let active_dp = active.iter().find(|s| s.def.id == "dp-basics").unwrap();
+        assert_eq!(active_dp.def.sections.len(), 2);
+        assert_eq!(active_dp.def.sections[0].items.len(), 2);
+        assert_eq!(active_dp.def.sections[1].items.len(), 1);
+    }
+}
+
+#[test]
+fn workspace_sheets_reject_duplicate_sheet_ids() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = init_workspace(tmp.path()).unwrap();
+
+    let sheet = ProblemSheetDef {
+        id: "dp-basics".to_owned(),
+        name: LocalizedText::Plain("DP Basics".to_owned()),
+        description: None,
+        attribution: None,
+        sections: Vec::new(),
+    };
+    let body = toml::to_string_pretty(&sheet).unwrap();
+    ws.write("training/sheets/01-dp.toml", body.as_bytes())
+        .unwrap();
+    ws.write("training/sheets/dp-basics.toml", body.as_bytes())
+        .unwrap();
+
+    let assert_dup_err = |err: crate::SyncError| match err {
+        crate::SyncError::ConfigFile(issue) => {
+            assert_eq!(issue.file, "training/sheets/dp-basics.toml");
+            assert!(
+                issue.message.contains("dp-basics")
+                    && issue.message.contains("training/sheets/01-dp.toml")
+                    && issue.message.contains("training/sheets/dp-basics.toml"),
+                "unexpected message: {}",
+                issue.message
+            );
+        }
+        other => panic!("expected SyncError::ConfigFile, got {other:?}"),
+    };
+
+    assert_dup_err(crate::read_workspace_sheets(&ws).unwrap_err());
+    assert_dup_err(crate::read_workspace_sheet(&ws, "dp-basics").unwrap_err());
+    assert_dup_err(crate::load_active_problem_sheets(Some(&ws), &[], &[]).unwrap_err());
+    assert_dup_err(crate::save_workspace_sheet(&ws, &sheet).unwrap_err());
+}

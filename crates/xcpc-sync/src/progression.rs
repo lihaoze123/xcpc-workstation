@@ -376,14 +376,19 @@ pub fn read_skill_states(workspace: &Workspace) -> Result<SkillStatesFile> {
     Ok(file)
 }
 
-/// Atomically writes `training/skill-states.toml` via `Workspace::write` (temp + rename,
-/// enforcing read-only mode and workspace path boundaries). Never touches `problem.toml`.
-pub fn write_skill_states(workspace: &Workspace, states: &SkillStatesFile) -> Result<()> {
+fn write_skill_states_unlocked(workspace: &Workspace, states: &SkillStatesFile) -> Result<()> {
     let content = states
         .to_toml_string()
         .map_err(|e| SyncError::InvalidInput(format!("failed to serialize skill states: {e}")))?;
     workspace.write(SKILL_STATES_REL_PATH, content.as_bytes())?;
     Ok(())
+}
+
+/// Atomically writes `training/skill-states.toml` via `Workspace::write` (temp + rename,
+/// enforcing read-only mode and workspace path boundaries). Never touches `problem.toml`.
+pub fn write_skill_states(workspace: &Workspace, states: &SkillStatesFile) -> Result<()> {
+    let _lock = workspace.lock_scope("skill-states")?;
+    write_skill_states_unlocked(workspace, states)
 }
 
 /// Atomically sets or clears (`auto`) one node's manual status in `training/skill-states.toml`,
@@ -399,10 +404,11 @@ pub fn set_skill_node_manual_status(
             "skill node_id must not be empty".to_owned(),
         ));
     }
+    let _lock = workspace.lock_scope("skill-states")?;
     let mut states = read_skill_states(workspace)?;
     let ts = (status != SkillManualStatus::Auto).then(crate::now_rfc3339_utc);
     states.set_with_timestamp(node_id, status, ts);
-    write_skill_states(workspace, &states)?;
+    write_skill_states_unlocked(workspace, &states)?;
     Ok(states)
 }
 
@@ -434,6 +440,7 @@ pub fn set_domain_skill_status(
             "unknown skill domain '{domain_id}' in active skill tree"
         )));
     }
+    let _lock = workspace.lock_scope("skill-states")?;
     let mut states = read_skill_states(workspace)?;
     let now_rfc = crate::now_rfc3339_utc();
     let mut affected = Vec::new();
@@ -474,7 +481,7 @@ pub fn set_domain_skill_status(
         }
     }
 
-    write_skill_states(workspace, &states)?;
+    write_skill_states_unlocked(workspace, &states)?;
     Ok((states, affected))
 }
 
