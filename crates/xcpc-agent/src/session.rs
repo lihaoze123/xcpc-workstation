@@ -1,10 +1,11 @@
 //! Workspace-bucketed append-only JSONL session store, image blobs, truncate-and-resend, and `/compact`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::UNIX_EPOCH;
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,16 @@ pub const SESSIONS_DIR_NAME: &str = "sessions";
 
 /// Mapping file under `<dataDir>/ai/sessions/` (`bucket_id -> readable workspace path`).
 pub const BUCKET_INDEX_FILE_NAME: &str = "index.json";
+
+/// Per-bucket summary index file under `<dataDir>/ai/sessions/<bucket_id>/`.
+pub const BUCKET_SUMMARY_INDEX_FILE_NAME: &str = "sessions.json";
+
+const SUMMARY_INDEX_VERSION: u32 = 1;
+
+#[cfg(test)]
+thread_local! {
+    static LOAD_SESSION_READ_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Subdirectory inside each bucket storing content-hashed image blobs.
 pub const BLOBS_DIR_NAME: &str = "blobs";
@@ -300,6 +311,55 @@ pub struct SessionRecord {
     pub events: Vec<SessionEvent>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    mtime_secs: u64,
+    mtime_nanos: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct SessionIndexEntry {
+    len: u64,
+    mtime_secs: u64,
+    mtime_nanos: u32,
+    #[serde(default)]
+    has_header_title: bool,
+    #[serde(default)]
+    has_user_message: bool,
+    summary: SessionSummary,
+}
+
+impl SessionIndexEntry {
+    fn matches_stamp(&self, stamp: FileStamp) -> bool {
+        self.len == stamp.len
+            && self.mtime_secs == stamp.mtime_secs
+            && self.mtime_nanos == stamp.mtime_nanos
+    }
+
+    fn set_stamp(&mut self, stamp: FileStamp) {
+        self.len = stamp.len;
+        self.mtime_secs = stamp.mtime_secs;
+        self.mtime_nanos = stamp.mtime_nanos;
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BucketSummaryIndex {
+    version: u32,
+    #[serde(default)]
+    sessions: BTreeMap<String, SessionIndexEntry>,
+}
+
+impl Default for BucketSummaryIndex {
+    fn default() -> Self {
+        Self {
+            version: SUMMARY_INDEX_VERSION,
+            sessions: BTreeMap::new(),
+        }
+    }
+}
+
 /// Computes the bucket ID for an optional workspace root.
 ///
 /// - `None` -> `"_global"`
@@ -500,6 +560,23 @@ impl SessionStore {
             path: path.display().to_string(),
             source,
         })?;
+        if let Some(stamp) = file_stamp(&path) {
+            let summary = derive_summary(&bucket_id, &session_id, std::slice::from_ref(&event));
+            let (has_header_title, has_user_message) =
+                summary_flags_from_events(std::slice::from_ref(&event));
+            self.upsert_summary_index_entry(
+                &bucket_id,
+                &session_id,
+                SessionIndexEntry {
+                    len: stamp.len,
+                    mtime_secs: stamp.mtime_secs,
+                    mtime_nanos: stamp.mtime_nanos,
+                    has_header_title,
+                    has_user_message,
+                    summary,
+                },
+            );
+        }
         Ok(header)
     }
 
@@ -529,7 +606,12 @@ impl SessionStore {
             }
         };
 
+        let loaded_index = self.read_summary_index(bucket_id);
+        let mut dirty = loaded_index.is_none();
+        let mut index = loaded_index.unwrap_or_default();
+        let mut seen_ids = HashSet::new();
         let mut summaries = Vec::new();
+
         for entry in entries {
             let entry = entry.map_err(|source| SessionError::Io {
                 path: dir.display().to_string(),
@@ -542,9 +624,51 @@ impl SessionStore {
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            if let Ok(record) = self.load_session(bucket_id, stem) {
-                summaries.push(record.summary);
+            seen_ids.insert(stem.to_owned());
+
+            let stamp = file_stamp(&path);
+            if let Some(stamp) = stamp
+                && let Some(cached) = index.sessions.get(stem)
+                && cached.matches_stamp(stamp)
+            {
+                summaries.push(cached.summary.clone());
+                continue;
             }
+
+            if let Ok(record) = self.load_session(bucket_id, stem) {
+                if let Some(stamp) = stamp {
+                    let (has_header_title, has_user_message) =
+                        summary_flags_from_events(&record.events);
+                    index.sessions.insert(
+                        stem.to_owned(),
+                        SessionIndexEntry {
+                            len: stamp.len,
+                            mtime_secs: stamp.mtime_secs,
+                            mtime_nanos: stamp.mtime_nanos,
+                            has_header_title,
+                            has_user_message,
+                            summary: record.summary.clone(),
+                        },
+                    );
+                    dirty = true;
+                }
+                summaries.push(record.summary);
+            } else if index.sessions.remove(stem).is_some() {
+                dirty = true;
+            }
+        }
+
+        let before_prune = index.sessions.len();
+        index.sessions.retain(|id, _| seen_ids.contains(id));
+        if index.sessions.len() != before_prune {
+            dirty = true;
+        }
+
+        if dirty
+            && (!index.sessions.is_empty()
+                || self.summary_index_path(bucket_id).is_ok_and(|p| p.exists()))
+        {
+            let _ = self.write_summary_index(bucket_id, &index);
         }
 
         summaries.sort_by(|a, b| {
@@ -563,6 +687,8 @@ impl SessionStore {
         session_id: &str,
     ) -> Result<SessionRecord, SessionError> {
         let path = self.session_path(bucket_id, session_id)?;
+        #[cfg(test)]
+        LOAD_SESSION_READ_COUNT.with(|c| c.set(c.get() + 1));
         let raw = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -598,7 +724,10 @@ impl SessionStore {
     pub fn delete_session(&self, bucket_id: &str, session_id: &str) -> Result<(), SessionError> {
         let path = self.session_path(bucket_id, session_id)?;
         match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.remove_summary_index_entry(bucket_id, session_id);
+                Ok(())
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 Err(SessionError::SessionNotFound(session_id.to_owned()))
             }
@@ -638,7 +767,33 @@ impl SessionStore {
             .map_err(|source| SessionError::Io {
                 path: path.display().to_string(),
                 source,
-            })
+            })?;
+
+        if let Some(stamp) = file_stamp(&path) {
+            if let Some(mut index) = self.read_summary_index(bucket_id)
+                && let Some(entry) = index.sessions.get_mut(session_id)
+            {
+                apply_event_to_index_entry(entry, event);
+                entry.set_stamp(stamp);
+                let _ = self.write_summary_index(bucket_id, &index);
+            } else if let Ok(record) = self.load_session(bucket_id, session_id) {
+                let (has_header_title, has_user_message) =
+                    summary_flags_from_events(&record.events);
+                self.upsert_summary_index_entry(
+                    bucket_id,
+                    session_id,
+                    SessionIndexEntry {
+                        len: stamp.len,
+                        mtime_secs: stamp.mtime_secs,
+                        mtime_nanos: stamp.mtime_nanos,
+                        has_header_title,
+                        has_user_message,
+                        summary: record.summary,
+                    },
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Truncates a session immediately before the `UserMessage` matching `user_message_id`,
@@ -690,7 +845,70 @@ impl SessionStore {
         })?;
 
         record.summary = derive_summary(bucket_id, session_id, &record.events);
+        if let Some(stamp) = file_stamp(&path) {
+            let (has_header_title, has_user_message) = summary_flags_from_events(&record.events);
+            self.upsert_summary_index_entry(
+                bucket_id,
+                session_id,
+                SessionIndexEntry {
+                    len: stamp.len,
+                    mtime_secs: stamp.mtime_secs,
+                    mtime_nanos: stamp.mtime_nanos,
+                    has_header_title,
+                    has_user_message,
+                    summary: record.summary.clone(),
+                },
+            );
+        }
         Ok(record)
+    }
+
+    fn summary_index_path(&self, bucket_id: &str) -> Result<PathBuf, SessionError> {
+        Ok(self
+            .bucket_dir(bucket_id)?
+            .join(BUCKET_SUMMARY_INDEX_FILE_NAME))
+    }
+
+    fn read_summary_index(&self, bucket_id: &str) -> Option<BucketSummaryIndex> {
+        let path = self.summary_index_path(bucket_id).ok()?;
+        let raw = fs::read_to_string(&path).ok()?;
+        let index: BucketSummaryIndex = serde_json::from_str(&raw).ok()?;
+        (index.version == SUMMARY_INDEX_VERSION).then_some(index)
+    }
+
+    fn write_summary_index(
+        &self,
+        bucket_id: &str,
+        index: &BucketSummaryIndex,
+    ) -> Result<(), SessionError> {
+        let path = self.summary_index_path(bucket_id)?;
+        let json = serde_json::to_string(index).map_err(|source| SessionError::Json {
+            path: path.display().to_string(),
+            source,
+        })?;
+        xcpc_storage::write_atomic(&path, json.as_bytes()).map_err(|source| SessionError::Io {
+            path: path.display().to_string(),
+            source,
+        })
+    }
+
+    fn upsert_summary_index_entry(
+        &self,
+        bucket_id: &str,
+        session_id: &str,
+        entry: SessionIndexEntry,
+    ) {
+        let mut index = self.read_summary_index(bucket_id).unwrap_or_default();
+        index.sessions.insert(session_id.to_owned(), entry);
+        let _ = self.write_summary_index(bucket_id, &index);
+    }
+
+    fn remove_summary_index_entry(&self, bucket_id: &str, session_id: &str) {
+        if let Some(mut index) = self.read_summary_index(bucket_id)
+            && index.sessions.remove(session_id).is_some()
+        {
+            let _ = self.write_summary_index(bucket_id, &index);
+        }
     }
 
     /// Stores raw image bytes under `<bucket_dir>/blobs/<sha256>.<ext>` (content-addressed).
@@ -809,6 +1027,76 @@ fn derive_summary(bucket_id: &str, session_id: &str, events: &[SessionEvent]) ->
         message_count,
         provider_id,
         model_id,
+    }
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let dur = modified.duration_since(UNIX_EPOCH).ok()?;
+    Some(FileStamp {
+        len: meta.len(),
+        mtime_secs: dur.as_secs(),
+        mtime_nanos: dur.subsec_nanos(),
+    })
+}
+
+fn summary_flags_from_events(events: &[SessionEvent]) -> (bool, bool) {
+    let mut has_header_title = false;
+    let mut has_user_message = false;
+    for ev in events {
+        match ev {
+            SessionEvent::Header { title, .. } if !title.trim().is_empty() => {
+                has_header_title = true;
+            }
+            SessionEvent::UserMessage { .. } => {
+                has_user_message = true;
+            }
+            _ => {}
+        }
+    }
+    (has_header_title, has_user_message)
+}
+
+fn apply_event_to_index_entry(entry: &mut SessionIndexEntry, event: &SessionEvent) {
+    let ts = event.created_at();
+    if !ts.is_empty()
+        && (entry.summary.updated_at.is_empty() || ts >= entry.summary.updated_at.as_str())
+    {
+        entry.summary.updated_at = ts.to_owned();
+    }
+    match event {
+        SessionEvent::Header {
+            title,
+            created_at,
+            provider_id,
+            model_id,
+            ..
+        } => {
+            if !title.trim().is_empty() {
+                entry.summary.title = title.clone();
+                entry.has_header_title = true;
+            }
+            entry.summary.created_at = created_at.clone();
+            entry.summary.provider_id = provider_id.clone();
+            entry.summary.model_id = model_id.clone();
+            if entry.summary.updated_at.is_empty() {
+                entry.summary.updated_at = entry.summary.created_at.clone();
+            }
+        }
+        SessionEvent::UserMessage { text, .. } => {
+            entry.summary.message_count += 1;
+            if !entry.has_user_message {
+                entry.has_user_message = true;
+                if !entry.has_header_title {
+                    entry.summary.title = auto_title_from_text(text);
+                }
+            }
+        }
+        SessionEvent::AssistantMessage { .. } => {
+            entry.summary.message_count += 1;
+        }
+        _ => {}
     }
 }
 
@@ -1267,6 +1555,255 @@ mod tests {
             }
             .normalized()
             .is_none()
+        );
+    }
+
+    #[test]
+    fn warm_summary_index_lists_without_reading_jsonl_and_tracks_mutations() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(data_dir.path());
+
+        let h1 = store
+            .create_session(None, Some("openai"), Some("gpt-5"))
+            .unwrap();
+        let h2 = store
+            .create_session(None, Some("anthropic"), Some("claude-4"))
+            .unwrap();
+
+        let bucket = GLOBAL_BUCKET_ID;
+        let idx_path = store.summary_index_path(bucket).unwrap();
+        assert!(
+            idx_path.is_file(),
+            "sessions.json should be created on create_session"
+        );
+
+        // Append events to h1 and h2 (including large tool output and assistant messages).
+        let u1_id = new_message_id();
+        store
+            .append_event(
+                bucket,
+                &h1.session_id,
+                &SessionEvent::UserMessage {
+                    id: u1_id.clone(),
+                    text: "第一条提问   带换行\n继续".to_owned(),
+                    images: vec![],
+                    view_context: None,
+                    created_at: "2026-06-01T10:00:01Z".to_owned(),
+                },
+            )
+            .unwrap();
+        store
+            .append_event(
+                bucket,
+                &h1.session_id,
+                &SessionEvent::AssistantMessage {
+                    id: new_message_id(),
+                    text: "回答内容".to_owned(),
+                    thinking: Some("thinking...".to_owned()),
+                    encrypted_content: None,
+                    tool_calls: vec![],
+                    created_at: "2026-06-01T10:00:02Z".to_owned(),
+                },
+            )
+            .unwrap();
+        store
+            .append_event(
+                bucket,
+                &h1.session_id,
+                &SessionEvent::ToolResult {
+                    tool_call_id: "tc1".to_owned(),
+                    name: "read_file".to_owned(),
+                    output: "x".repeat(64 * 1024),
+                    blob: None,
+                    duration_ms: 5,
+                    is_error: false,
+                    created_at: "2026-06-01T10:00:03Z".to_owned(),
+                },
+            )
+            .unwrap();
+        store
+            .append_event(
+                bucket,
+                &h2.session_id,
+                &SessionEvent::UserMessage {
+                    id: new_message_id(),
+                    text: "第二会话问题".to_owned(),
+                    images: vec![],
+                    view_context: None,
+                    created_at: "2026-06-01T11:00:00Z".to_owned(),
+                },
+            )
+            .unwrap();
+
+        // Warm listing must perform ZERO load_session (.jsonl) reads!
+        LOAD_SESSION_READ_COUNT.with(|c| c.set(0));
+        let listed = store.list_sessions_in_bucket(bucket).unwrap();
+        assert_eq!(
+            LOAD_SESSION_READ_COUNT.with(|c| c.get()),
+            0,
+            "warm list_sessions_in_bucket must not read .jsonl files"
+        );
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].session_id, h2.session_id);
+        assert_eq!(listed[1].session_id, h1.session_id);
+
+        // Verify exact parity with load_session / derive_summary.
+        for s in &listed {
+            let full = store.load_session(bucket, &s.session_id).unwrap();
+            assert_eq!(s, &full.summary);
+        }
+
+        // Truncate h1 and verify index stays synchronized without .jsonl reads on next list.
+        let truncated = store
+            .truncate_from_user_message(
+                bucket,
+                &h1.session_id,
+                &u1_id,
+                "修改后的第一条提问".to_owned(),
+                vec![],
+                None,
+            )
+            .unwrap();
+        LOAD_SESSION_READ_COUNT.with(|c| c.set(0));
+        let after_trunc = store.list_sessions_in_bucket(bucket).unwrap();
+        assert_eq!(LOAD_SESSION_READ_COUNT.with(|c| c.get()), 0);
+        let h1_after = after_trunc
+            .iter()
+            .find(|s| s.session_id == h1.session_id)
+            .unwrap();
+        assert_eq!(h1_after, &truncated.summary);
+
+        // Delete h2 and verify index prunes it with zero .jsonl reads on next list.
+        store.delete_session(bucket, &h2.session_id).unwrap();
+        LOAD_SESSION_READ_COUNT.with(|c| c.set(0));
+        let after_del = store.list_sessions_in_bucket(bucket).unwrap();
+        assert_eq!(LOAD_SESSION_READ_COUNT.with(|c| c.get()), 0);
+        assert_eq!(after_del.len(), 1);
+        assert_eq!(after_del[0].session_id, h1.session_id);
+    }
+
+    #[test]
+    fn summary_index_self_heals_on_missing_corrupt_and_external_edits() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(data_dir.path());
+        let bucket = GLOBAL_BUCKET_ID;
+
+        let h1 = store.create_session(None, Some("p1"), Some("m1")).unwrap();
+        let h2 = store.create_session(None, Some("p2"), Some("m2")).unwrap();
+        let idx_path = store.summary_index_path(bucket).unwrap();
+
+        // 1. Corrupt sessions.json -> transparently rebuilds from .jsonl files.
+        fs::write(&idx_path, "{ not valid json").unwrap();
+        LOAD_SESSION_READ_COUNT.with(|c| c.set(0));
+        let rebuilt = store.list_sessions_in_bucket(bucket).unwrap();
+        assert_eq!(LOAD_SESSION_READ_COUNT.with(|c| c.get()), 2);
+        assert_eq!(rebuilt.len(), 2);
+
+        // Next call is warm again (0 reads).
+        LOAD_SESSION_READ_COUNT.with(|c| c.set(0));
+        let warm = store.list_sessions_in_bucket(bucket).unwrap();
+        assert_eq!(LOAD_SESSION_READ_COUNT.with(|c| c.get()), 0);
+        assert_eq!(warm, rebuilt);
+
+        // 2. Delete sessions.json -> rebuilds on next list.
+        fs::remove_file(&idx_path).unwrap();
+        LOAD_SESSION_READ_COUNT.with(|c| c.set(0));
+        let rebuilt2 = store.list_sessions_in_bucket(bucket).unwrap();
+        assert_eq!(LOAD_SESSION_READ_COUNT.with(|c| c.get()), 2);
+        assert_eq!(rebuilt2, rebuilt);
+
+        // 3. Externally edit only h1.jsonl -> only h1 is re-derived (1 read, not 2).
+        let h1_path = store.session_path(bucket, &h1.session_id).unwrap();
+        let extra = SessionEvent::UserMessage {
+            id: "ext-u1".to_owned(),
+            text: "外部追加消息".to_owned(),
+            images: vec![],
+            view_context: None,
+            created_at: "2099-07-01T00:00:00Z".to_owned(),
+        };
+        let mut line = serde_json::to_string(&extra).unwrap();
+        line.push('\n');
+        let mut f = OpenOptions::new().append(true).open(&h1_path).unwrap();
+        f.write_all(line.as_bytes()).unwrap();
+        f.flush().unwrap();
+
+        LOAD_SESSION_READ_COUNT.with(|c| c.set(0));
+        let after_edit = store.list_sessions_in_bucket(bucket).unwrap();
+        assert_eq!(
+            LOAD_SESSION_READ_COUNT.with(|c| c.get()),
+            1,
+            "only externally modified .jsonl should be re-derived"
+        );
+        assert_eq!(after_edit[0].session_id, h1.session_id);
+        assert_eq!(after_edit[0].title, "外部追加消息");
+        assert_eq!(after_edit[0].message_count, 1);
+
+        // 4. Externally delete h2.jsonl and add a malformed .jsonl -> prunes h2 and skips malformed.
+        fs::remove_file(store.session_path(bucket, &h2.session_id).unwrap()).unwrap();
+        fs::write(
+            store
+                .bucket_dir(bucket)
+                .unwrap()
+                .join("corrupt-session.jsonl"),
+            "{ broken json line\n",
+        )
+        .unwrap();
+        let after_ext_del = store.list_sessions_in_bucket(bucket).unwrap();
+        assert_eq!(after_ext_del.len(), 1);
+        assert_eq!(after_ext_del[0].session_id, h1.session_id);
+    }
+
+    #[test]
+    fn warm_listing_stays_fast_with_50_large_transcripts() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(data_dir.path());
+        let bucket = GLOBAL_BUCKET_ID;
+        let large_output = "A".repeat(128 * 1024);
+
+        for i in 0..50 {
+            let h = store
+                .create_session(None, Some("openai"), Some("gpt-5"))
+                .unwrap();
+            store
+                .append_event(
+                    bucket,
+                    &h.session_id,
+                    &SessionEvent::UserMessage {
+                        id: format!("u-{i}"),
+                        text: format!("Session question #{i}"),
+                        images: vec![],
+                        view_context: None,
+                        created_at: format!("2026-06-01T00:{:02}:00Z", i),
+                    },
+                )
+                .unwrap();
+            store
+                .append_event(
+                    bucket,
+                    &h.session_id,
+                    &SessionEvent::ToolResult {
+                        tool_call_id: format!("tc-{i}"),
+                        name: "run_cmd".to_owned(),
+                        output: large_output.clone(),
+                        blob: None,
+                        duration_ms: 10,
+                        is_error: false,
+                        created_at: format!("2026-06-01T00:{:02}:01Z", i),
+                    },
+                )
+                .unwrap();
+        }
+
+        LOAD_SESSION_READ_COUNT.with(|c| c.set(0));
+        let start = std::time::Instant::now();
+        let listed = store.list_sessions_in_bucket(bucket).unwrap();
+        let elapsed = start.elapsed();
+
+        assert_eq!(listed.len(), 50);
+        assert_eq!(LOAD_SESSION_READ_COUNT.with(|c| c.get()), 0);
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "expected warm 50-session listing to be fast, took {elapsed:?}"
         );
     }
 }

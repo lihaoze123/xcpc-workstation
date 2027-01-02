@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use xcpc_plugin::{
-    CredentialStore, HostContext, HttpClient, OjContext, OjPluginClient, OjSample,
-    PluginCapability, PluginManager, SandboxLimits, SystemKeyringStore, UreqHttpClient,
+    CredentialStore, HostContext, HttpClient, OjAccountSync, OjContest, OjContext, OjPluginClient,
+    OjSample, OjSubmissionsBatch, OjSummarySync, PluginCapability, PluginManager, SandboxLimits,
+    SystemKeyringStore, UreqHttpClient,
 };
 
 use crate::config::SyncConfig;
@@ -14,6 +15,7 @@ use crate::error::Result;
 use crate::now_rfc3339_utc;
 
 const CURSOR_KV_KEY: &str = "sync_cursor";
+const MAX_SYNC_CONCURRENCY: usize = 4;
 
 /// Options controlling a sync run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +93,27 @@ pub struct SyncEngine {
     data_dir: PathBuf,
     http_client: Arc<dyn HttpClient>,
     credentials: Arc<dyn CredentialStore>,
+}
+
+struct FetchedPlatformData {
+    handle_switched: bool,
+    supports_web_login: bool,
+    has_login_auth: bool,
+    account: Option<OjAccountSync>,
+    summary: Option<OjSummarySync>,
+    submissions_batch: Option<OjSubmissionsBatch>,
+    contests: Option<Vec<OjContest>>,
+}
+
+enum FetchedPlatform {
+    VerifyFailed { message: String },
+    Synced(Box<FetchedPlatformData>),
+}
+
+struct ContestFetchOutcome {
+    platform_id: String,
+    handle: String,
+    result: Result<Option<Vec<OjContest>>>,
 }
 
 impl SyncEngine {
@@ -186,8 +209,26 @@ impl SyncEngine {
         let synced_at = now_rfc3339_utc();
 
         let plugins = pm.list_plugins()?;
-        let mut reports = Vec::new();
 
+        // Snapshot existing cached handles once on the coordinator thread so handle switches
+        // can be detected before launching concurrent platform fetches.
+        let cached_accounts = db.list_accounts()?;
+        let cached_summaries = db.list_summaries().unwrap_or_default();
+
+        enum SyncJob {
+            ImmediateError(PlatformSyncReport),
+            ContestsOnly {
+                platform_id: String,
+            },
+            Account {
+                platform_id: String,
+                handle: String,
+                handle_switched: bool,
+                full: bool,
+            },
+        }
+
+        let mut jobs = Vec::new();
         for plugin in plugins {
             if !plugin.enabled
                 || !plugin
@@ -210,7 +251,7 @@ impl SyncEngine {
             let Some(handle) = config.handle_for(&platform_id).map(str::to_owned) else {
                 if options.platform.is_some() {
                     let msg = format!("no handle configured for platform '{platform_id}'");
-                    reports.push(PlatformSyncReport {
+                    jobs.push(SyncJob::ImmediateError(PlatformSyncReport {
                         platform: platform_id,
                         handle: String::new(),
                         ok: false,
@@ -223,50 +264,156 @@ impl SyncEngine {
                         rating_history_synced: 0,
                         contests_synced: 0,
                         error: Some(msg),
-                    });
+                    }));
                 } else {
                     // Upcoming contests do not require an account handle; aggregate them from
                     // every enabled `oj_source` plugin (best-effort, isolated).
-                    let _ = self.sync_platform_contests(&pm, &mut db, &platform_id, &synced_at);
+                    jobs.push(SyncJob::ContestsOnly { platform_id });
                 }
                 continue;
             };
 
-            let outcome = self.sync_platform(
-                &pm,
-                &mut db,
-                &platform_id,
-                &handle,
-                options.full,
-                &synced_at,
-            );
+            let cached_handle = cached_accounts
+                .iter()
+                .find(|a| a.platform.eq_ignore_ascii_case(&platform_id))
+                .map(|a| a.handle.as_str())
+                .or_else(|| {
+                    cached_summaries
+                        .iter()
+                        .find(|s| s.platform.eq_ignore_ascii_case(&platform_id))
+                        .map(|s| s.handle.as_str())
+                });
+            let handle_switched =
+                cached_handle.is_some_and(|prev| !prev.eq_ignore_ascii_case(&handle));
 
-            match outcome {
-                Ok(report) => {
-                    if report.ok {
-                        let _ = pm.clear_error(&platform_id);
-                    } else if let Some(ref msg) = report.error {
-                        let _ = pm.record_error(&platform_id, msg);
+            jobs.push(SyncJob::Account {
+                platform_id,
+                handle,
+                handle_switched,
+                full: options.full,
+            });
+        }
+
+        enum SyncFetchOutcome {
+            ImmediateError(PlatformSyncReport),
+            ContestsOnly {
+                platform_id: String,
+                contests: Result<Option<Vec<OjContest>>>,
+            },
+            Account {
+                platform_id: String,
+                handle: String,
+                outcome: Result<FetchedPlatform>,
+            },
+        }
+
+        let mut reports = Vec::new();
+        for chunk in jobs.chunks(MAX_SYNC_CONCURRENCY) {
+            let outcomes: Vec<SyncFetchOutcome> = std::thread::scope(|s| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|job| {
+                        let pm_ref = &pm;
+                        s.spawn(move || match job {
+                            SyncJob::ImmediateError(rep) => {
+                                SyncFetchOutcome::ImmediateError(rep.clone())
+                            }
+                            SyncJob::ContestsOnly { platform_id } => {
+                                let contests = self.fetch_platform_contests(pm_ref, platform_id);
+                                SyncFetchOutcome::ContestsOnly {
+                                    platform_id: platform_id.clone(),
+                                    contests,
+                                }
+                            }
+                            SyncJob::Account {
+                                platform_id,
+                                handle,
+                                handle_switched,
+                                full,
+                            } => {
+                                let outcome = self.fetch_platform(
+                                    pm_ref,
+                                    platform_id,
+                                    handle,
+                                    *handle_switched,
+                                    *full,
+                                );
+                                SyncFetchOutcome::Account {
+                                    platform_id: platform_id.clone(),
+                                    handle: handle.clone(),
+                                    outcome,
+                                }
+                            }
+                        })
+                    })
+                    .collect();
+
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join()
+                            .unwrap_or_else(|_| panic!("platform sync worker panicked"))
+                    })
+                    .collect()
+            });
+
+            // Apply all SyncDb, KvStore, and PluginManager mutations sequentially on the
+            // coordinator thread in original plugin order.
+            for item in outcomes {
+                match item {
+                    SyncFetchOutcome::ImmediateError(rep) => reports.push(rep),
+                    SyncFetchOutcome::ContestsOnly {
+                        platform_id,
+                        contests,
+                    } => {
+                        if let Ok(Some(contests)) = contests {
+                            let _ = db.upsert_contests(&platform_id, &contests, &synced_at);
+                        }
                     }
-                    reports.push(report);
-                }
-                Err(err) => {
-                    let msg = err.to_string();
-                    let _ = pm.record_error(&platform_id, &msg);
-                    reports.push(PlatformSyncReport {
-                        platform: platform_id,
+                    SyncFetchOutcome::Account {
+                        platform_id,
                         handle,
-                        ok: false,
-                        status: "error".to_owned(),
-                        needs_login: false,
-                        reason: None,
-                        account_synced: false,
-                        summary_synced: false,
-                        submissions_synced: 0,
-                        rating_history_synced: 0,
-                        contests_synced: 0,
-                        error: Some(msg),
-                    });
+                        outcome,
+                    } => {
+                        let applied = outcome.and_then(|fetched| {
+                            self.apply_fetched_platform(
+                                &pm,
+                                &mut db,
+                                &platform_id,
+                                &handle,
+                                fetched,
+                                &synced_at,
+                            )
+                        });
+                        match applied {
+                            Ok(report) => {
+                                if report.ok {
+                                    let _ = pm.clear_error(&platform_id);
+                                } else if let Some(ref msg) = report.error {
+                                    let _ = pm.record_error(&platform_id, msg);
+                                }
+                                reports.push(report);
+                            }
+                            Err(err) => {
+                                let msg = err.to_string();
+                                let _ = pm.record_error(&platform_id, &msg);
+                                reports.push(PlatformSyncReport {
+                                    platform: platform_id,
+                                    handle,
+                                    ok: false,
+                                    status: "error".to_owned(),
+                                    needs_login: false,
+                                    reason: None,
+                                    account_synced: false,
+                                    summary_synced: false,
+                                    submissions_synced: 0,
+                                    rating_history_synced: 0,
+                                    contests_synced: 0,
+                                    error: Some(msg),
+                                });
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -291,7 +438,7 @@ impl SyncEngine {
         let synced_at = now_rfc3339_utc();
 
         let plugins = pm.list_plugins()?;
-        let mut reports = Vec::new();
+        let mut jobs: Vec<(String, String)> = Vec::new();
 
         for plugin in plugins {
             if !plugin.enabled
@@ -312,39 +459,76 @@ impl SyncEngine {
                 continue;
             }
             let handle = config.handle_for(&platform_id).unwrap_or("").to_string();
+            jobs.push((platform_id, handle));
+        }
 
-            match self.sync_platform_contests(&pm, &mut db, &platform_id, &synced_at) {
-                Ok(contests_synced) => {
-                    reports.push(PlatformSyncReport {
-                        platform: platform_id,
-                        handle,
-                        ok: true,
-                        status: "ok".to_owned(),
-                        needs_login: false,
-                        reason: None,
-                        account_synced: false,
-                        summary_synced: false,
-                        submissions_synced: 0,
-                        rating_history_synced: 0,
-                        contests_synced,
-                        error: None,
-                    });
-                }
-                Err(err) => {
-                    reports.push(PlatformSyncReport {
-                        platform: platform_id,
-                        handle,
-                        ok: false,
-                        status: "error".to_owned(),
-                        needs_login: false,
-                        reason: None,
-                        account_synced: false,
-                        summary_synced: false,
-                        submissions_synced: 0,
-                        rating_history_synced: 0,
-                        contests_synced: 0,
-                        error: Some(err.to_string()),
-                    });
+        let mut reports = Vec::with_capacity(jobs.len());
+        for chunk in jobs.chunks(MAX_SYNC_CONCURRENCY) {
+            let outcomes: Vec<ContestFetchOutcome> = std::thread::scope(|s| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|(platform_id, handle)| {
+                        let pm_ref = &pm;
+                        s.spawn(move || ContestFetchOutcome {
+                            platform_id: platform_id.clone(),
+                            handle: handle.clone(),
+                            result: self.fetch_platform_contests(pm_ref, platform_id),
+                        })
+                    })
+                    .collect();
+
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join()
+                            .unwrap_or_else(|_| panic!("contest sync worker panicked"))
+                    })
+                    .collect()
+            });
+
+            for ContestFetchOutcome {
+                platform_id,
+                handle,
+                result,
+            } in outcomes
+            {
+                let applied = result.and_then(|maybe_contests| match maybe_contests {
+                    Some(contests) => db.upsert_contests(&platform_id, &contests, &synced_at),
+                    None => Ok(0),
+                });
+                match applied {
+                    Ok(contests_synced) => {
+                        reports.push(PlatformSyncReport {
+                            platform: platform_id,
+                            handle,
+                            ok: true,
+                            status: "ok".to_owned(),
+                            needs_login: false,
+                            reason: None,
+                            account_synced: false,
+                            summary_synced: false,
+                            submissions_synced: 0,
+                            rating_history_synced: 0,
+                            contests_synced,
+                            error: None,
+                        });
+                    }
+                    Err(err) => {
+                        reports.push(PlatformSyncReport {
+                            platform: platform_id,
+                            handle,
+                            ok: false,
+                            status: "error".to_owned(),
+                            needs_login: false,
+                            reason: None,
+                            account_synced: false,
+                            summary_synced: false,
+                            submissions_synced: 0,
+                            rating_history_synced: 0,
+                            contests_synced: 0,
+                            error: Some(err.to_string()),
+                        });
+                    }
                 }
             }
         }
@@ -352,13 +536,11 @@ impl SyncEngine {
         Ok(reports)
     }
 
-    fn sync_platform_contests(
+    fn fetch_platform_contests(
         &self,
         pm: &PluginManager,
-        db: &mut SyncDb,
         platform_id: &str,
-        synced_at: &str,
-    ) -> Result<usize> {
+    ) -> Result<Option<Vec<OjContest>>> {
         let loaded = pm.load_plugin(platform_id)?;
         let kv = Arc::new(pm.kv_store(platform_id)?);
         let host_ctx = HostContext {
@@ -372,24 +554,22 @@ impl SyncEngine {
         };
         let client = OjPluginClient::new(&loaded.entry_source, &host_ctx);
         if !client.supports("fetchContests")? {
-            return Ok(0);
+            return Ok(None);
         }
         let oj_ctx = OjContext {
             handle: String::new(),
         };
-        let contests = client.fetch_contests(&oj_ctx)?;
-        db.upsert_contests(platform_id, &contests, synced_at)
+        Ok(Some(client.fetch_contests(&oj_ctx)?))
     }
 
-    fn sync_platform(
+    fn fetch_platform(
         &self,
         pm: &PluginManager,
-        db: &mut SyncDb,
         platform_id: &str,
         handle: &str,
+        handle_switched: bool,
         full: bool,
-        synced_at: &str,
-    ) -> Result<PlatformSyncReport> {
+    ) -> Result<FetchedPlatform> {
         let loaded = pm.load_plugin(platform_id)?;
         let kv = Arc::new(pm.kv_store(platform_id)?);
         let default_limits = SandboxLimits::default();
@@ -417,43 +597,8 @@ impl SyncEngine {
                     .message
                     .filter(|m| !m.trim().is_empty())
                     .unwrap_or_else(|| format!("account verification failed for '{handle}'"));
-                return Ok(PlatformSyncReport {
-                    platform: platform_id.to_string(),
-                    handle: handle.to_string(),
-                    ok: false,
-                    status: "error".to_owned(),
-                    needs_login: false,
-                    reason: None,
-                    account_synced: false,
-                    summary_synced: false,
-                    submissions_synced: 0,
-                    rating_history_synced: 0,
-                    contests_synced: 0,
-                    error: Some(msg),
-                });
+                return Ok(FetchedPlatform::VerifyFailed { message: msg });
             }
-        }
-
-        // If `sync_config.json` was edited outside `SyncEngine::set_handle`, detect a handle
-        // switch against cached account/summary rows and purge stale user data & cursor.
-        let cached_handle = db
-            .list_accounts()?
-            .into_iter()
-            .find(|a| a.platform.eq_ignore_ascii_case(platform_id))
-            .map(|a| a.handle)
-            .or_else(|| {
-                db.list_summaries().ok().and_then(|list| {
-                    list.into_iter()
-                        .find(|s| s.platform.eq_ignore_ascii_case(platform_id))
-                        .map(|s| s.handle)
-                })
-            });
-        let handle_switched = cached_handle
-            .as_deref()
-            .is_some_and(|prev| !prev.eq_ignore_ascii_case(handle));
-        if handle_switched {
-            db.purge_platform_user_data(platform_id)?;
-            let _ = kv.delete(CURSOR_KV_KEY);
         }
 
         let cursor = if full || handle_switched {
@@ -463,14 +608,6 @@ impl SyncEngine {
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .filter(|s| !s.is_empty())
         };
-
-        let mut account_synced = false;
-        let mut rating_history_synced = 0;
-        let mut summary_synced = false;
-        let mut submissions_synced = 0;
-        let mut contests_synced = 0;
-        let mut needs_login = false;
-        let mut reason: Option<String> = None;
 
         let supports_web_login = loaded
             .info
@@ -487,20 +624,104 @@ impl SyncEngine {
                 .flatten()
                 .is_some_and(|c| !c.trim().is_empty());
 
-        if client.supports("syncAccount")? {
-            let account = client.sync_account(&oj_ctx)?;
+        let account = if client.supports("syncAccount")? {
+            Some(client.sync_account(&oj_ctx)?)
+        } else {
+            None
+        };
+
+        let summary = if client.supports("syncSummary")? {
+            Some(client.sync_summary(&oj_ctx)?)
+        } else {
+            None
+        };
+
+        let submissions_batch = if client.supports("syncSubmissions")? {
+            Some(client.sync_submissions(&oj_ctx, cursor.as_deref())?)
+        } else {
+            None
+        };
+
+        let contests = if client.supports("fetchContests")? {
+            Some(client.fetch_contests(&oj_ctx)?)
+        } else {
+            None
+        };
+
+        Ok(FetchedPlatform::Synced(Box::new(FetchedPlatformData {
+            handle_switched,
+            supports_web_login,
+            has_login_auth,
+            account,
+            summary,
+            submissions_batch,
+            contests,
+        })))
+    }
+
+    fn apply_fetched_platform(
+        &self,
+        pm: &PluginManager,
+        db: &mut SyncDb,
+        platform_id: &str,
+        handle: &str,
+        fetched: FetchedPlatform,
+        synced_at: &str,
+    ) -> Result<PlatformSyncReport> {
+        let FetchedPlatform::Synced(data) = fetched else {
+            let FetchedPlatform::VerifyFailed { message } = fetched else {
+                unreachable!()
+            };
+            return Ok(PlatformSyncReport {
+                platform: platform_id.to_string(),
+                handle: handle.to_string(),
+                ok: false,
+                status: "error".to_owned(),
+                needs_login: false,
+                reason: None,
+                account_synced: false,
+                summary_synced: false,
+                submissions_synced: 0,
+                rating_history_synced: 0,
+                contests_synced: 0,
+                error: Some(message),
+            });
+        };
+        let FetchedPlatformData {
+            handle_switched,
+            supports_web_login,
+            has_login_auth,
+            account,
+            summary,
+            submissions_batch,
+            contests,
+        } = *data;
+
+        let kv = pm.kv_store(platform_id)?;
+        if handle_switched {
+            db.purge_platform_user_data(platform_id)?;
+            let _ = kv.delete(CURSOR_KV_KEY);
+        }
+
+        let mut account_synced = false;
+        let mut rating_history_synced = 0;
+        let mut summary_synced = false;
+        let mut submissions_synced = 0;
+        let mut contests_synced = 0;
+        let mut needs_login = false;
+        let mut reason: Option<String> = None;
+
+        if let Some(account) = account {
             rating_history_synced = db.upsert_account(platform_id, &account, synced_at)?;
             account_synced = true;
         }
 
-        if client.supports("syncSummary")? {
-            let summary = client.sync_summary(&oj_ctx)?;
+        if let Some(summary) = summary {
             db.upsert_summary(platform_id, &summary, synced_at)?;
             summary_synced = true;
         }
 
-        if client.supports("syncSubmissions")? {
-            let batch = client.sync_submissions(&oj_ctx, cursor.as_deref())?;
+        if let Some(batch) = submissions_batch {
             submissions_synced =
                 db.upsert_submissions(platform_id, &batch.submissions, synced_at)?;
             if let Some(next_cursor) = batch.next_cursor.filter(|c| !c.trim().is_empty()) {
@@ -517,8 +738,7 @@ impl SyncEngine {
             }
         }
 
-        if client.supports("fetchContests")? {
-            let contests = client.fetch_contests(&oj_ctx)?;
+        if let Some(contests) = contests {
             contests_synced = db.upsert_contests(platform_id, &contests, synced_at)?;
         }
 
