@@ -8,6 +8,7 @@ import { openProblemInPractice, resolveOpenInPracticeTarget } from "./training/o
 import {
   attachVpSession,
   clearRunningVp,
+  clearRunningVpIfMatch,
   hasRunningVp,
   markVpFinished,
   runningVpElapsed,
@@ -17,7 +18,7 @@ import {
 } from "./training/vpSessionStore";
 import { spaceName, windowTitle } from "./logic";
 import { goSpace, setSpaceHidden, space } from "./store/navigation";
-import { info } from "./store/workspace";
+import { adoptNewWorkspace, info } from "./store/workspace";
 import {
   applyOptimisticDomainSkillStatus,
   applyOptimisticSkillStatus,
@@ -1920,5 +1921,106 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     await syncApp.waitFor("id:training-kpi-total");
     await new Promise((r) => setTimeout(r, 40));
     expect(syncApp.texts()).toContain("bridgeCalls:sync:all:null");
+  });
+
+  test("vpSessionStore: clearRunningVpIfMatch and workspace switch stop running VP cleanly", () => {
+    clearRunningVp();
+    const prevInfo = info();
+    try {
+      attachVpSession(
+        {
+          id: "vp-match-1",
+          contestId: "icpc-2026",
+          contestTitle: "ICPC 2026",
+          teamName: "Team",
+          startedAt: 1700000000,
+          endedAt: null,
+          elapsedSeconds: 300,
+          applyFreeze: true,
+          ruleSet: "icpc",
+          solvedCount: 0,
+          penaltyMinutes: 0,
+        },
+        18000,
+      );
+      expect(hasRunningVp()).toBe(true);
+
+      // Mismatched session id must not clear the running VP.
+      clearRunningVpIfMatch("vp-other");
+      expect(hasRunningVp()).toBe(true);
+
+      // Matching session id clears it immediately.
+      clearRunningVpIfMatch("vp-match-1");
+      expect(hasRunningVp()).toBe(false);
+
+      // Re-attach and verify workspace switch clears running VP via onWorkspaceReset.
+      attachVpSession(
+        {
+          id: "vp-match-2",
+          contestId: "icpc-2026",
+          contestTitle: "ICPC 2026",
+          teamName: "Team",
+          startedAt: 1700000000,
+          endedAt: null,
+          elapsedSeconds: 600,
+          applyFreeze: true,
+          ruleSet: "icpc",
+          solvedCount: 0,
+          penaltyMinutes: 0,
+        },
+        18000,
+      );
+      expect(hasRunningVp()).toBe(true);
+      const nextRoot = prevInfo.root === "/tmp/vp-ws-a" ? "/tmp/vp-ws-b" : "/tmp/vp-ws-a";
+      adoptNewWorkspace({ ...prevInfo, root: nextRoot, error: undefined });
+      expect(hasRunningVp()).toBe(false);
+    } finally {
+      clearRunningVp();
+      info.set(prevInfo);
+    }
+  });
+
+  test("PracticeTab shows exact session-scoped remaining time, confirms early finish, and gates Enter/Escape when inactive", async () => {
+    const app = await open("./training/vpClockAndShortcutsHarness.tsx", {
+      width: 1120,
+      height: 760,
+      platform: "linux",
+    });
+
+    await app.waitFor("id:practice-sidebar-contest-board:contest-b");
+    // Select secondary (unattached) active VP contest: duration 7200s, elapsed 3600s -> 1:00:00 remaining (not 5:00:00 or Alpha's 4:50:00).
+    await app.press("id:practice-sidebar-contest-board:contest-b");
+    await app.waitFor("id:practice-vp-detail-finish");
+    expect(app.texts().some((line) => line.includes("01:00:00"))).toBe(true);
+    expect(app.texts().some((line) => line.includes("05:00:00"))).toBe(false);
+    expect(app.texts().some((line) => line.includes("04:50:00"))).toBe(false);
+
+    // Clicking Finish VP opens confirmation modal with remaining time; Cancel leaves session active.
+    await app.press("id:practice-vp-detail-finish");
+    await app.waitFor("id:vp-finish-confirm-modal");
+    expect(app.texts().some((line) => line.includes("01:00:00"))).toBe(true);
+    await app.press("取消");
+    await app.waitUntil(() => !app.shows("id:vp-finish-confirm-modal"));
+    expect(app.texts()).toContain("finished:");
+
+    // Confirming finishes the exact secondary VP session.
+    await app.press("id:practice-vp-detail-finish");
+    await app.waitFor("id:vp-finish-confirm-modal");
+    await app.press("id:vp-finish-confirm-btn");
+    await app.waitUntil(() => app.texts().includes("finished:vp-secondary"));
+
+    // Select a problem row and verify Enter opens bench only while PracticeTab is active.
+    await app.press("id:practice-row-board:contest-b:A");
+    await app.press("id:harness-toggle-active");
+    await app.waitUntil(() => app.texts().includes("active:0"));
+    await app.keyboard.press("Enter");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(app.texts()).toContain("bench:0");
+
+    // Re-activating PracticeTab restores Enter shortcut.
+    await app.press("id:harness-toggle-active");
+    await app.waitUntil(() => app.texts().includes("active:1"));
+    await app.keyboard.press("Enter");
+    await app.waitUntil(() => app.texts().includes("bench:1"));
   });
 });

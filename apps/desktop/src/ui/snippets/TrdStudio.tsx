@@ -287,17 +287,22 @@ export function TrdStudio(props: { active: boolean }) {
 
   keymap.bind(
     {
-      escape: () =>
-        props.active &&
-        !finalizeOpen() &&
-        !reopenOpen() &&
-        !deleteChapterTarget() &&
-        closeTrdStudio(),
       "mod+shift+i": () => props.active && propsOpen.set(!propsOpen()),
       "mod+shift+e": () => props.active && void exportPdf(),
     },
     { when: "always" },
   );
+
+  function handleEscape() {
+    if (finalizeOpen() || reopenOpen() || deleteChapterTarget()) return;
+    if (canvasCtrl?.closeHud()) return;
+    if (propsOpen()) {
+      propsOpen.set(false);
+      return;
+    }
+    closeTrdStudio();
+  }
+  keymap.bind("escape", () => props.active && handleEscape(), { when: "notEditing" });
 
   const previewRequest = computed<PreviewRequest>(() => ({
     target: "trd",

@@ -31,7 +31,8 @@ import { EmptyState, FilterEmpty, PageLoading, SectionEmpty, Toolbar, WithSideba
 import { TriCheckbox } from "../library/cells";
 import { headerCheckboxState, sectionDifficulty, type CheckboxTriState } from "../logic";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { ConfirmDeleteModal } from "../Modal";
+import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
+import { formatClockHms, vpRemainingSeconds } from "../info/infoLogic";
 import { noteCount } from "../notes/notesBridge";
 import { companionStatus, loadPracticeSettings, practiceSettings, savePracticeConfig } from "../practice/companionStore";
 import { notesEnabled, openNotes } from "../notes/notesStore";
@@ -585,6 +586,7 @@ export function dedupeAndNormalizePracticeEntries(entries: readonly PracticeEntr
 }
 
 export function PracticeTab(props: {
+  active?: boolean;
   data: AsyncData<PracticeView>;
   onRetry?: () => void;
   /** S1: Problem sheets merged into Practice left sidebar. */
@@ -831,12 +833,18 @@ export function PracticeTab(props: {
     const g = practiceData()?.vpGroups.find((x) => x.contestId === targetContestId);
     if (!g) return null;
     const isRunning = Boolean(g.active || (curRun && curRun.contestId === g.contestId && curRun.endedAt == null));
+    const sessionId = isRunning && curRun?.contestId === g.contestId ? curRun.id : g.session.id;
+    const remainingSec = isRunning
+      ? curRun?.id === sessionId
+        ? runningVpRemaining()
+        : vpRemainingSeconds(g.session.elapsedSeconds, g.durationSeconds)
+      : 0;
     return {
-      sessionId: (isRunning && curRun?.contestId === g.contestId ? curRun.id : g.session.id),
+      sessionId,
       contestId: g.contestId,
       title: g.shortTitle || g.title,
       active: isRunning,
-      remainingSec: isRunning ? runningVpRemaining() : 0,
+      remainingSec,
     };
   });
   /** In a round's section only its letters; under 来源 no platform; elsewhere the full code. */
@@ -907,6 +915,9 @@ export function PracticeTab(props: {
   };
   const pendingDeleteGroup = signal<string | null>(null);
   const pendingRemoveKeys = signal<string[] | null>(null);
+  const pendingFinishVp = signal<string | null>(null);
+  /** The name prompt: `""` new, a name to rename, `undefined` closed; `pendingMove` joins a new group. */
+  const nameTarget = signal<string | undefined>(undefined);
   let suppressConfirmEscape = false;
   let suppressConfirmEscapeTimer: ReturnType<typeof setTimeout> | undefined;
   const markConfirmDismissed = () => {
@@ -924,18 +935,59 @@ export function PracticeTab(props: {
     markConfirmDismissed();
     pendingRemoveKeys.set(null);
   };
-  cleanup(() => clearTimeout(suppressConfirmEscapeTimer));
-  keymap.bind({
-    escape: () => {
-      if (pendingDeleteGroup() || pendingRemoveKeys() || suppressConfirmEscape) return;
-      if (selected().size > 0) clearSelection();
-    },
-    enter: () => {
-      if (pendingDeleteGroup() || pendingRemoveKeys()) return;
-      const e = activeEntry();
-      if (e && props.onOpenBench) props.onOpenBench(request(e));
-    },
+  const dismissFinishVpModal = () => {
+    markConfirmDismissed();
+    pendingFinishVp.set(null);
+  };
+  const resolveVpRemainingSec = (sessionId: string): number => {
+    const curRun = runningVpSession();
+    if (curRun && curRun.id === sessionId && curRun.endedAt == null) {
+      return runningVpRemaining();
+    }
+    const g = practiceData()?.vpGroups.find((x) => x.session.id === sessionId);
+    if (!g || !g.active) return 0;
+    return vpRemainingSeconds(g.session.elapsedSeconds, g.durationSeconds);
+  };
+  const pendingFinishRemainingSec = computed(() => {
+    const sid = pendingFinishVp();
+    return sid ? resolveVpRemainingSec(sid) : 0;
   });
+  const requestFinishVp = (sessionId: string) => {
+    if (!props.onFinishVp) return;
+    if (resolveVpRemainingSec(sessionId) > 0) {
+      pendingFinishVp.set(sessionId);
+    } else {
+      props.onFinishVp(sessionId);
+    }
+  };
+  const isActive = () => props.active !== false;
+  const hasLocalModal = () =>
+    Boolean(
+      pendingDeleteGroup() ||
+        pendingRemoveKeys() ||
+        pendingFinishVp() ||
+        bindTarget() ||
+        nameTarget() !== undefined,
+    );
+  cleanup(() => clearTimeout(suppressConfirmEscapeTimer));
+  keymap.bind(
+    {
+      escape: () => {
+        if (!isActive() || hasLocalModal() || suppressConfirmEscape) return;
+        if (tightDrawerOpen()) {
+          tightDrawerOpen.set(false);
+          return;
+        }
+        if (selected().size > 0) clearSelection();
+      },
+      enter: () => {
+        if (!isActive() || hasLocalModal()) return;
+        const e = activeEntry();
+        if (e && props.onOpenBench) props.onOpenBench(request(e));
+      },
+    },
+    { when: "notEditing" },
+  );
 
   const toggleCollapse = (key: string) => {
     const next = new Set(collapsed());
@@ -945,8 +997,6 @@ export function PracticeTab(props: {
   };
 
   // ── Groups ─────────────────────────────────────────────────────────────────
-  /** The name prompt: `""` new, a name to rename, `undefined` closed; `pendingMove` joins a new group. */
-  const nameTarget = signal<string | undefined>(undefined);
   let pendingMove: string[] = [];
   const editGroups = (req: PracticeGroupsEditJs): string | undefined => {
     const res = (props.editGroups ?? ((r: PracticeGroupsEditJs) => preview.trainingPracticeGroupsEdit(r)))(req);
@@ -1279,7 +1329,7 @@ export function PracticeTab(props: {
                       minWidth={170}
                       onSelect={(id) => {
                         if (id === "view" && c().sessionId) props.onOpenVp(c().sessionId!);
-                        else if (id === "finish-vp" && c().sessionId) props.onFinishVp?.(c().sessionId!);
+                        else if (id === "finish-vp" && c().sessionId) requestFinishVp(c().sessionId!);
                         else if (id === "bind" && c().contestId) {
                           bindTarget.set({ kind: "contest", contestId: c().contestId!, label: "", current: c().bindingUrl ?? "" });
                         } else if (id === "remove-unsolved") {
@@ -1784,7 +1834,7 @@ export function PracticeTab(props: {
                 bindTarget.set({ kind: "contest", contestId, label: "", current: currentUrl })
               }
               onOpenVp={props.onOpenVp}
-              onFinishVp={props.onFinishVp}
+              onFinishVp={props.onFinishVp ? requestFinishVp : undefined}
               onOpenLibrary={props.onOpenLibrary}
             />
           </View>
@@ -1793,6 +1843,28 @@ export function PracticeTab(props: {
       </If>
       </If>
 
+      <Modal open={Boolean(pendingFinishVp())} onClose={dismissFinishVpModal} width={400} testID="vp-finish-confirm-modal">
+        <View style={{ padding: SPACE[20], gap: SPACE[16] }}>
+          <DialogHeader
+            icon="flag"
+            title={t("info.vp.finishEarlyTitle")}
+            description={t("info.vp.finishEarlyDesc", { remaining: formatClockHms(pendingFinishRemainingSec()) })}
+          />
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: SPACE[8] }}>
+            <Btn variant="outline" label={t("common.cancel")} onPress={dismissFinishVpModal} />
+            <Btn
+              testID="vp-finish-confirm-btn"
+              variant="primary"
+              label={t("info.vp.finish")}
+              onPress={() => {
+                const sid = pendingFinishVp();
+                dismissFinishVpModal();
+                if (sid) props.onFinishVp?.(sid);
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
       <BindUrlModal
         target={bindTarget()}
         onClose={() => bindTarget.set(null)}

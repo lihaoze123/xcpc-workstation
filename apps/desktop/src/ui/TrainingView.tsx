@@ -97,6 +97,7 @@ import {
 } from "./training/types";
 import {
   attachVpSession,
+  clearRunningVp,
   hasRunningVp,
   markVpFinished,
   runningVpElapsed,
@@ -612,7 +613,13 @@ export function TrainingView(props: TrainingViewProps) {
 
   const handleFinishVp = async (sessionId: string) => {
     try {
-      const elapsedSec = runningVpSession()?.id === sessionId ? runningVpElapsed() : 0;
+      const group = practice().data?.vpGroups.find((g) => g.session.id === sessionId);
+      const elapsedSec =
+        runningVpSession()?.id === sessionId
+          ? runningVpElapsed()
+          : group
+            ? group.session.elapsedSeconds
+            : null;
       const res = await preview.infoFinishVpAsync(sessionId, elapsedSec);
       if (!res.ok) {
         showErrorToast(res, { context: t("training.practice.vp.finish") });
@@ -653,9 +660,18 @@ export function TrainingView(props: TrainingViewProps) {
 
   const applyPracticeData = (next: PracticeView) => {
     practice.set({ status: "ready", data: next });
-    const activeVp = next.vpGroups.find((g) => g.active);
-    if (activeVp) {
-      attachVpSession(activeVp.session, activeVp.durationSeconds);
+    const curRun = runningVpSession();
+    const matchingActive = curRun
+      ? next.vpGroups.find((g) => g.active && g.session.id === curRun.id)
+      : undefined;
+    if (matchingActive) {
+      attachVpSession(matchingActive.session, matchingActive.durationSeconds);
+    } else {
+      if (curRun) clearRunningVp();
+      const activeVp = next.vpGroups.find((g) => g.active);
+      if (activeVp) {
+        attachVpSession(activeVp.session, activeVp.durationSeconds);
+      }
     }
   };
 
@@ -1190,6 +1206,7 @@ export function TrainingView(props: TrainingViewProps) {
 
         <If when={tab() === "practice"}>
           <PracticeTab
+            active={props.active && tab() === "practice" && !vpOpen()}
             data={practice()}
             onRetry={retryPractice}
             sheets={progression()?.sheets ?? []}

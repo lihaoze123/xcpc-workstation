@@ -296,12 +296,21 @@ export function SnippetStudio(props: { active: boolean }) {
 
   keymap.bind(
     {
-      escape: () => props.active && handleBack(),
       "mod+s": () => props.active && flushSave(),
       "mod+shift+i": () => props.active && infoOpen.set(!infoOpen()),
     },
     { when: "always" },
   );
+
+  function handleEscape() {
+    if (canvasCtrl?.closeHud()) return;
+    if (infoOpen()) {
+      infoOpen.set(false);
+      return;
+    }
+    handleBack();
+  }
+  keymap.bind("escape", () => props.active && handleEscape(), { when: "notEditing" });
 
   const hasCode = () => Boolean(payload()?.detail.code);
   const linkedWikiTarget = computed<{ docUid?: string; packId?: string; relPath?: string; anchor?: string } | null>(() => {
