@@ -359,10 +359,9 @@
   }
 }
 
-#let blank-page() = {
-  pagebreak(weak: true)
+#let blank-page(last: false) = {
   align(center + horizon, text(font: kai-font, size: 11pt, fill: luma(45%), word("blank")))
-  pagebreak(weak: true)
+  if not last { pagebreak() }
 }
 
 #let blank-page-if-even() = context if blank-state.get() and calc.even(counter(page).get().first()) {
@@ -390,8 +389,15 @@
     let show-linenos = sample-linenos-state.get()
     let bsize = body-size-state.get()
     let sfont = song-font-state.get()
+    let num-width = if show-linenos {
+      measure(text(font: sfont, size: 0.8em, str(lines.len()))).width
+    } else {
+      0pt
+    }
+    let gap = 4pt
+    let left-pad = if show-linenos { num-width + gap } else { 0pt }
     pad(
-      left: if show-linenos { 0.5em } else { 0pt },
+      left: left-pad,
       rect(
         width: 100%,
         stroke: 0.5pt + border-col,
@@ -404,7 +410,7 @@
                 columns: (0em, 1fr),
                 align: (right + horizon, left + horizon),
                 move(
-                  dx: -1.25em,
+                  dx: -(8pt + gap),
                   text(font: sfont, size: 0.8em, fill: luma(45%), str(idx + 1)),
                 ),
                 text(font: mono-font, size: bsize, raw(if ln == "" { " " } else { ln })),
@@ -461,8 +467,8 @@
   options: (:),
   body,
 ) = {
-  blank-page-if-even()
   pagebreak(weak: true)
+  blank-page-if-even()
   let prob-type = options.at("prob-type", default: none)
   let custom-source = options.at("source-file", default: "")
   let effective-slug = if type(custom-source) == str and custom-source.trim() != "" {
@@ -864,7 +870,16 @@
     }
   }
 
+  // Where the text may go, for the engine's overflow check (A4: 210mm x 297mm).
+  [#metadata((left: eff-margin, top: eff-margin, width: 210mm - 2 * eff-margin, height: 297mm - 2 * eff-margin)) <xcpc-text-area>]
   body
+  if blank-pages {
+    [#metadata(none) <xcpc-end>]
+    context if calc.odd(counter(page).at(query(<xcpc-end>).last().location()).first()) {
+      pagebreak()
+      blank-page(last: true)
+    }
+  }
 }
 
 // ---- Single-entry render contract -----------------------------------------------------

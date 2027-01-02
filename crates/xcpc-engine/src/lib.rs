@@ -267,10 +267,12 @@ const CJK_ROLES: &[(&str, &[&str])] = &[
             "FZShuSong-Z01",
             "Source Han Serif SC",
             "Noto Serif CJK SC",
+            "Noto Serif SC",
             "SimSun",
             "NSimSun",
             "Songti SC",
             "STSong",
+            "Microsoft YaHei",
         ],
     ),
     (
@@ -279,6 +281,7 @@ const CJK_ROLES: &[(&str, &[&str])] = &[
             "FZHei-B01",
             "Source Han Sans SC",
             "Noto Sans CJK SC",
+            "Noto Sans SC",
             "SimHei",
             "Microsoft YaHei",
             "PingFang SC",
@@ -298,9 +301,11 @@ const CJK_ROLES: &[(&str, &[&str])] = &[
             "Kaiti SC",
             "Source Han Serif SC",
             "Noto Serif CJK SC",
+            "Noto Serif SC",
             "SimSun",
             "Songti SC",
             "STSong",
+            "Microsoft YaHei",
         ],
     ),
     (
@@ -311,9 +316,11 @@ const CJK_ROLES: &[(&str, &[&str])] = &[
             "STFangsong",
             "Source Han Serif SC",
             "Noto Serif CJK SC",
+            "Noto Serif SC",
             "SimSun",
             "Songti SC",
             "STSong",
+            "Microsoft YaHei",
         ],
     ),
 ];
@@ -504,37 +511,23 @@ fn load_windows_cjk_fonts(store: &mut FontStore) {
         }
         false
     };
-    const WINDOWS_ROLE_FILES: &[(&[&str], &[&str])] = &[
+    // Check `cjk-kai` and `cjk-fangsong` before `cjk-song` so loading `simsun.ttc`
+    // does not short-circuit dedicated KaiTi/FangSong fonts on Chinese Windows hosts.
+    const WINDOWS_ROLE_FILES: &[(&str, &[&str])] = &[
+        ("cjk-kai", &["simkai.ttf", "STKAITI.TTF"]),
+        ("cjk-fangsong", &["simfang.ttf", "STFANGSO.TTF"]),
         (
-            &[
-                "FZShuSong-Z01",
-                "Source Han Serif SC",
-                "Noto Serif CJK SC",
-                "SimSun",
-            ],
-            &["simsun.ttc", "NotoSerifSC-VF.ttf"],
+            "cjk-song",
+            &["simsun.ttc", "NotoSerifSC-VF.ttf", "msyh.ttc"],
         ),
-        (
-            &[
-                "FZHei-B01",
-                "Source Han Sans SC",
-                "Noto Sans CJK SC",
-                "SimHei",
-                "Microsoft YaHei",
-            ],
-            &["simhei.ttf", "msyh.ttc", "NotoSansSC-VF.ttf"],
-        ),
-        (
-            &["FZKai-Z03", "KaiTi", "STKaiti"],
-            &["simkai.ttf", "STKAITI.TTF"],
-        ),
-        (
-            &["FZFangSong-Z02", "FangSong", "STFangsong"],
-            &["simfang.ttf", "STFANGSO.TTF"],
-        ),
+        ("cjk-hei", &["simhei.ttf", "msyh.ttc", "NotoSansSC-VF.ttf"]),
     ];
 
-    for &(families, filenames) in WINDOWS_ROLE_FILES {
+    for &(role, filenames) in WINDOWS_ROLE_FILES {
+        let families = CJK_ROLES
+            .iter()
+            .find_map(|&(r, candidates)| (r == role).then_some(candidates))
+            .unwrap_or(&[]);
         let already_have = families.iter().any(|name| {
             store
                 .book()
@@ -1340,14 +1333,10 @@ impl Engine {
     fn read_disk(&self, id: FileId) -> FileResult<Bytes> {
         let vpath = id.vpath().get_with_slash();
         if self.snapshot_scope.is_some() {
-            // Preserve built-in template aliases and generated fonts module without
-            // touching live workspace files under `/templates/`.
+            // Preserve built-in template aliases without touching live workspace files
+            // under `/templates/`.
             if let Some(builtin_text) = builtin_template_alias(vpath) {
                 return Ok(Bytes::from_string(builtin_text));
-            }
-            if vpath == "/templates/fonts.typ" {
-                self.fonts_used.store(true, Ordering::Relaxed);
-                return Ok(Bytes::from_string(self.fonts_source.text().to_owned()));
             }
         }
         if let Some(rest) = vpath.strip_prefix("/plugins/") {
@@ -1469,14 +1458,10 @@ impl Engine {
 
         // Allow plugin templates to import built-in helper aliases like `/templates/defaults.typ`
         // or `/templates/markdown.typ` when the workspace doesn't shadow them on disk.
-        if let Err(FileError::NotFound(_)) = &disk_res {
-            if let Some(builtin_text) = builtin_template_alias(vpath) {
-                return Ok(Bytes::from_string(builtin_text));
-            }
-            if vpath == "/templates/fonts.typ" {
-                self.fonts_used.store(true, Ordering::Relaxed);
-                return Ok(Bytes::from_string(self.fonts_source.text().to_owned()));
-            }
+        if let Err(FileError::NotFound(_)) = &disk_res
+            && let Some(builtin_text) = builtin_template_alias(vpath)
+        {
+            return Ok(Bytes::from_string(builtin_text));
         }
         disk_res
     }
@@ -1591,6 +1576,11 @@ fn not_found(id: FileId) -> FileError {
     FileError::NotFound(Path::new(id.vpath().get_with_slash()).to_path_buf())
 }
 
+fn is_fonts_alias(id: FileId) -> bool {
+    matches!(id.root(), VirtualRoot::Project)
+        && id.vpath().get_with_slash() == "/templates/fonts.typ"
+}
+
 fn template(id: FileId) -> Option<&'static str> {
     if !matches!(id.root(), VirtualRoot::Project) {
         return None;
@@ -1627,6 +1617,21 @@ impl World for Engine {
             self.fonts_used.store(true, Ordering::Relaxed);
             return Ok(self.fonts_source.clone());
         }
+        if is_fonts_alias(id) {
+            if self.snapshot_scope.is_none() {
+                match self.read_disk(id) {
+                    Ok(bytes) => {
+                        let text =
+                            std::str::from_utf8(&bytes).map_err(|_| FileError::InvalidUtf8)?;
+                        return Ok(Source::new(id, text.into()));
+                    }
+                    Err(FileError::NotFound(_)) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            self.fonts_used.store(true, Ordering::Relaxed);
+            return Ok(Source::new(id, self.fonts_source.text().into()));
+        }
         static TEMPLATE_SOURCES: OnceLock<Mutex<HashMap<FileId, Source>>> = OnceLock::new();
         if let Some(text) = template(id) {
             let cache = TEMPLATE_SOURCES.get_or_init(Default::default);
@@ -1652,6 +1657,17 @@ impl World for Engine {
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
         if id == self.fonts_source.id() {
+            self.fonts_used.store(true, Ordering::Relaxed);
+            return Ok(Bytes::from_string(self.fonts_source.text().to_owned()));
+        }
+        if is_fonts_alias(id) {
+            if self.snapshot_scope.is_none() {
+                match self.read_disk(id) {
+                    Ok(bytes) => return Ok(bytes),
+                    Err(FileError::NotFound(_)) => {}
+                    Err(err) => return Err(err),
+                }
+            }
             self.fonts_used.store(true, Ordering::Relaxed);
             return Ok(Bytes::from_string(self.fonts_source.text().to_owned()));
         }
@@ -1709,6 +1725,7 @@ pub(crate) fn current_datetime(offset: Option<TypstDuration>) -> Option<Datetime
 #[cfg(test)]
 mod tests {
     use super::*;
+    use typst::introspection::Introspector;
     use typst::text::{Coverage, FontFlags, FontInfo, FontVariant};
 
     fn fake_book(families: &[&str]) -> FontBook {
@@ -2670,5 +2687,315 @@ $ #pin(1) a + b #pin(2) $
         engine.set_snapshot_scope(None);
         let live_again = engine.file(project_id("/problems/a/helper.typ")).unwrap();
         assert!(std::str::from_utf8(&live_again).unwrap().contains("live"));
+    }
+
+    #[test]
+    fn resolve_cjk_fonts_matches_google_fonts_noto_sc_and_yahei_only() {
+        let noto_sc = fake_book(&["Noto Serif SC", "Noto Sans SC"]);
+        let (src, warn) = resolve_cjk_fonts(&noto_sc);
+        let warn = warn.expect("fallback warning expected for Noto SC");
+        assert!(warn.contains("using fallback:"));
+        assert!(
+            !warn.contains("no CJK font installed"),
+            "unexpected missing CJK role warning for Noto SC: {warn}"
+        );
+        assert!(src.contains(r#"#let cjk-song = "Noto Serif SC""#));
+        assert!(src.contains(r#"#let cjk-hei = "Noto Sans SC""#));
+        assert!(src.contains(r#"#let cjk-kai = "Noto Serif SC""#));
+        assert!(src.contains(r#"#let cjk-fangsong = "Noto Serif SC""#));
+
+        let yahei_only = fake_book(&["Microsoft YaHei"]);
+        let (src, warn) = resolve_cjk_fonts(&yahei_only);
+        let warn = warn.expect("fallback warning expected for Microsoft YaHei");
+        assert!(warn.contains("using fallback:"));
+        assert!(
+            !warn.contains("no CJK font installed"),
+            "unexpected missing CJK role warning for Microsoft YaHei: {warn}"
+        );
+        assert!(src.contains(r#"#let cjk-song = "Microsoft YaHei""#));
+        assert!(src.contains(r#"#let cjk-hei = "Microsoft YaHei""#));
+        assert!(src.contains(r#"#let cjk-kai = "Microsoft YaHei""#));
+        assert!(src.contains(r#"#let cjk-fangsong = "Microsoft YaHei""#));
+
+        // Existing preference order is preserved when higher-priority families exist.
+        let simsun_and_yahei = fake_book(&["SimSun", "Microsoft YaHei"]);
+        let (src, _) = resolve_cjk_fonts(&simsun_and_yahei);
+        assert!(src.contains(r#"#let cjk-song = "SimSun""#));
+        assert!(src.contains(r#"#let cjk-hei = "Microsoft YaHei""#));
+        assert!(src.contains(r#"#let cjk-kai = "SimSun""#));
+        assert!(src.contains(r#"#let cjk-fangsong = "SimSun""#));
+
+        let noto_cjk_and_sc = fake_book(&[
+            "Noto Serif CJK SC",
+            "Noto Serif SC",
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+        ]);
+        let (src, _) = resolve_cjk_fonts(&noto_cjk_and_sc);
+        assert!(src.contains(r#"#let cjk-song = "Noto Serif CJK SC""#));
+        assert!(src.contains(r#"#let cjk-hei = "Noto Sans CJK SC""#));
+    }
+
+    #[test]
+    fn templates_fonts_alias_tracks_live_font_updates_and_respects_disk_shadow() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("templates")).unwrap();
+
+        let mut engine = Engine::new(&FontOptions::from_env(), Some(root.to_path_buf()));
+        engine.fonts_source = Source::new(
+            project_id(FONTS_PATH),
+            "#let cjk-song = \"InitialFont\"\n".into(),
+        );
+        engine.font_fallback_warning = Some("fallback warning v1".into());
+        engine.set_main("#import \"/templates/fonts.typ\": cjk-song\n#cjk-song");
+
+        // 1. First compile uses virtual /templates/fonts.typ and emits fallback warning.
+        let first = engine.compile().unwrap();
+        assert!(
+            first
+                .warnings
+                .iter()
+                .any(|w| w.message == "fallback warning v1"),
+            "expected fallback warning on first compile: {:?}",
+            first.warnings
+        );
+        let alias_id = project_id("/templates/fonts.typ");
+        assert!(
+            engine
+                .source(alias_id)
+                .unwrap()
+                .text()
+                .contains("InitialFont")
+        );
+
+        // 2. Repeat compile without reset_files() still sets fonts_used and emits warning.
+        let second = engine.compile().unwrap();
+        assert!(
+            second
+                .warnings
+                .iter()
+                .any(|w| w.message == "fallback warning v1"),
+            "expected persistent fallback warning on repeat compile: {:?}",
+            second.warnings
+        );
+
+        // 3. Font-store update without reset_files() immediately updates /templates/fonts.typ.
+        engine.replace_base_fonts(Arc::new(FontStore::new()), false);
+        let expected_src = engine.fonts_source.text().to_owned();
+        assert_eq!(engine.source(alias_id).unwrap().text(), expected_src);
+        let file_bytes = engine.file(alias_id).unwrap();
+        assert_eq!(std::str::from_utf8(&file_bytes).unwrap(), expected_src);
+        let third = engine.compile().unwrap();
+        let expected_warn = engine.font_fallback_warning.clone().unwrap();
+        assert!(
+            third.warnings.iter().any(|w| w.message == expected_warn),
+            "expected updated fallback warning after replace_base_fonts: {:?}",
+            third.warnings
+        );
+
+        // 4. On-disk templates/fonts.typ shadows the virtual alias without reset_files().
+        std::fs::write(
+            root.join("templates/fonts.typ"),
+            "#let cjk-song = \"DiskOverrideFont\"\n",
+        )
+        .unwrap();
+        assert!(
+            engine
+                .source(alias_id)
+                .unwrap()
+                .text()
+                .contains("DiskOverrideFont")
+        );
+        let shadowed = engine.compile().unwrap();
+        assert!(
+            !shadowed.warnings.iter().any(|w| w.message == expected_warn),
+            "on-disk templates/fonts.typ shadow should not trigger virtual font fallback warning: {:?}",
+            shadowed.warnings
+        );
+
+        // 5. Under SnapshotScope, live workspace templates/fonts.typ is ignored in favor of virtual fonts_source.
+        std::fs::create_dir_all(root.join("snapshot")).unwrap();
+        engine.set_snapshot_scope(Some(SnapshotScope::new(root.join("snapshot"), Vec::new())));
+        assert_eq!(engine.source(alias_id).unwrap().text(), expected_src);
+    }
+
+    #[test]
+    fn cnoi_classic_blank_pages_starts_problems_on_odd_pages_and_pads_trailing_odd_page() {
+        let dir = seeded_presets_dir();
+        let mut engine = Engine::new(&FontOptions::from_env(), Some(dir.path().to_path_buf()));
+
+        // Problem A: 1 page (page 3, odd) -> blank page 4 -> Problem B starts on page 5 (odd).
+        // Problem B: 2 pages (pages 5-6, ends even) -> no blank page -> Problem C starts on page 7 (odd).
+        // Problem C: 1 page (page 7, odd) -> trailing blank page 8 (even).
+        engine.set_main(
+            r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/cnoi-classic.typ" as __xcpc_tpl
+#import "/templates/cnoi-classic.typ": *
+#__xcpc_tpl.render((
+  name: "CNOI 奇偶页测试",
+  language: "chinese",
+  book: "statements",
+  single: false,
+  options: (
+    "cover": "on",
+    "blank-pages": true,
+  ),
+  problems: (
+    (id: "a", label: "A", title: "第一题", body: [单页题目内容。]),
+    (id: "b", label: "B", title: "第二题", body: [第一页内容。#pagebreak() 第二页内容。]),
+    (id: "c", label: "C", title: "第三题", body: [末题单页内容。]),
+  ),
+))
+"#,
+        );
+        let compiled = engine.compile().unwrap();
+        let label = typst::foundations::Label::new(typst::utils::PicoStr::constant("xcpc-problem"))
+            .unwrap();
+        let problem_pages: Vec<usize> = compiled
+            .document
+            .introspector()
+            .query(&typst::foundations::Selector::Label(label))
+            .iter()
+            .map(|el| {
+                compiled
+                    .document
+                    .introspector()
+                    .page(el.location().unwrap())
+                    .unwrap()
+                    .get()
+            })
+            .collect();
+        assert_eq!(
+            problem_pages,
+            vec![3, 5, 7],
+            "expected every CNOI problem to start on an odd page: {problem_pages:?}"
+        );
+        assert_eq!(
+            compiled.page_count(),
+            8,
+            "expected trailing blank page when booklet ends on odd page"
+        );
+
+        // When final problem ends on an even page, no extra trailing blank page is appended.
+        engine.set_main(
+            r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/cnoi-classic.typ" as __xcpc_tpl
+#import "/templates/cnoi-classic.typ": *
+#__xcpc_tpl.render((
+  name: "CNOI 偶数尾页测试",
+  language: "chinese",
+  book: "statements",
+  single: false,
+  options: (
+    "cover": "on",
+    "blank-pages": true,
+  ),
+  problems: (
+    (id: "a", label: "A", title: "两页题", body: [第一页。#pagebreak() 第二页。]),
+  ),
+))
+"#,
+        );
+        let even_end = engine.compile().unwrap();
+        let even_pages: Vec<usize> = even_end
+            .document
+            .introspector()
+            .query(&typst::foundations::Selector::Label(label))
+            .iter()
+            .map(|el| {
+                even_end
+                    .document
+                    .introspector()
+                    .page(el.location().unwrap())
+                    .unwrap()
+                    .get()
+            })
+            .collect();
+        assert_eq!(even_pages, vec![3]);
+        assert_eq!(even_end.page_count(), 4);
+    }
+
+    #[test]
+    fn cnoi_classic_emits_text_area_detects_overflow_and_allows_sample_line_numbers() {
+        let dir = seeded_presets_dir();
+        let mut engine = Engine::new(&FontOptions::from_env(), Some(dir.path().to_path_buf()));
+
+        // Normal samples with sample-line-numbers: true (including 2-digit line count) produce zero overflow warnings.
+        engine.set_main(
+            r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/cnoi-classic.typ" as __xcpc_tpl
+#import "/templates/cnoi-classic.typ": *
+#__xcpc_tpl.render((
+  name: "CNOI 样例行号测试",
+  language: "chinese",
+  book: "statements",
+  single: true,
+  options: (
+    "sample-line-numbers": true,
+  ),
+  problems: ((
+    id: "a",
+    label: "A",
+    title: "正常样例",
+    body: [
+      给定若干行输入。
+      #samples((
+        "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n",
+        "78\n",
+      ),)
+    ],
+  ),),
+))
+"#,
+        );
+        let clean = engine.compile().unwrap();
+        let clean_overflows: Vec<_> = clean
+            .warnings
+            .iter()
+            .filter(|w| w.message.contains("past the"))
+            .collect();
+        assert!(
+            clean_overflows.is_empty(),
+            "unexpected overflow warnings on normal CNOI sample-line-numbers: {clean_overflows:?}"
+        );
+
+        // Content wider than 210mm - 2 * 2.4cm triggers an overflow warning.
+        engine.set_main(
+            r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/cnoi-classic.typ" as __xcpc_tpl
+#import "/templates/cnoi-classic.typ": *
+#__xcpc_tpl.render((
+  name: "CNOI 溢出测试",
+  language: "chinese",
+  book: "statements",
+  single: true,
+  options: (:),
+  problems: ((
+    id: "a",
+    label: "A",
+    title: "超宽内容",
+    body: [
+      #box(width: 190mm, height: 10pt, stroke: 0.5pt + black)
+    ],
+  ),),
+))
+"#,
+        );
+        let overflowing = engine.compile().unwrap();
+        let overs = overflow::check(&overflowing.document);
+        assert!(
+            !overs.is_empty() && overs.iter().any(|o| o.message.contains("right")),
+            "expected right-edge overflow detection in cnoi-classic, got: {:?}",
+            overs.iter().map(|o| &o.message).collect::<Vec<_>>()
+        );
+        assert!(
+            overflowing
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("past the right")),
+            "expected overflow warning in compile() diagnostics: {:?}",
+            overflowing.warnings
+        );
     }
 }
