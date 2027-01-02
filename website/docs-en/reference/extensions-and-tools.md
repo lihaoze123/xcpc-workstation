@@ -66,7 +66,7 @@ Once a tool extension (such as `graph-editor`) is installed, switch to the **Too
 - **Two Tool Forms**:
   - **Interactive Canvas / Panel Tools** (e.g. `graph-editor`): Visual interfaces for sketching graphs, inspecting trees, or debugging geometry test cases.
   - **Form-Based Utilities**: Enter parameters and run locally to produce structured text, tables, or Markdown with one-click copy.
-- **Zero Clutter**: If you do not use mini-tools, you can hide the **Tools** space under **Settings → Appearance** (Sidebar Navigation section).
+- **Zero Clutter**: If you do not use mini-tools, you can hide the **Tools** space under **Settings → Navigation**.
 
 ---
 

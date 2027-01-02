@@ -17,12 +17,12 @@ Press `Ctrl+/` (`⌘+/` on macOS) anywhere in the desktop app to open the search
 | Command Palette | `Ctrl+K` | Global. Supports English, Chinese, and Pinyin search ranked by frecency, `>` action filtering, and `oi:` / `cp:` / `note:` / `skill:` offline wiki prefixes. |
 | Toggle Built-in AI Assistant | `Ctrl+J` | Main window global (only active when the built-in AI assistant is enabled). |
 | Keyboard Shortcuts | `Ctrl+/` | Global. |
-| Go to the Nth sidebar space | `Ctrl+1` … `Ctrl+7` | Main navigation. Keys follow the visible sidebar order (full order: **Training**, **Notes**, **Info**, **Snippets**, **Authoring**, **Tools**, **Settings**). Reordering or hiding spaces (for example, **Authoring** is hidden by default in practice-only workspaces) under **Settings → Appearance** shifts the keys automatically. |
+| Go to the Nth sidebar space | `Ctrl+1` … `Ctrl+7` | Main navigation. Keys follow the visible sidebar order (full order: **Training**, **Notes**, **Info**, **Snippets**, **Authoring**, **Tools**, **Settings**). Reordering or hiding spaces (for example, **Authoring** is hidden by default in practice-only workspaces) under **Settings → Navigation** shifts the keys automatically. |
 | Open Folder… | `Ctrl+O` | Global. Opens an existing workspace or initializes a new one based on folder state. |
 | Close overlay or go back | `Esc` | Global. |
 
-!!! note "Settings Convergence & Collapsible Authoring Groups"
-    **Sidebar Navigation** and **Editor Typography** are merged into **Settings → Appearance**. When the **Authoring** space is hidden, **Statement Layout** is also hidden from Settings (9 items total; 10 when Authoring is visible), and authoring-specific shortcut groups collapse automatically in `Ctrl+/` and **Settings → Shortcuts** (searching still matches and expands them).
+!!! note "Settings Groups & Collapsible Authoring Shortcuts"
+    The Settings sidebar is organized into 4 workflow groups with bilingual quick search (**Search settings…**) at the top. **Editor Typography** lives in **Settings → Appearance**, while sidebar visibility and ordering live in **Settings → Navigation**. When **Authoring** is hidden, **Statement Layout** is also hidden from Settings (10 tabs total; 11 when Authoring is visible), and authoring-specific shortcut groups collapse automatically in `Ctrl+/` and **Settings → Shortcuts** (searching still matches and expands them).
 
 ---
 

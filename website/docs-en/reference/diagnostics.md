@@ -66,6 +66,8 @@ When reporting bugs or troubleshooting environment issues, you do not need to ga
    ```
 3. The same page lists **Open Source** acknowledgments and **Font Licenses** for the bundled fonts (Inter, JetBrains Mono, and Latin Modern).
 
+When a desktop action fails, a centralized error toast appears at the bottom (auto-dismissing after 7000 ms). If the error includes structured error codes or context, click **Copy Details** in the toast to copy the full diagnostic payload for troubleshooting or bug reports.
+
 ---
 
 ## 3. Accessibility & Motion Degradation

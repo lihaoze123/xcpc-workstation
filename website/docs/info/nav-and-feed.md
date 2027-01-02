@@ -4,7 +4,7 @@ title: 资源导航与动态阅读
 
 # 资源导航与动态阅读
 
-![XCPC Workstation 信息中心资源导航：左侧按来源分组的分类栏与右侧紧凑资源表格](../assets/images/info.png)
+![XCPC Workstation 信息中心动态阅读：左侧版本更新日志条目列表与右侧原生 Markdown 阅读器](../assets/images/info.png)
 
 ## 导航视图（Directory） { #directory }
 

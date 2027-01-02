@@ -12,7 +12,7 @@ Once connected, external MCP-compatible AI clients (such as Claude Desktop, Curs
 
 ## Client Configuration
 
-Install the CLI under **Settings → Workspace → Command Line and MCP**. Open a workspace and select **Copy Config**. The generated JSON uses the absolute executable path and includes `--read-only` for read-only workspaces. In the examples below, use the actual executable path or add its directory to `PATH`, and replace the workspace path. See [Installation](../getting-started/installation.md).
+Install the CLI under **Settings → Toolchain & Environment → Command Line and MCP**. Open a workspace and select **Copy Config**. The generated JSON uses the absolute executable path and includes `--read-only` for read-only workspaces. In the examples below, use the actual executable path or add its directory to `PATH`, and replace the workspace path. See [Installation](../getting-started/installation.md).
 
 === "Claude Desktop"
 

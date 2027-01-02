@@ -119,7 +119,7 @@ editor_preset = "vscode"
 | `problem_key` | `string` | 否 | `""` | 规范化题目键（如 `"codeforces:1999a"`），用于与训练看板和笔记联动。 |
 | `time_limit_ms` | `u32` | 否 | `2000` | 时间限制（毫秒）。 |
 | `memory_limit_mb` | `u32` | 否 | `256` | 内存限制（MiB）。 |
-| `checker` | `string` | 否 | `"wcmp"` | 样例比对器（如 `"wcmp"`、`"ncmp"`、`"rcmp6"`、`"yesno"`）。 |
+| `checker` | `string` | 否 | `"wcmp"` | 样例比对器：支持 9 种内置 `testlib.h` 评测器（`wcmp`、`ncmp`、`fcmp`、`lcmp`、`rcmp4`、`rcmp6`、`rcmp9`、`yesno`、`nyesno`），也支持填写自定义 `testlib.h` 评测器源文件路径（相对题目目录或绝对路径）。 |
 | `source_file` | `string` | 否 | `"main.cpp"` | 目录内的有效源码文件名。 |
 | `cpp_std` | `string` | 否 | 继承全局默认 | 单题 C++ 标准覆写，可选 `"c++17"`、`"c++20"` 或 `"c++23"`。 |
 | `define_local` | `bool` | 否 | 继承全局默认 | 单题是否定义 `-DLOCAL` 宏。 |

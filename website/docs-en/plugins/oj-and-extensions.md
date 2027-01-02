@@ -353,6 +353,12 @@ extension = "zip"
 
 Export `exportPackage(ctx, exporterId?)` (`ctx: ExportContext` includes `kind: "problem" | "contest"`, `id`, `title`, `metadata`, `statement_md?`, `editorial_md?`, `samples?`, `pdf_base64?`, `problems?`), returning an `ExportOutput` (`{ files: [{ path, text?, content_base64? }], summary? }`):
 
+When exporting a contest (`kind: "contest"`), `ExportContext` is assembled with these rules:
+
+- **Top-level fields**: `title` is set to `contest.meta.name`, `metadata` holds the serialized `contest.meta`, and `problems` contains the ordered child `ExportContext` entries. Top-level `statement_md`, `editorial_md`, and `samples` are omitted.
+- **Frozen snapshot isolation and overrides**: Frozen contests load child problems from `contests/<id>/snapshot/`, isolated from later library edits. Each child entry's `metadata` and `title` already have contest-level overrides applied (`title`, `limits`, and per-template `template_options`), and `statement_md` selects the statement matching `contest.meta.language`, falling back to untagged `statement.md` and then the first available statement.
+- **`pdf_base64` population**: Child problem entries leave `pdf_base64` unset. For desktop exports, top-level `pdf_base64` reads the cached PDF at `contests/<id>/snapshot/<id>.pdf` for frozen contests (without falling back to `build/<id>.pdf`) or `build/<id>.pdf` otherwise. For CLI exports (`xcpc export <plugin>:<exporter>`), `pdf_base64` is live-compiled only when `--with-pdf` is passed and omitted otherwise.
+
 ```js
 function exportPackage(ctx) {
   const zipBase64 = host.archive.createZip([

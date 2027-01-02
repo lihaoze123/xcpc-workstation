@@ -137,9 +137,21 @@ When running `xcpc package build <id> --strict`, the engine evaluates the follow
 
 Once all blocking gates pass, the engine writes the verification report to `build/problems/<slug>/verified_report.json` and marks the problem freshness as `verified_fresh`.
 
-## Bounded Stress Testing (`xcpc package stress`)
+## Bounded Stress Testing (Desktop & `xcpc package stress`)
 
-Use the built-in bounded stress tester to find counterexamples for wrong solutions or cross-check brute-force and optimal solutions:
+Use the built-in bounded stress tester in the desktop Build Console or CLI to find counterexamples for wrong solutions or cross-check brute-force and optimal solutions.
+
+In the desktop Build Console, open the run dropdown menu and choose **Stress Test…** (disabled in read-only workspaces; requires at least one generator and one non-main solution). Configure the popover fields and click **Start Stress Test**:
+
+- **Generator**: Select a generator from `generators/`.
+- **Argument template**: Leave empty or include `{seed}`, which is replaced with the current seed.
+- **Target solutions**: Defaults to **All non-main solutions**, or pick specific solutions to test.
+- **Iterations**: Defaults to `100`, clamped to `1`–`100000`.
+- **Timeout (s)**: Defaults to `30`, clamped to `1`–`600`.
+
+While running, the console displays live progress with cancel support, and results appear under the **Stress Test** node in the build tree. As soon as a target solution disagrees with the main solution, the engine stops and atomically saves the counterexample to `tests/stress-<n>.in`. The detail panel displays the failing solution, seed, generator command, input preview, and main vs. solution output, with **Open file** (opening `tests/stress-<n>.in`) and **Run Again** actions.
+
+From the terminal, run the same bounded stress test with `xcpc package stress`:
 
 ```bash
 xcpc package stress a-plus-b \
@@ -155,7 +167,7 @@ xcpc package stress a-plus-b \
 - `--solutions <names>`: Target solutions to compare against main `std` (comma-separated or repeated; defaults to all non-main solutions if omitted).
 - `--max-iter <N>` (default `100`) and `--timeout <secs>` (default `30`): Dual bounds to prevent unbounded runs.
 
-As soon as a target solution disagrees with the main solution on a generated input, the engine stops, atomically saves the first counterexample to `tests/stress-<n>.in`, and prints the reproducible generator command.
+As soon as a target solution disagrees with the main solution on a generated input, the CLI stops, atomically saves the first counterexample to `tests/stress-<n>.in`, and prints the reproducible generator command.
 
 ## ASan / UBSan Undefined Behavior Checks (`--sanitize`)
 

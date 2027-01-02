@@ -302,7 +302,7 @@ module.exports = { runCommand };
 
 ### 自定义导入器（`importer`）
 
-在 `manifest.toml` 中声明 `capabilities = ["importer"]` 与 `[[importers]]`（必填 `id`、`name`，可选 `extensions` 扩展名数组）：
+在 `manifest.toml` 中声明 `capabilities = ["importer"]` 与 `[[importers]]`（必填 `id`、`name`，可选 `extensions: string[]` 扩展名数组）：
 
 ```toml
 capabilities = ["importer"]
@@ -353,6 +353,12 @@ extension = "zip"
 
 导出 `exportPackage(ctx, exporterId?)`（`ctx: ExportContext` 包含 `kind: "problem" | "contest"`、`id`、`title`、`metadata`、`statement_md?`、`editorial_md?`、`samples?`、`pdf_base64?`、`problems?`），返回 `ExportOutput`（`{ files: [{ path, text?, content_base64? }], summary? }`）：
 
+当导出对象为比赛（`kind: "contest"`）时，`ExportContext` 按以下规则组装：
+
+- **顶层字段**：`title` 取自 `contest.meta.name`，`metadata` 为序列化后的 `contest.meta`，`problems` 为按赛题顺序排列的子 `ExportContext` 数组；顶层的 `statement_md`、`editorial_md` 与 `samples` 均省略。
+- **冻结快照与覆写合并**：已冻结比赛从 `contests/<id>/snapshot/` 读取隔离快照，不受题库后续修改影响。每道子题的 `metadata` 与 `title` 均已合并比赛级覆写（`title`、`limits` 与按模板分命名空间的 `template_options`），`statement_md` 优先选取与比赛语言 `contest.meta.language` 匹配的题面，缺失时依次回退到无语言标记的 `statement.md` 及首个可用题面。
+- **`pdf_base64` 填充规则**：子题条目中的 `pdf_base64` 始终不设置；顶层 `pdf_base64` 在桌面端导出时读取缓存 PDF——已冻结比赛仅读取 `contests/<id>/snapshot/<id>.pdf`（缺失时不回退到 `build/<id>.pdf`），未冻结比赛读取 `build/<id>.pdf`；在 CLI 中执行 `xcpc export <plugin>:<exporter>` 时，仅在传入 `--with-pdf` 时现场编译并附带 `pdf_base64`，否则省略。
+
 ```js
 function exportPackage(ctx) {
   const zipBase64 = host.archive.createZip([
@@ -390,8 +396,8 @@ workspace_write = false
 | `workspace_read` | `listContests()` / `getContest(id)` | 列出比赛摘要或读取赛题列表与冻结状态。 |
 | `workspace_read` | `listSnippets()` / `getSnippet(id)` | 列出或读取算法模板库条目。 |
 | `workspace_read` | `listTrds()` / `getTrd(id)` | 列出或读取团队参考手册（TRD）配置与章节。 |
-| `workspace_write` | `createProblem(input)` | 创建新题目（支持 `id`、`title`、`tags`、`difficulty`（1–5）、`time_limit`、`memory_limit`、`statement_md`、`editorial_md`、`samples`）。 |
-| `workspace_write` | `updateProblem(id, patch)` | 局部更新题目元数据（`difficulty` 传 `null` 清除）、题面或题解。 |
+| `workspace_write` | `createProblem(input)` | 创建新题目（支持 `id`、`title`、`tags?`、`difficulty?`（1–5）、`time_limit?`、`memory_limit?`、`statement_md?`、`editorial_md?`、`samples?`）。 |
+| `workspace_write` | `updateProblem(id, patch)` | 局部更新题目元数据（传 `difficulty: null` 可清除难度）、题面或题解。 |
 | `workspace_write` | `setSamples(problemId, samples)` | 替换题目样例列表，返回 `{ count }`。 |
 | `workspace_write` | `upsertSnippet(input)` | 新增或更新算法模板条目（`id`、`title`、`category?`、`tags?`、`language?`、`code?`、`notes?`、`time_complexity?`、`space_complexity?`、`description?`）。 |
 

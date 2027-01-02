@@ -14,7 +14,7 @@ title: 团队参考手册（TRD）
 name = "2026 ICPC 区域赛参考手册"
 author = "Team Alpha"
 date = "2026 年 11 月"
-template = "trd-compact"      # 可选：trd-compact（默认）、trd-book 或自定义 templates/<name>.typ
+template = "trd-compact"      # 可选：trd-compact（默认）、trd-book 或自定义 templates/<name>.typ（及可选伴随目录）
 frozen = false
 archived = false
 
@@ -52,7 +52,7 @@ xcpc trd show icpc-regional
 
 ## 内置排版模板
 
-XCPC Workstation 内置两套面向不同使用场景的灰度印刷级 Typst 模板，均支持通过 `[template-options.<template>]` 声明式调整参数，或通过 `xcpc template fork` 派生为工作区自定义模板：
+XCPC Workstation 内置两套面向不同使用场景的灰度印刷级 Typst 模板，均支持通过 `[template-options.<template>]` 声明式调整参数，或通过 `xcpc template fork` 派生为工作区自定义模板（支持伴随目录 `templates/<name>/`）；单份手册也可在 `trds/<id>/template.typ` 与可选伴随目录 `trds/<id>/template/` 中放置专属模板：
 
 | 模板 ID | 纸张与版式 | 默认栏数 / 字号 | 适用场景 |
 | :--- | :--- | :--- | :--- |
@@ -103,7 +103,7 @@ xcpc trd render icpc-regional --page 1 --scale 2.5 -o ./preview/
 
 ## 可逆定稿与只读快照（`freeze` / `unfreeze`）
 
-当某场比赛的团队参考手册排版确认、准备打印时，可以执行**定稿冻结**，将其所引用的全部模板文件、排版配置与成品 PDF 复制归档到 `trds/<id>/snapshot/`：
+当某场比赛的团队参考手册排版确认、准备打印时，可以执行**定稿冻结**，将其所引用的全部模板文件、排版配置与成品 PDF 复制归档到 `trds/<id>/snapshot/`。单文件自定义模板保持平铺的 `template.typ`，带伴随目录（`trds/<id>/template/` 或 `templates/<name>/`）的多文件模板包会完整归档到 `trds/<id>/snapshot/template/`：
 
 ```bash
 # 标准定稿：允许带警告冻结（错误项如缺失模板、缺少前置依赖、依赖环仍会阻断）

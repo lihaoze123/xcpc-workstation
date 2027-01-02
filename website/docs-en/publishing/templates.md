@@ -1,6 +1,8 @@
 # Templates & Theme Customization
 
-All publishing templates in XCPC Workstation are plain, directly editable `.typ` files inside your workspace or contest directory. Built-in templates act only as **preset seeds** copied into `templates/<name>.typ` when initializing a workspace or running `xcpc template add`; there are no hidden, unmodifiable privileged templates at runtime.
+All publishing templates in XCPC Workstation are plain, directly editable `.typ` files inside your workspace, contest, or TRD directory, optionally paired with a same-stem companion directory (`<stem>.typ` entry file plus `<stem>/`, such as `templates/<name>/`, `contests/<id>/template/`, or `trds/<id>/template/`). Built-in templates act only as preset seeds copied into `templates/<name>.typ` when initializing a workspace or running `xcpc template add`; there are no hidden, unmodifiable privileged templates at runtime.
+
+Multi-file template bundles keep helper modules and static assets inside `templates/<name>/`, `contests/<id>/template/`, or `trds/<id>/template/`, imported from the entry file via relative `#import "<stem>/..."` paths. Forking a workspace template or detaching a contest template copies the companion directory and rewrites `<source>/` import prefixes automatically. `templates/preamble` is reserved and cannot be used as a template bundle name, and symlinks or Windows reparse points inside a companion directory fail with `Error::PathEscape`.
 
 ## Comparison of the Three Built-in Statement Templates
 
@@ -12,10 +14,10 @@ All publishing templates in XCPC Workstation are plain, directly editable `.typ`
 
 !!! note "Template Resolution Precedence & Independent Editorial Templates"
     - **Statement builds**:
-      1. **Contest-specific template**: `contests/<id>/template.typ` (when present and no CLI `--template` override is passed, takes immediate precedence under the `local` namespace).
+      1. **Contest-specific template**: `contests/<id>/template.typ` and its optional companion directory `contests/<id>/template/` (when present and no CLI `--template` override is passed, takes immediate precedence under the `local` namespace).
       2. **Configured template**: Resolves `contest.toml`'s `template` → `workspace.toml`'s `template` → default `"olymp-classic"`.
     - **Independent editorial template (`editorial-template`)**: When compiling editorials (`--editorial`), the engine checks `contest.toml`'s `editorial-template`, falling back to `workspace.toml`'s `editorial-template`. Whenever an `editorial-template` is configured, it takes precedence over `contests/<id>/template.typ` and the contest's statement `template` (for example, pairing `olymp-classic` statements with a plugin-provided editorial slide template). If neither is set, editorial builds inherit the contest's effective statement template.
-    - **Target resolution**: Template identifiers prefixed with `plugin:<plugin-id>/<template-id>` are loaded from enabled `template` plugins (mounted at `/plugins/<plugin-id>/<entry>`); all other names resolve to workspace files at `templates/<name>.typ`. If the target file is missing or the plugin is disabled, compilation fails explicitly rather than silently falling back to an embedded copy.
+    - **Target resolution**: Template identifiers prefixed with `plugin:<plugin-id>/<template-id>` are loaded from enabled `template` plugins (mounted at `/plugins/<plugin-id>/<entry>`); all other names resolve to workspace files at `templates/<name>.typ` and optional companion directory `templates/<name>/`. If the target file is missing or the plugin is disabled, compilation fails explicitly rather than silently falling back to an embedded copy.
 
     To bundle a template together with custom fonts and static assets for distribution, see [Template Plugins](../plugins/template-plugins.md).
 
@@ -192,13 +194,16 @@ xcpc template schema olymp-classic
 xcpc template add cnoi-classic
 xcpc template add minimal my-school
 
-# Fork an existing workspace template as a custom starting point
+# Fork an existing workspace template (including its companion directory) and rewrite relative import prefixes
 xcpc template fork olymp-classic icpc-regional-2026
+
+# Eject a plugin template into the workspace (multi-file plugins write templates/<target>/ plus wrapper templates/<target>.typ)
+xcpc template eject <plugin-id>/<template-id> [target-name]
 ```
 
-## App Appearance Theme Customization (Global `theme.toml`)
+## App Appearance Theme Customization (`theme.toml`)
 
-Publishing templates control **PDF layout** (Git-tracked in the workspace), whereas desktop UI color presets, corner radius, and editor typography are **personal global preferences** stored in `<dataDir>/theme.toml` (outside the workspace).
+Publishing templates control **PDF layout**, whereas desktop UI color presets, corner radius, and editor typography use `<dataDir>/theme.toml` as the global baseline with optional Git-tracked workspace overrides in `<workspace>/.xcpc/theme.toml`.
 
 In the desktop app under **Settings → Appearance**, you can switch between **9 built-in light/dark color presets** with one click. Switching a preset atomically updates the top-level `preset` field in `<dataDir>/theme.toml` while preserving existing `[editor]`, `[radius]`, manual `[colors.*]` overrides, and comments. Click **Customize Colors…** below the preset grid to open and fine-tune the file directly; changes apply automatically on save without restarting:
 

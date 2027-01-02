@@ -52,7 +52,7 @@ XCPC Workstation 内置完整的题目构建、数据校验与多平台导出管
 XCPC Workstation 严格区分**静态检查/出版/导出**与**动态编译/执行**：
 
 - **静态操作零执行**：`xcpc check`、`xcpc package inspect`、比赛定稿（`freeze`）以及 OJ 数据包导出（`xcpc export`）**绝不**编译或执行任何 C++ 代码。
-- **基于内容哈希的新鲜度判定**：系统将当前激活的 C++ 编译器路径 `path`、版本 `version` 与目标三元组 `target`，连同 `problem.toml`、校验器、评测器、交互器、`grader/` 交互库与头文件、`generators/`、`solutions/`、`samples/`、`tests/` 及自定义 `testlib.h` 一同计入确定性 SHA-256 哈希 `package_hash`，并与 `verified_report.json` 比对；同时校验磁盘上已构建的 `tests/` 文件是否匹配 `test_outputs` 清单，以及 `compiled_deps` 中记录的本地 `#include` 头文件哈希是否一致，任一项缺失或变更即判定为 `stale`，即时得出五种状态：
+- **基于内容哈希的新鲜度判定**：系统将当前激活的 C++ 编译器路径 `path`、版本 `version` 与目标三元组 `target`，连同 `problem.toml`、校验器、评测器、交互器、题目根目录 C/C++ 头文件（`*.h`、`*.hpp`、`*.hh`、`*.hxx`）、`grader/` 交互库与头文件、`generators/`、`solutions/`、`samples/`、`tests/`、`resources/` 及自定义 `testlib.h` 一同计入确定性 SHA-256 哈希 `package_hash`，并与 `verified_report.json` 比对；同时校验磁盘上已构建的 `tests/` 文件是否匹配 `test_outputs` 清单，以及 `compiled_deps` 中记录的本地 `#include` 头文件哈希是否一致，任一项缺失或变更即判定为 `stale`，即时得出五种状态：
   - `not_a_package`：纯题面条目（无构建包内容）
   - `verified_fresh`：最新严格验收通过，且与当前文件哈希完全一致
   - `stale`：曾通过严格验收，但此后包内文件、本地 `#include` 头文件、已构建测试数据或当前 C++ 编译器发生变更

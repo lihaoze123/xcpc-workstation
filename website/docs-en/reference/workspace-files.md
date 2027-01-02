@@ -119,7 +119,7 @@ Located inside each local practice directory (e.g. `practice/codeforces/1999/A/m
 | `problem_key` | `string` | No | `""` | Canonical training problem key (e.g. `"codeforces:1999a"`) linking with Training and Notes. |
 | `time_limit_ms` | `u32` | No | `2000` | Time limit in milliseconds. |
 | `memory_limit_mb` | `u32` | No | `256` | Memory limit in MiB. |
-| `checker` | `string` | No | `"wcmp"` | Sample checker (e.g. `"wcmp"`, `"ncmp"`, `"rcmp6"`, `"yesno"`). |
+| `checker` | `string` | No | `"wcmp"` | Sample checker: any of the 9 built-in `testlib.h` checkers (`wcmp`, `ncmp`, `fcmp`, `lcmp`, `rcmp4`, `rcmp6`, `rcmp9`, `yesno`, `nyesno`) or a custom `testlib.h` source file path relative to the problem directory or absolute. |
 | `source_file` | `string` | No | `"main.cpp"` | Effective C++ source filename inside the directory. |
 | `cpp_std` | `string` | No | Inherits global | Per-problem C++ standard override: `"c++17"`, `"c++20"`, or `"c++23"`. |
 | `define_local` | `bool` | No | Inherits global | Per-problem `-DLOCAL` macro toggle. |

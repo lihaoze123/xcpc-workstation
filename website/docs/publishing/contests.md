@@ -96,9 +96,9 @@ xcpc contest freeze spring-2026 --strict
 
 1. **完整性校验**：完整编译试题册与题解册并执行 `xcpc-lint`，存在 `error` 级诊断时拒绝冻结。带题目包的题目还会校验 `build/contests/<id>/<label>/` 下该比赛作用域的最近一次严格验收报告、内容哈希与已构建测试文件是否一致，不暗中编译或跑数；启用 `--stage release` 或 `--strict` 时，还会要求整场验题体检通过。
 2. **生成只读快照**：在 `contests/<id>/snapshot/` 中固化以下内容并写入 `frozen = true`：
-   - 每道题归档到 `contests/<id>/snapshot/<label>/`，包含合并覆写后的 `problem.toml`、`statement*.md`、`editorial.md`、根目录 `*.typ` 辅助文件、评测源码（`checker*.cpp`、`validator*.cpp`、`interactor*.cpp` 与题目目录 `testlib.h`），以及 `samples/`、`assets/`、`attachments/`、`generators/`、`solutions/`、`tests/` 与 `grader/` 目录
+   - 每道题归档到 `contests/<id>/snapshot/<label>/`，包含合并覆写后的 `problem.toml`、`statement*.md`、`editorial.md`、根目录 `*.typ` 辅助文件、题目根目录 C/C++ 头文件（`*.h`、`*.hpp`、`*.hh`、`*.hxx`）、评测源码（`checker*.cpp`、`validator*.cpp`、`interactor*.cpp`）、`problem.toml` 中声明的 `[[attachment]]` 文件（含位于 `attachments/` 之外的路径），以及 `samples/`、`assets/`、`attachments/`、`resources/`、`generators/`、`solutions/`、`tests/` 与 `grader/` 目录
    - 若工作区根目录存在 `testlib.h`，同步归档至 `contests/<id>/snapshot/testlib.h`
-   - 当前生效的 `template.typ`、`templates/preamble.typ`、模板静态资源与解析后的模板配置 `template.toml`
+   - 当前生效的模板与配置：单文件模板保持平铺的 `template.typ`，多文件模板包（含插件模板包或带伴随目录的工作区/比赛模板）归档到 `snapshot/template/` 与 `snapshot/editorial-template/`（并在 `template.toml` 记录入口），同时归档 `templates/preamble.typ`、模板静态资源与解析后的 `template.toml`
    - 当时导出的试题册 PDF 与题解册 PDF，无题解时不生成题解册 PDF
 3. **只读保护**：冻结后，Core 层对整场比赛与 `snapshot/` 强制只读，拒绝任何修改比赛元数据、题目列表或覆写的请求；后续渲染、预览与导出始终直接读取 `snapshot/`，不受题库或工作区模板后续改动影响。
 

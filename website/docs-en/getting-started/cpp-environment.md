@@ -122,7 +122,7 @@ xcpc env pch clean --fingerprint <16-char-fingerprint>
 
 ## 3. Generate VS Code / Cursor & `clangd` Configs
 
-To give your external editor accurate C++ standard, `-DLOCAL`, extra compile flags, and `-I <workspace>/snippets` include paths so `#include "snippets.h"` and individual snippet headers get full completion and jump-to-definition, click **Setup Editor** in **Settings → Toolchain & Environment** or run:
+To give your external editor accurate C++ standard, `-DLOCAL`, extra compile flags, and `-I <workspace>/snippets` include paths so `#include "snippets.h"` and individual snippet headers get full completion and jump-to-definition, click **Regenerate Config** under **Settings → Practice → External Editor & Config**, or run:
 
 ```bash
 # Generate or losslessly update both VS Code (Cursor) and clangd configs (inherits global defaults)

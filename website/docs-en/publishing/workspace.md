@@ -11,7 +11,7 @@ A typical workspace root (identified by the presence of `workspace.toml`) has th
 ```text
 my-xcpc/
 ├── workspace.toml            # Workspace config (default template, template options, persistent groups)
-├── .gitignore                # Automatically ignores .xcpc/ and build/ on init
+├── .gitignore                # Automatically ignores .xcpc/cache/ and build/ on init
 ├── AGENTS.md                 # Workspace-level AI Agent collaboration guide (written on init, user-maintained)
 ├── practice/                 # Local practice directory (can be pointed to an external folder in Settings → Practice)
 │   └── codeforces/1999/A/
@@ -29,8 +29,9 @@ my-xcpc/
 │   └── sheets/               # Custom workspace problem sheets
 ├── snippets/                 # Algorithm snippets library (see Snippets & TRD)
 ├── trds/                     # Team Reference Documents (TRD) directory
-├── templates/                # Workspace Typst templates (<name>.typ, directly editable and Git-tracked)
+├── templates/                # Workspace Typst templates (<name>.typ and optional companion dir <name>/, Git-tracked)
 │   ├── olymp-classic.typ
+│   ├── my-bundle/            # Optional: companion directory for a multi-file template bundle
 │   └── preamble.typ          # Optional: shared custom macros and styles injected across templates
 ├── assets/                   # Workspace-level shared static assets (e.g., institution logos, cover badges)
 ├── problems/                 # Problem library: one subfolder per problem, folder slug is the problem ID
@@ -49,15 +50,16 @@ my-xcpc/
 │   └── welcome-round/
 │       ├── contest.toml      # Contest metadata, live problem references, metadata overrides, template options
 │       ├── template.typ      # Optional: contest-specific template override
+│       ├── template/         # Optional: companion directory for a multi-file contest template
 │       ├── assets/           # Optional: contest-specific images or cover logos
 │       └── snapshot/         # Present only when finalized (frozen): source copies + template + PDFs (Git-tracked)
 ├── build/                    # Exported PDFs, PNGs, OJ ZIPs, and generated test data (not in Git)
-└── .xcpc/                    # Local derived workspace data (always in .gitignore, never in Git)
+└── .xcpc/                    # Portable workspace configs (profile.toml, theme.toml in Git) and gitignored cache/
 ```
 
 ## `workspace.toml` Configuration
 
-`workspace.toml` may be empty or declare workspace-level defaults as needed (sidebar space visibility and ordering are personal preferences configured under **Settings → Appearance** rather than stored in `workspace.toml`):
+`workspace.toml` may be empty or declare workspace-level defaults as needed (sidebar space visibility and ordering are personal preferences configured under **Settings → Navigation** rather than stored in `workspace.toml`):
 
 ```toml
 # Workspace default publishing template (maps to templates/<name>.typ)
@@ -84,7 +86,7 @@ To keep workspaces clean across Git collaboration and multi-device syncing, XCPC
 | Problems, contests, templates, snippets, TRDs, practice dirs, notes, and training configs | Inside workspace | **Yes** | Single source of truth; directly editable in external editors with live reload in the desktop app. |
 | Finalized contest snapshots (`contests/<id>/snapshot/`) | Inside workspace | **Yes** | Locks all source files, active template, and PDFs at finalization for permanent reproducibility. |
 | Build artifacts (`build/`) | Inside workspace | **No** | Exported temporary PDFs, PNGs, OJ package ZIPs, and generated test data. |
-| Local workspace derived directory (`.xcpc/`) | Inside workspace | **No** | Added to `.gitignore` by `xcpc init`; never committed to the repository. |
+| Portable workspace configs (`.xcpc/profile.toml`, `.xcpc/theme.toml`) | Inside workspace | **Yes** | Tracks workspace plugin profiles and theme overrides in Git; local cache `.xcpc/cache/` is gitignored. |
 | Global appearance, practice & AI configs, OJ sync DB, plugins, build cache | User global data/cache dir (`<dataDir>` / `~/.cache/xcpc/`) | **No** | Includes `<dataDir>/theme.toml`, `<dataDir>/practice.toml`, `<dataDir>/ai/ai.toml`, `<dataDir>/oj_sync.db`, `<dataDir>/plugins/`, OS keychain credentials, and the three-tier build cache shared across workspaces. |
 
 !!! note "Training Records Never Pollute Library Files"
