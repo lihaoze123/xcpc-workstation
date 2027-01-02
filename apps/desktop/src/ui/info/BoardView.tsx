@@ -29,7 +29,7 @@ import { AppMenu, type MenuEntry } from "../Menu";
 import { ConfirmDeleteModal } from "../Modal";
 import { activeVpSessionId, boardFocusContestId, boardOpenContestId, infoRevision } from "./infoStore";
 import { preview } from "../store/bridge";
-import { hasWorkspace, info as workspaceInfo } from "../store/workspace";
+import { activeStampedEffect, hasWorkspace, info as workspaceInfo, workspaceVersion } from "../store/workspace";
 import { focusPracticeContest, openVp as openVpSession, vpInTraining } from "../training/trainingRouteStore";
 import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TOOLBAR, TYPE } from "../tokens";
@@ -178,18 +178,19 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   let standingsSeq = 0;
   let timelineSeq = 0;
 
-  function loadDirectory() {
+  function loadDirectory(): boolean {
     const boardsRes = preview.infoListBoards(null, null, null, null, false, 2000, 0);
     contests.set(boardsRes.ok ? boardsRes.contests : []);
     const sessionsRes = preview.infoListVpSessions(null, 200);
     sessions.set(sessionsRes.ok ? sessionsRes.sessions : []);
+    return boardsRes.ok && (!hasWorkspace() || sessionsRes.ok);
   }
 
-  effect(() => {
-    if (!props.active) return;
-    void infoRevision();
-    untracked(() => loadDirectory());
-  });
+  activeStampedEffect(
+    () => props.active,
+    () => `${infoRevision()}|${workspaceVersion()}`,
+    () => loadDirectory(),
+  );
 
   // ── Browse ─────────────────────────────────────────────────────────────────
   const otherLabel = () => t("info.board.other");

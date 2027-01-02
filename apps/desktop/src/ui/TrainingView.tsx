@@ -30,7 +30,7 @@ import { preview } from "./store/bridge";
 import { globalLastSyncedAt, pluginsRevision, refreshPluginsOverview, setGlobalLastSyncedAt } from "./store/plugins";
 import { practiceGroupBy, setPracticeGroupBy } from "./store/prefs";
 import { openStudio } from "./store/studio";
-import { info, refresh, revision, workspaceVersion } from "./store/workspace";
+import { activeStampedEffect, info, refresh, revision, workspaceVersion } from "./store/workspace";
 import { practiceRevision, trainingRouteRequest, vpInTraining } from "./training/trainingRouteStore";
 import { showErrorToast, showToast } from "./Toast";
 import { AchievementsPane } from "./training/AchievementsPane";
@@ -863,16 +863,23 @@ export function TrainingView(props: TrainingViewProps) {
 
   // 「下一场」 on the overview (Phase 10 §1.1): the earliest upcoming contest, refreshed with the data.
   const nextContest = signal<ContestCalendarItem | undefined>(undefined);
-  effect(() => {
-    void revision();
-    void pluginsRevision();
-    void reloadTick();
-    if (!props.active || tab() !== "overview") return;
-    const now = Math.floor(Date.now() / 1000);
-    const items = (props.fetchContests ?? loadContestCalendar)(null, false);
-    const upcoming = items.filter((c) => c.startTime > now).sort((a, b) => a.startTime - b.startTime);
-    nextContest.set(upcoming[0]);
-  });
+  let nextContestStaleCount = 0;
+  activeStampedEffect(
+    () => props.active && tab() === "overview",
+    () => {
+      const cached = untracked(nextContest);
+      if (cached !== undefined && cached.startTime <= Math.floor(Date.now() / 1000)) {
+        nextContestStaleCount += 1;
+      }
+      return `${revision()}|${pluginsRevision()}|${reloadTick()}|${nextContestStaleCount}`;
+    },
+    () => {
+      const now = Math.floor(Date.now() / 1000);
+      const items = (props.fetchContests ?? loadContestCalendar)(null, false);
+      const upcoming = items.filter((c) => c.startTime > now).sort((a, b) => a.startTime - b.startTime);
+      nextContest.set(upcoming[0]);
+    },
+  );
 
   const hasConfiguredAccounts = computed(() => {
     if ((dashboard().data?.accounts.length ?? 0) > 0) return true;

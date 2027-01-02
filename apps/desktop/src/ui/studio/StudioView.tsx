@@ -67,6 +67,7 @@ import {
 } from "../store/studio";
 import {
   activeRevision,
+  activeStampedEffect,
   info,
   onExternalChange,
   refresh,
@@ -464,32 +465,43 @@ export function StudioView(props: { active: boolean }) {
   const packageInspectionState = signal<
     { slug: string; contestId: string | null; res: PackageInspectionResultJs } | undefined
   >(undefined);
-  let packageInspectSeq = 0;
-  cleanup(() => {
-    packageInspectSeq++;
-  });
-  effect(() => {
-    if (!props.active) return;
-    void rev();
-    void packageRefreshSeq();
+  const inspectTarget = computed(() => {
     const t = target();
     const it = item();
     const slug = t?.target === "problem" ? t.id : t?.target === "contest" && it && !it.missing ? it.id : undefined;
     const contestId = t?.target === "contest" ? t.id : null;
-    const seq = ++packageInspectSeq;
-    if (!slug) {
-      untracked(() => packageInspectionState.set(undefined));
-      return;
-    }
-    void preview
-      .inspectPackageAsync(slug, contestId)
-      .then((res) => {
-        if (seq === packageInspectSeq) packageInspectionState.set({ slug, contestId, res });
-      })
-      .catch(() => {
-        if (seq === packageInspectSeq) packageInspectionState.set(undefined);
-      });
+    return { slug, contestId };
   });
+  let packageInspectSeq = 0;
+  cleanup(() => {
+    packageInspectSeq++;
+  });
+  activeStampedEffect(
+    () => props.active,
+    () => {
+      const { slug, contestId } = inspectTarget();
+      return `${rev()}|${packageRefreshSeq()}|${slug ?? ""}|${contestId ?? ""}`;
+    },
+    () => {
+      const { slug, contestId } = inspectTarget();
+      const seq = ++packageInspectSeq;
+      if (!slug) {
+        packageInspectionState.set(undefined);
+        return;
+      }
+      return preview
+        .inspectPackageAsync(slug, contestId)
+        .then((res) => {
+          if (seq !== packageInspectSeq) return false;
+          packageInspectionState.set({ slug, contestId, res });
+          return true;
+        })
+        .catch(() => {
+          if (seq === packageInspectSeq) packageInspectionState.set(undefined);
+          return false;
+        });
+    },
+  );
   const packageInspection = computed<PackageInspectionResultJs | undefined>(() => {
     const state = packageInspectionState();
     if (!state) return undefined;

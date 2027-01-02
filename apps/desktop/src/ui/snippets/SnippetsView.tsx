@@ -47,7 +47,7 @@ import { preview } from "../store/bridge";
 import { goSettings, spaceEnabled } from "../store/navigation";
 import { setSidebarOpen, sidebarOpen } from "../store/prefs";
 import { jumpToProblem } from "../store/studio";
-import { activeRevision, info } from "../store/workspace";
+import { activeRevision, activeStampedEffect, info } from "../store/workspace";
 import { editorFontSize, editorLineHeight, MONO, monoFont, popoverShadow, token } from "../theme";
 import {
   filterSnippets,
@@ -89,8 +89,8 @@ export function SnippetsView(props: { active: boolean }) {
   // Watch the unfiltered list: typing in the search box must stay a 1-frame swap, not a structural animation.
   snippetListMotion.watchKeys(() => snippetList().map((s) => s.slug));
 
-  function loadLists() {
-    if (!info().root) return;
+  function loadLists(): boolean {
+    if (!info().root) return false;
     const snipsRes = preview.listSnippets();
     if (snipsRes.ok && snipsRes.data) {
       snippetList.set(snipsRes.data.snippets ?? []);
@@ -100,18 +100,17 @@ export function SnippetsView(props: { active: boolean }) {
     if (trdsRes.ok) {
       trdList.set(trdsRes.trds ?? []);
     }
+    return snipsRes.ok && trdsRes.ok;
   }
 
   const rev = activeRevision(() => props.active);
   const workspaceRoot = computed(() => info().root);
 
-  effect(() => {
-    if (!props.active) return;
-    void workspaceRoot();
-    void rev();
-    void snippetsRevision();
-    loadLists();
-  });
+  activeStampedEffect(
+    () => props.active,
+    () => `${workspaceRoot()}|${rev()}|${snippetsRevision()}`,
+    () => loadLists(),
+  );
 
   const filteredSnippets = computed(() =>
     filterSnippets(snippetList(), {
@@ -623,29 +622,32 @@ function SnippetDetailPane(props: {
   const copiedFlag = createTransientFlag(1500);
   let canvasCtrl: CanvasController | undefined;
 
-  function load(s: string) {
+  function load(s: string): boolean {
     const res = preview.loadSnippet(s);
     payload.set(res.ok ? (res.data ?? undefined) : undefined);
     const trdsRes = preview.listTrds();
     const trds = trdsRes.ok ? (trdsRes.trds ?? []) : [];
     previewTemplate.set(resolveSnippetPreviewTemplate(s, trds, "trd-compact"));
+    return res.ok && trdsRes.ok;
   }
 
   const rev = activeRevision(() => props.active);
   let lastLoadedSlug = "";
-  effect(() => {
-    if (!props.active) return;
-    const s = props.slug;
-    void rev();
-    void snippetsRevision();
-    const changed = s !== lastLoadedSlug;
-    lastLoadedSlug = s;
-    if (changed) detailTab.set("code");
-    load(s);
-    if (!changed) {
-      canvasCtrl?.compile();
-    }
-  });
+  activeStampedEffect(
+    () => props.active,
+    () => `${props.slug}|${rev()}|${snippetsRevision()}`,
+    () => {
+      const s = props.slug;
+      const changed = s !== lastLoadedSlug;
+      lastLoadedSlug = s;
+      if (changed) detailTab.set("code");
+      const ok = load(s);
+      if (!changed) {
+        canvasCtrl?.compile();
+      }
+      return ok;
+    },
+  );
 
   function copyBundled() {
     const res = preview.bundleSnippet(props.slug, false);
@@ -1113,19 +1115,21 @@ function TrdDetailPane(props: {
   let canvasCtrl: CanvasController | undefined;
 
   let lastTrdId = "";
-  effect(() => {
-    if (!props.active) return;
-    const id = props.id;
-    void rev();
-    void snippetsRevision();
-    const changed = id !== lastTrdId;
-    lastTrdId = id;
-    const trdRes = preview.loadTrd(id);
-    payload.set(trdRes.ok ? (trdRes.data ?? undefined) : undefined);
-    if (!changed) {
-      canvasCtrl?.compile();
-    }
-  });
+  activeStampedEffect(
+    () => props.active,
+    () => `${props.id}|${rev()}|${snippetsRevision()}`,
+    () => {
+      const id = props.id;
+      const changed = id !== lastTrdId;
+      lastTrdId = id;
+      const trdRes = preview.loadTrd(id);
+      payload.set(trdRes.ok ? (trdRes.data ?? undefined) : undefined);
+      if (!changed) {
+        canvasCtrl?.compile();
+      }
+      return trdRes.ok;
+    },
+  );
 
   const detail = () => payload()?.detail;
   const frozen = () => Boolean(detail()?.meta.frozen);
