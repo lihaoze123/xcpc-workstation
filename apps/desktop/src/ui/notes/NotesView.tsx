@@ -911,7 +911,7 @@ export function NotesView(props: { active: boolean }) {
           const curState = untracked(notesState);
           const prev = curState.data ?? EMPTY_DATA;
           notesState.set({
-            status: curState.status === "ready" ? "ready" : "ready",
+            status: "ready",
             data: { ...prev, labels: { ...prev.labels, ...res.data.labels } },
           });
         }

@@ -8,7 +8,7 @@ import type { PreviewRequest, SnippetMetaPatchJs } from "xcpc-workstation/native
 import { RichMarkdownEditor, SourceModeToggle, type RichMarkdownEditorRef } from "../editor";
 import { Icon } from "../Icon";
 import { t, type MessageKey } from "../i18n";
-import { Btn, Chip, createTransientFlag, IconBtn, Segmented, tip, TruncText } from "../kit";
+import { Btn, Chip, createTransientFlag, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "../kit";
 import { SectionEmpty } from "../layout";
 import { InsetPanel } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
@@ -94,22 +94,22 @@ export function SnippetStudio(props: { active: boolean }) {
     tab.set("code");
   }
 
+  const nextVerifyFileName = computed(() => {
+    const files = codeFiles();
+    const dirty = dirtyFiles();
+    const missingDeclared = files.find((entry) => !entry.existsOnDisk && !dirty.has(entry.fileName));
+    if (missingDeclared) return missingDeclared.fileName;
+    const existingNames = new Set(files.map((entry) => entry.fileName));
+    if (!existingNames.has("test.cpp")) return "test.cpp";
+    if (!existingNames.has("verify.cpp")) return "verify.cpp";
+    let idx = 2;
+    while (existingNames.has(`verify${idx}.cpp`)) idx += 1;
+    return `verify${idx}.cpp`;
+  });
+
   function createDefaultVerifyFile() {
     if (untracked(info).readOnly) return;
-    const files = untracked(codeFiles);
-    const missingDeclared = files.find((entry) => !entry.existsOnDisk && !untracked(dirtyFiles).has(entry.fileName));
-    if (missingDeclared) {
-      openCodeFile(missingDeclared.fileName);
-      return;
-    }
-    const existingNames = new Set(files.map((entry) => entry.fileName));
-    let candidate = !existingNames.has("test.cpp") ? "test.cpp" : "verify.cpp";
-    if (existingNames.has(candidate)) {
-      let idx = 2;
-      while (existingNames.has(`verify${idx}.cpp`)) idx += 1;
-      candidate = `verify${idx}.cpp`;
-    }
-    openCodeFile(candidate);
+    openCodeFile(untracked(nextVerifyFileName));
   }
 
   // Editable metadata fields inside the collapsible Info drawer (review A)
@@ -648,8 +648,8 @@ export function SnippetStudio(props: { active: boolean }) {
                                 }}
                                 class={
                                   selected()
-                                    ? "bg-muted text-foreground"
-                                    : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                                    ? `bg-muted text-foreground ${FOCUS_RING}`
+                                    : `text-muted-foreground hover:bg-muted/60 hover:text-foreground ${FOCUS_RING}`
                                 }
                               >
                                 <Text
@@ -680,7 +680,7 @@ export function SnippetStudio(props: { active: boolean }) {
                           variant="ghost"
                           icon="plus"
                           label={t("snippets.studio.createVerifyFile")}
-                          tooltip={tip(t("snippets.studio.createVerifyFileTooltip"))}
+                          tooltip={tip(t("snippets.studio.createVerifyFileTooltip", { file: nextVerifyFileName() }))}
                           onPress={createDefaultVerifyFile}
                         />
                       </If>
@@ -789,7 +789,7 @@ export function SnippetStudio(props: { active: boolean }) {
                                       icon="pencil"
                                       size="sm"
                                       tone="muted-foreground"
-                                      tooltip={tip(t("snippets.studio.verifyEditFile"))}
+                                      tooltip={tip(t("snippets.studio.verifyEditFile", { file: verifySpecFileName(row().spec) ?? "" }))}
                                       onPress={() => {
                                         const fileName = verifySpecFileName(row().spec);
                                         if (fileName) openCodeFile(fileName);
@@ -1007,7 +1007,7 @@ export function SnippetStudio(props: { active: boolean }) {
                             icon="pencil"
                             size="sm"
                             tone="muted-foreground"
-                            tooltip={tip(t("snippets.studio.verifyEditFile"))}
+                            tooltip={tip(t("snippets.studio.verifyEditFile", { file: verifySpecFileName(spec()) ?? "" }))}
                             onPress={() => {
                               const fileName = verifySpecFileName(spec());
                               if (fileName) openCodeFile(fileName);
