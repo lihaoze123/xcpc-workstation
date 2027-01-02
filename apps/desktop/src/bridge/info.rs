@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
 use nsh_core::prelude::*;
 use xcpc_app::{
-    ActionResult, BoardContestSummaryResultJs, BoardStandingsResultJs, BoardTeamTimelineResultJs,
-    DialogLabelsJs, InfoIconsResultJs, InfoOpmlImportResultJs, InfoRenderedItemResultJs,
-    InfoSyncResultsJs, VpFinishSummaryResultJs, WikiPackActionResultJs, WikiSyncResultJs,
+    ActionResult, BoardContestSummaryResultJs, BoardDirectoryResultJs, BoardStandingsResultJs,
+    BoardTeamTimelineResultJs, DialogLabelsJs, InfoIconsResultJs, InfoOpmlImportResultJs,
+    InfoRenderedItemResultJs, InfoSyncResultsJs, VpFinishSummaryResultJs, WikiPackActionResultJs,
+    WikiSyncResultJs,
 };
 
 use crate::Preview;
@@ -201,6 +202,28 @@ pub(crate) async fn info_import_local_board_dialog(
     blocking(move || state.info_import_local_board(&path_str))
         .await
         .unwrap_or_else(|e| BoardContestSummaryResultJs::err("internal", e.to_string()))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn info_list_board_directory(
+    preview: &Preview,
+    source_id: Option<String>,
+    query: Option<String>,
+    year: Option<i32>,
+    category: Option<String>,
+    cached_only: bool,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> BoardDirectoryResultJs {
+    preview.app.info_list_board_directory(
+        source_id,
+        query,
+        year,
+        category,
+        cached_only,
+        limit,
+        offset,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

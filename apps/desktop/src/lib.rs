@@ -38,7 +38,8 @@ pub use xcpc_app::{
     BatchTaskEventJs, BatchTaskItemJs, BatchTaskSnapshotJs, BenchDetailJs, BenchDetailResultJs,
     BenchSampleJs, BenchSiblingJs, BenchSourceJs, BindContestReportJs, BindContestResultJs,
     BindProblemResultJs, BoardCacheClearResultJs, BoardContestSummaryResultJs,
-    BoardContestsResultJs, BoardStandingsResultJs, BoardTeamTimelineResultJs, BoundProblemJs,
+    BoardContestsResultJs, BoardDirectoryResultJs, BoardListEntryJs, BoardSectionJs,
+    BoardStandingsResultJs, BoardTeamTimelineResultJs, BoardTypeTabJs, BoundProblemJs,
     BoundSheetSectionRefJs, BundleResultJs, BundleSnippetResultJs, CleanUnusedAssetsResultJs,
     CodeHashBlockJs, ColdStartSnapshotJs, CommandSpecJs, CompanionEventJs, CompanionPortStatusJs,
     CompanionProblemJs, CompanionStatusJs, CompileDefaultsJs, CompileDefaultsResultJs,
@@ -2865,6 +2866,30 @@ impl Preview {
     ) -> BoardContestsResultJs {
         self.app
             .info_list_boards(source_id, query, year, category, cached_only, limit, offset)
+    }
+
+    /// Lists indexed board contests pre-paired with warmups and grouped into canonical taxonomy tabs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn info_list_board_directory(
+        &self,
+        source_id: Option<String>,
+        query: Option<String>,
+        year: Option<i32>,
+        category: Option<String>,
+        cached_only: bool,
+        limit: Option<u32>,
+        offset: Option<u32>,
+    ) -> BoardDirectoryResultJs {
+        bridge::info::info_list_board_directory(
+            self,
+            source_id,
+            query,
+            year,
+            category,
+            cached_only,
+            limit,
+            offset,
+        )
     }
 
     /// Recomputes standings for a contest on a background thread (lazily fetches uncached data).

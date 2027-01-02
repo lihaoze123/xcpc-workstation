@@ -62,8 +62,6 @@ import {
   type UpsertSheetSectionPayload,
 } from "./training/progressionBridge";
 import {
-  applyOptimisticDomainSkillStatus,
-  applyOptimisticSkillStatus,
   drilldownFromSkillNode,
   type ConfigFileIssue,
   type ProblemSheetItemState,
@@ -462,40 +460,42 @@ export function TrainingView(props: TrainingViewProps) {
     }
   };
 
+  const pendingSkillOps = signal(0);
+
   const handleSetSkillStatus = (nodeId: string, status: SkillManualStatus) => {
-    const prev = progression();
-    if (prev) {
-      progression.set(applyOptimisticSkillStatus(prev, nodeId, status));
-    }
+    pendingSkillOps.set(pendingSkillOps() + 1);
     const run = props.setSkillStatus
       ? Promise.resolve(props.setSkillStatus(nodeId, status))
       : setTrainingSkillStatus(nodeId, status);
-    void run.then((res) => {
-      if (res.ok && res.data) {
-        applyProgressionData(res.data);
-      } else if (!res.ok) {
-        if (prev) progression.set(prev);
-        if (res.error) showErrorToast(res);
-      }
-    });
+    void run
+      .then((res) => {
+        if (res.ok && res.data) {
+          applyProgressionData(res.data);
+        } else if (!res.ok && res.error) {
+          showErrorToast(res);
+        }
+      })
+      .finally(() => {
+        pendingSkillOps.set(Math.max(0, pendingSkillOps() - 1));
+      });
   };
 
   const handleSetDomainSkillStatus = (domainId: string, status: SkillManualStatus) => {
-    const prev = progression();
-    if (prev) {
-      progression.set(applyOptimisticDomainSkillStatus(prev, domainId, status));
-    }
+    pendingSkillOps.set(pendingSkillOps() + 1);
     const run = props.setDomainSkillStatus
       ? Promise.resolve(props.setDomainSkillStatus(domainId, status))
       : setTrainingDomainSkillStatus(domainId, status);
-    void run.then((res) => {
-      if (res.ok && res.data) {
-        applyProgressionData(res.data);
-      } else if (!res.ok) {
-        if (prev) progression.set(prev);
-        if (res.error) showErrorToast(res);
-      }
-    });
+    void run
+      .then((res) => {
+        if (res.ok && res.data) {
+          applyProgressionData(res.data);
+        } else if (!res.ok && res.error) {
+          showErrorToast(res);
+        }
+      })
+      .finally(() => {
+        pendingSkillOps.set(Math.max(0, pendingSkillOps() - 1));
+      });
   };
 
   const handleMarkAchievementsSeen = () => {
@@ -1243,6 +1243,7 @@ export function TrainingView(props: TrainingViewProps) {
             selectedDomainId={selectedDomainId()}
             selectedNodeId={selectedNodeId()}
             readOnly={readOnly()}
+            statusPending={pendingSkillOps() > 0}
             inPracticeKeys={inPracticeKeys()}
             onSelectDomain={(domId) => selectedDomainId.set(domId)}
             onSelectNode={(nodeId) => selectedNodeId.set(nodeId)}

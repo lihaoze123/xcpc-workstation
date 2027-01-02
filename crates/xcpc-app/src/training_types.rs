@@ -1151,6 +1151,7 @@ impl From<SheetAttribution> for SheetAttributionJs {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
 pub struct ProblemSheetItemStateJs {
+    pub key: String,
     #[cfg_attr(feature = "nsh", prop(skip_none))]
     pub platform: Option<String>,
     #[cfg_attr(feature = "nsh", prop(skip_none))]
@@ -1185,6 +1186,7 @@ pub struct ProblemSheetItemStateJs {
 impl From<ProblemSheetItemState> for ProblemSheetItemStateJs {
     fn from(i: ProblemSheetItemState) -> Self {
         Self {
+            key: i.key,
             platform: i.platform,
             problem_key: i.problem_key,
             problem_id: i.problem_id,
@@ -1397,6 +1399,8 @@ pub struct SkillNodeStateJs {
     pub manual_status: String,
     pub self_assessed: bool,
     pub inferred: bool,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub inferred_from_node_id: Option<String>,
     pub recommended_next: bool,
     pub proficiency: u32,
     pub proficiency_source: String,
@@ -1424,6 +1428,7 @@ impl From<SkillNodeState> for SkillNodeStateJs {
             manual_status: skill_manual_status_str(n.manual_status).to_owned(),
             self_assessed: n.self_assessed,
             inferred: n.inferred,
+            inferred_from_node_id: n.inferred_from_node_id,
             recommended_next: n.recommended_next,
             proficiency: u32::from(n.proficiency),
             proficiency_source: proficiency_source_str(n.proficiency_source).to_owned(),

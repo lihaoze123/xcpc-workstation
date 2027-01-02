@@ -50,12 +50,15 @@ pub use board_engine::{
     team_timeline,
 };
 pub use board_model::{
-    BoardContestData, BoardContestMeta, BoardContestQuery, BoardContestSummary, BoardMedal,
-    BoardMedalConfig, BoardMedalLine, BoardMedalLines, BoardProblemCell, BoardProblemCellStatus,
-    BoardProblemStat, BoardRow, BoardRuleSet, BoardRun, BoardRunStatus, BoardStandings, BoardTeam,
-    DEFAULT_BOARD_DURATION_SECONDS, DEFAULT_BOARD_FROZEN_SECONDS, DEFAULT_BOARD_PENALTY_MINUTES,
-    TeamTimelineEntry, UpsolveRecommendation, VirtualMedalDelta, VpFinishSummary, VpRun, VpSession,
-    default_problem_label,
+    BOARD_FALLBACK_SECTION_UNDATED, BOARD_FALLBACK_TYPE_OTHER, BOARD_TYPE_ORDER, BoardContestData,
+    BoardContestMeta, BoardContestQuery, BoardContestSummary, BoardGroupPath, BoardListEntry,
+    BoardMedal, BoardMedalConfig, BoardMedalLine, BoardMedalLines, BoardProblemCell,
+    BoardProblemCellStatus, BoardProblemStat, BoardRow, BoardRuleSet, BoardRun, BoardRunStatus,
+    BoardSection, BoardStandings, BoardTeam, BoardTypeTab, DEFAULT_BOARD_DURATION_SECONDS,
+    DEFAULT_BOARD_FROZEN_SECONDS, DEFAULT_BOARD_PENALTY_MINUTES, TeamTimelineEntry,
+    UpsolveRecommendation, VirtualMedalDelta, VpFinishSummary, VpRun, VpSession, board_group_path,
+    build_board_tree, default_problem_label, is_warmup_contest, pair_board_warmups,
+    warmup_base_title,
 };
 pub use board_parsers::{
     fetch_clics_contest_remote, fetch_xcpcio_contest_remote, import_local_board_from_path,

@@ -1293,10 +1293,12 @@ fn auto_layers_inferred_proficiency_and_single_next_step_per_domain() {
     for id in ["a", "b"] {
         let n = find_node(&prog, id);
         assert!(n.inferred, "{id} should be inferred");
+        assert_eq!(n.inferred_from_node_id.as_deref(), Some("c"));
         assert_eq!(n.level, MasteryLevel::Proficient);
         assert!(!n.recommended_next);
     }
     assert!(!find_node(&prog, "c").inferred);
+    assert_eq!(find_node(&prog, "c").inferred_from_node_id, None);
     assert_eq!(prog.tree_summary.inferred_nodes, 2);
     assert_eq!(prog.tree_summary.lit_nodes, 3);
     let dom_d = prog.domains.iter().find(|d| d.id == "d").unwrap();

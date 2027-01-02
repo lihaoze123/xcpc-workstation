@@ -43,10 +43,10 @@ import { openProblemInPractice } from "../training/openInPractice";
 import type { PracticeBoardProblem } from "../training/types";
 import { runningVpRemaining, runningVpSession } from "../training/vpSessionStore";
 import {
-  boardGroupPath,
+  BOARD_FALLBACK_SECTION_UNDATED,
+  BOARD_FALLBACK_TYPE_OTHER,
   boardShortName,
   boardTypeDisplay,
-  buildBoardTree,
   filterBoardContests,
   formatContestDate,
   formatContestDuration,
@@ -54,11 +54,11 @@ import {
   formatRunTimestamp,
   formatVpRemainingHm,
   isVpFinished,
-  pairBoardWarmups,
   resolveProblemLabels,
   vpRemainingSeconds,
   type BoardListEntry,
   type BoardSection,
+  type BoardTypeTab,
 } from "./infoLogic";
 import { isPodiumMedal, medalAccentStyle, medalLabel, StandingsTable, standingsCellPalette } from "./StandingsTable";
 import { VpView } from "./VpView";
@@ -145,7 +145,7 @@ function sessionSummary(s: VpSessionJs, durationSeconds?: number): string {
 }
 
 export function BoardView(props: { active: boolean; onOpenSourceManager: () => void; onBrowsePacks: () => void }) {
-  const contests = signal<BoardContestSummaryJs[]>([]);
+  const tabs = signal<BoardTypeTab[]>([]);
   const sessions = signal<VpSessionJs[]>([]);
 
   const query = signal("");
@@ -179,8 +179,8 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   let timelineSeq = 0;
 
   function loadDirectory() {
-    const boardsRes = preview.infoListBoards(null, null, null, null, false, 2000, 0);
-    contests.set(boardsRes.ok ? boardsRes.contests : []);
+    const dirRes = preview.infoListBoardDirectory(null, null, null, null, false, 2000, 0);
+    tabs.set(dirRes.ok ? dirRes.tabs : []);
     const sessionsRes = preview.infoListVpSessions(null, 200);
     sessions.set(sessionsRes.ok ? sessionsRes.sessions : []);
   }
@@ -192,13 +192,33 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   });
 
   // ── Browse ─────────────────────────────────────────────────────────────────
-  const otherLabel = () => t("info.board.other");
-  const undatedLabel = () => t("info.board.undated");
-  const entries = computed(() => pairBoardWarmups(contests()));
-  const tree = computed(() => buildBoardTree(entries(), otherLabel(), undatedLabel()));
+  const displayTypeKey = (key: string): string =>
+    key === BOARD_FALLBACK_TYPE_OTHER ? t("info.board.other") : key;
+  const displaySectionLabel = (label: string | null | undefined): string | null =>
+    label == null ? null : label === BOARD_FALLBACK_SECTION_UNDATED ? t("info.board.undated") : label;
+
+  const entries = computed<BoardListEntry[]>(() =>
+    tabs().flatMap((tab) => tab.sections.flatMap((sec) => sec.entries)),
+  );
+  const contests = computed<BoardContestSummaryJs[]>(() =>
+    entries().flatMap((e) => (e.warmup ? [e.contest, e.warmup] : [e.contest])),
+  );
+  const contestGroupById = computed(() => {
+    const map = new Map<string, { typeKey: string; sectionLabel: string | null }>();
+    for (const tab of tabs()) {
+      for (const sec of tab.sections) {
+        for (const e of sec.entries) {
+          const info = { typeKey: tab.key, sectionLabel: sec.label ?? null };
+          map.set(e.contest.id, info);
+          if (e.warmup) map.set(e.warmup.id, info);
+        }
+      }
+    }
+    return map;
+  });
   const currentType = computed(() => {
     const want = typeTab();
-    return tree().find((tab) => tab.key === want)?.key ?? tree()[0]?.key ?? null;
+    return tabs().find((tab) => tab.key === want)?.key ?? tabs()[0]?.key ?? null;
   });
   const searching = computed(() => query().trim().length > 0);
   const effectivePlayedFilter = computed<BoardPlayedFilter>(() => (sessions().length === 0 ? "all" : playedFilter()));
@@ -207,20 +227,28 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     const filter = effectivePlayedFilter();
     const sess = sessions();
     if (!q) {
-      const tabSections = tree().find((tab) => tab.key === currentType())?.sections ?? [];
+      const tabSections = tabs().find((tab) => tab.key === currentType())?.sections ?? [];
       return filterBoardSectionsByPlayed(tabSections, sess, filter);
     }
     const hits = new Set(filterBoardContests(contests(), { query: q }).map((c) => c.id));
-    const matched = filterBoardEntriesByPlayed(
-      entries().filter((e) => hits.has(e.contest.id) || (e.warmup && hits.has(e.warmup.id))),
-      sess,
-      filter,
-    );
-    return buildBoardTree(matched, otherLabel(), undatedLabel()).flatMap((tab) => tab.sections);
+    const matchedSections: BoardSection[] = [];
+    for (const tab of tabs()) {
+      for (const sec of tab.sections) {
+        const kept = filterBoardEntriesByPlayed(
+          sec.entries.filter((e) => hits.has(e.contest.id) || (e.warmup && hits.has(e.warmup.id))),
+          sess,
+          filter,
+        );
+        if (kept.length > 0) matchedSections.push({ ...sec, entries: kept });
+      }
+    }
+    return matchedSections;
   });
   const sectionLabel = (sec: BoardSection): string | null => {
-    if (!searching()) return sec.label;
-    return sec.label ? `${sec.type} › ${sec.label}` : sec.type;
+    const lbl = displaySectionLabel(sec.label);
+    if (!searching()) return lbl;
+    const typeLbl = displayTypeKey(sec.boardType);
+    return lbl ? `${typeLbl} › ${lbl}` : typeLbl;
   };
 
   /** Sessions by contest id, newest first (the list comes newest first). */
@@ -295,7 +323,10 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
     untracked(() => {
       if (!openContestPage(focus)) return;
       const c = openEntry()?.contest;
-      if (c) typeTab.set(boardGroupPath(c, otherLabel(), undatedLabel()).type);
+      if (c) {
+        const grp = contestGroupById().get(c.id);
+        if (grp) typeTab.set(grp.typeKey);
+      }
       query.set("");
       boardFocusContestId.set(null);
     });
@@ -582,7 +613,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
           <View style={{ flexDirection: "row", gap: COLUMN_GAP }}>
             {Array.from({ length: columns() }, (_, i) =>
               row[i] ? (
-                <ContestRow entry={row[i]} sectionLabel={p.section.label} colWidth={colW()} />
+                <ContestRow entry={row[i]} sectionLabel={displaySectionLabel(p.section.label)} colWidth={colW()} />
               ) : (
                 <View style={colW() ? { width: colW()!, flexShrink: 0 } : { flex: 1, flexBasis: 0, minWidth: 0 }} />
               ),
@@ -599,17 +630,18 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
         testID="board-type-tabs"
         style={{ gap: SPACE[12], paddingHorizontal: GUTTER }}
       >
-        <If when={tree().length > 0}>
+        <If when={tabs().length > 0}>
           <Segmented
             size="md"
             autoWidth
-            items={tree().map((tab) => {
-              const display = boardTypeDisplay(tab.key);
+            items={tabs().map((tab) => {
+              const typeLbl = displayTypeKey(tab.key);
+              const display = boardTypeDisplay(typeLbl);
               return {
                 value: tab.key,
                 label: display.label,
                 tooltip: display.tooltip,
-                testID: `board-type-${tab.key}`,
+                testID: `board-type-${typeLbl}`,
               };
             })}
             value={searching() ? "" : (currentType() ?? "")}
@@ -712,12 +744,14 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
   const contestBreadcrumb = () => {
     const c = openEntry()?.contest;
     if (!c) return t("info.vp.backToBoards");
-    const path = boardGroupPath(c, otherLabel(), undatedLabel());
-    if (path.section) {
-      if (path.section.toLowerCase().startsWith(path.type.toLowerCase())) return path.section;
-      return `${path.type} ${path.section}`;
+    const grp = contestGroupById().get(c.id);
+    const typeLbl = displayTypeKey(grp?.typeKey ?? BOARD_FALLBACK_TYPE_OTHER);
+    const secLbl = displaySectionLabel(grp?.sectionLabel ?? null);
+    if (secLbl) {
+      if (secLbl.toLowerCase().startsWith(typeLbl.toLowerCase())) return secLbl;
+      return `${typeLbl} ${secLbl}`;
     }
-    return path.type;
+    return typeLbl;
   };
 
   const openContestProblems = computed(() => {

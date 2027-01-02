@@ -1338,6 +1338,100 @@ impl BoardContestsResultJs {
     }
 }
 
+/// One row of the grouped contest directory: a formal contest and its paired warmup, if any.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
+pub struct BoardListEntryJs {
+    pub contest: BoardContestSummaryJs,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub warmup: Option<BoardContestSummaryJs>,
+}
+
+impl From<xcpc_info::BoardListEntry> for BoardListEntryJs {
+    fn from(e: xcpc_info::BoardListEntry) -> Self {
+        Self {
+            contest: BoardContestSummaryJs::from(e.contest),
+            warmup: e.warmup.map(BoardContestSummaryJs::from),
+        }
+    }
+}
+
+/// One section under a board type tab (e.g. a season, province, or year).
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
+pub struct BoardSectionJs {
+    pub key: String,
+    pub board_type: String,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub label: Option<String>,
+    pub entries: Vec<BoardListEntryJs>,
+}
+
+impl From<xcpc_info::BoardSection> for BoardSectionJs {
+    fn from(s: xcpc_info::BoardSection) -> Self {
+        Self {
+            key: s.key,
+            board_type: s.board_type,
+            label: s.label,
+            entries: s.entries.into_iter().map(BoardListEntryJs::from).collect(),
+        }
+    }
+}
+
+/// Top-level browse tab in the grouped contest directory.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
+pub struct BoardTypeTabJs {
+    pub key: String,
+    pub sections: Vec<BoardSectionJs>,
+    pub count: u32,
+}
+
+impl From<xcpc_info::BoardTypeTab> for BoardTypeTabJs {
+    fn from(t: xcpc_info::BoardTypeTab) -> Self {
+        Self {
+            key: t.key,
+            sections: t.sections.into_iter().map(BoardSectionJs::from).collect(),
+            count: u32_sat(t.count),
+        }
+    }
+}
+
+/// Result of `info_list_board_directory`: flat contests plus Rust-grouped tabs with paired warmups.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]
+pub struct BoardDirectoryResultJs {
+    pub ok: bool,
+    pub contests: Vec<BoardContestSummaryJs>,
+    pub tabs: Vec<BoardTypeTabJs>,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub error: Option<String>,
+    #[cfg_attr(feature = "nsh", prop(skip_none))]
+    pub code: Option<String>,
+}
+
+impl BoardDirectoryResultJs {
+    pub fn ok(contests: Vec<BoardContestSummaryJs>, tabs: Vec<BoardTypeTabJs>) -> Self {
+        Self {
+            ok: true,
+            contests,
+            tabs,
+            error: None,
+            code: None,
+        }
+    }
+
+    pub fn err(code: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            contests: Vec::new(),
+            tabs: Vec::new(),
+            error: Some(error.into()),
+            code: Some(code.into()),
+        }
+    }
+}
+
 /// Per-team, per-problem cell in computed standings.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "nsh", derive(nsh_core::prelude::JsObject))]

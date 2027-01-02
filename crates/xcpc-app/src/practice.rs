@@ -104,7 +104,7 @@ fn derived_contests<'a>(
         .collect();
     let mut out = BTreeMap::new();
     for (key, platform, problem_key) in items {
-        let platform = platform.trim().to_ascii_lowercase();
+        let platform = xcpc_domain::normalize_platform_id(platform);
         let Some(cid) = contest_of_problem_key(&platform, problem_key) else {
             continue;
         };
@@ -467,7 +467,7 @@ impl PracticeLogIndex {
             let Some(ref src) = e.source else {
                 continue;
             };
-            let plat = src.platform.trim().to_ascii_lowercase();
+            let plat = xcpc_domain::normalize_platform_id(&src.platform);
             let id = src.id.trim().to_ascii_lowercase();
             let raw_ts = parse_rfc3339_to_unix_secs(&e.at);
 
@@ -567,7 +567,7 @@ pub fn practice_view_with_resolver(
             item.difficulty = Some(d);
         }
         if let Some(cid) = item.contest_id.as_deref().filter(|s| !s.trim().is_empty()) {
-            let plat = item.platform.trim().to_ascii_lowercase();
+            let plat = xcpc_domain::normalize_platform_id(&item.platform);
             let cid_owned = cid.trim().to_owned();
             let entry = grouped_map
                 .entry((plat.clone(), cid_owned.clone()))
@@ -624,28 +624,6 @@ pub fn practice_view_with_resolver(
             .then_with(|| a.key.cmp(&b.key))
     });
 
-    let board_items = vp_groups.iter().flat_map(|g| {
-        g.problems.iter().chain(g.removed.iter()).filter_map(|p| {
-            Some((
-                p.key.as_str(),
-                p.platform.as_deref()?,
-                p.problem_key.as_deref()?,
-            ))
-        })
-    });
-    let derived_contests = derived_contests(
-        db,
-        loose_all
-            .iter()
-            .map(|it| {
-                (
-                    it.key.as_str(),
-                    it.platform.as_str(),
-                    it.problem_key.as_str(),
-                )
-            })
-            .chain(board_items),
-    );
     // Merge synced OJ problems automatically into Practice (Phase 11 §2.1),
     // skipping any already tracked via VP bindings, contest groups, manual logs, or explicit Clear.
     {
@@ -654,26 +632,32 @@ pub fn practice_view_with_resolver(
         for g in &vp_groups {
             for p in g.problems.iter().chain(g.removed.iter()) {
                 if let (Some(plat), Some(pk)) = (&p.platform, &p.problem_key) {
-                    seen_keys.insert((
-                        plat.trim().to_ascii_lowercase(),
-                        pk.trim().to_ascii_lowercase(),
-                    ));
+                    let norm_plat = xcpc_domain::normalize_platform_id(plat);
+                    let norm_pk = compact_oj_code(&norm_plat, pk);
+                    seen_keys.insert((norm_plat.clone(), pk.trim().to_ascii_lowercase()));
+                    if !norm_pk.is_empty() {
+                        seen_keys.insert((norm_plat, norm_pk));
+                    }
                 }
             }
         }
         for g in &contest_groups {
             for p in &g.problems {
-                seen_keys.insert((
-                    p.platform.trim().to_ascii_lowercase(),
-                    p.problem_key.trim().to_ascii_lowercase(),
-                ));
+                let norm_plat = xcpc_domain::normalize_platform_id(&p.platform);
+                let norm_pk = compact_oj_code(&norm_plat, &p.problem_key);
+                seen_keys.insert((norm_plat.clone(), p.problem_key.trim().to_ascii_lowercase()));
+                if !norm_pk.is_empty() {
+                    seen_keys.insert((norm_plat, norm_pk));
+                }
             }
         }
         for p in &loose_all {
-            seen_keys.insert((
-                p.platform.trim().to_ascii_lowercase(),
-                p.problem_key.trim().to_ascii_lowercase(),
-            ));
+            let norm_plat = xcpc_domain::normalize_platform_id(&p.platform);
+            let norm_pk = compact_oj_code(&norm_plat, &p.problem_key);
+            seen_keys.insert((norm_plat.clone(), p.problem_key.trim().to_ascii_lowercase()));
+            if !norm_pk.is_empty() {
+                seen_keys.insert((norm_plat, norm_pk));
+            }
         }
         struct OjAgg {
             platform: String,
@@ -686,13 +670,16 @@ pub fn practice_view_with_resolver(
         }
         let mut oj_map: HashMap<(String, String), OjAgg> = HashMap::new();
         for sub in &snapshot.submissions {
-            let p_low = sub.platform.trim().to_ascii_lowercase();
+            let p_low = xcpc_domain::normalize_platform_id(&sub.platform);
             let k_low = sub.problem_key.trim().to_ascii_lowercase();
+            let k_compact = compact_oj_code(&p_low, &sub.problem_key);
             if p_low.is_empty() || k_low.is_empty() || p_low == "local" || p_low == "board" {
                 continue;
             }
             let canon = (p_low.clone(), k_low.clone());
-            if seen_keys.contains(&canon) {
+            if seen_keys.contains(&canon)
+                || (!k_compact.is_empty() && seen_keys.contains(&(p_low.clone(), k_compact)))
+            {
                 continue;
             }
             let is_ac = matches!(
@@ -757,6 +744,33 @@ pub fn practice_view_with_resolver(
         }
     }
 
+    // Canonicalize platforms, split embedded titles out of malformed problem keys, deduplicate
+    // alias/key collisions across VP/contest/loose lists, and drop manual shadow rows.
+    dedupe_and_normalize_practice_items(&mut vp_groups, &mut contest_groups, &mut loose_all);
+
+    let board_items = vp_groups.iter().flat_map(|g| {
+        g.problems.iter().chain(g.removed.iter()).filter_map(|p| {
+            Some((
+                p.key.as_str(),
+                p.platform.as_deref()?,
+                p.problem_key.as_deref()?,
+            ))
+        })
+    });
+    let derived_contests = derived_contests(
+        db,
+        loose_all
+            .iter()
+            .map(|it| {
+                (
+                    it.key.as_str(),
+                    it.platform.as_str(),
+                    it.problem_key.as_str(),
+                )
+            })
+            .chain(board_items),
+    );
+
     let custom_groups = ws.read_practice_groups().map_err(storage)?.groups;
     let (done, loose) = loose_all.into_iter().partition(|item| is_done(item.status));
     Ok(PracticeView {
@@ -767,6 +781,503 @@ pub fn practice_view_with_resolver(
         derived_contests,
         custom_groups,
     })
+}
+
+fn is_manual_platform(platform: &str) -> bool {
+    matches!(
+        platform.trim().to_ascii_lowercase().as_str(),
+        "" | "local" | "manual" | "custom" | "board"
+    )
+}
+
+fn practice_status_rank(status: TrainingStatus) -> u8 {
+    if is_done(status) {
+        3
+    } else {
+        match status {
+            TrainingStatus::Attempted => 2,
+            TrainingStatus::Todo => 1,
+            _ => 0,
+        }
+    }
+}
+
+/// Splits a malformed `problem_key` that accidentally embeds a trailing title (e.g.
+/// `"2025D Attribute Checks"` -> `("2025D", "Attribute Checks")`), while preserving formatted
+/// AtCoder codes such as `"ABC350 A"` / `"ARC180 F"` / `"ABC350 Ex"`.
+fn split_embedded_title_from_problem_key(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    let split_pos = trimmed.find(char::is_whitespace)?;
+    let id_part = &trimmed[..split_pos];
+    let rest = trimmed[split_pos..].trim();
+    if id_part.is_empty() || rest.is_empty() {
+        return None;
+    }
+    // `id_part` must match `^[A-Za-z]*\d+[A-Za-z0-9_-]*$`.
+    let mut chars = id_part.chars().peekable();
+    while chars.peek().is_some_and(char::is_ascii_alphabetic) {
+        chars.next();
+    }
+    let mut saw_digit = false;
+    while chars.peek().is_some_and(char::is_ascii_digit) {
+        saw_digit = true;
+        chars.next();
+    }
+    if !saw_digit {
+        return None;
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return None;
+    }
+    // Preserve AtCoder formatted bare codes like `ABC350 A` / `ARC180 F` / `ABC350 Ex`.
+    let is_atcoder_index = rest.eq_ignore_ascii_case("ex")
+        || matches!(
+            rest.as_bytes(),
+            [b] if b.is_ascii_alphabetic()
+        )
+        || matches!(
+            rest.as_bytes(),
+            [b, d] if b.is_ascii_alphabetic() && d.is_ascii_digit()
+        );
+    if is_atcoder_index {
+        return None;
+    }
+    Some((id_part.to_owned(), rest.to_owned()))
+}
+
+fn compact_oj_code(canonical_platform: &str, problem_key: &str) -> String {
+    let mut pk = problem_key.trim();
+    if !canonical_platform.is_empty()
+        && pk.len() > canonical_platform.len()
+        && pk[..canonical_platform.len()].eq_ignore_ascii_case(canonical_platform)
+        && pk.as_bytes()[canonical_platform.len()] == b':'
+    {
+        pk = pk[canonical_platform.len() + 1..].trim();
+    }
+    let bare = xcpc_domain::format_problem_key_body(canonical_platform, pk);
+    bare.chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn normalize_practice_log_item(item: &mut PracticeLogItem) {
+    let norm_plat = xcpc_domain::normalize_platform_id(&item.platform);
+    item.platform = norm_plat.clone();
+    if is_manual_platform(&norm_plat) || item.problem_key.trim().is_empty() {
+        return;
+    }
+    if let Some((id_part, rest)) = split_embedded_title_from_problem_key(&item.problem_key) {
+        if item
+            .title
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        {
+            item.title = Some(rest);
+        }
+        item.problem_key = id_part;
+    }
+}
+
+fn normalize_vp_problem(p: &mut PracticeBoardProblem) {
+    if let Some(ref plat) = p.platform {
+        let norm_plat = xcpc_domain::normalize_platform_id(plat);
+        p.platform = Some(norm_plat.clone());
+        if !is_manual_platform(&norm_plat)
+            && let Some(ref pk) = p.problem_key
+            && let Some((id_part, rest)) = split_embedded_title_from_problem_key(pk)
+        {
+            if p.title.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                p.title = Some(rest);
+            }
+            p.problem_key = Some(id_part);
+        }
+    }
+}
+
+fn merge_log_item_pair(a: PracticeLogItem, b: PracticeLogItem) -> PracticeLogItem {
+    let score = |x: &PracticeLogItem| -> u8 {
+        (if x
+            .contest_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            4
+        } else {
+            0
+        }) + (if x.title.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            2
+        } else {
+            0
+        }) + (if x.url.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            1
+        } else {
+            0
+        })
+    };
+    let best_status = if practice_status_rank(b.status) > practice_status_rank(a.status) {
+        b.status
+    } else {
+        a.status
+    };
+    let max_activity = a
+        .updated_at
+        .max(a.added_at)
+        .max(b.updated_at.max(b.added_at));
+    let (mut primary, secondary) = if score(&b) > score(&a) {
+        (b, a)
+    } else {
+        (a, b)
+    };
+    primary.status = best_status;
+    if primary
+        .title
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+    {
+        primary.title = secondary.title;
+    }
+    if primary
+        .url
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty()
+    {
+        primary.url = secondary.url;
+    }
+    if primary.difficulty.is_none() {
+        primary.difficulty = secondary.difficulty;
+    }
+    if primary.library_problem_id.is_none() {
+        primary.library_problem_id = secondary.library_problem_id;
+    }
+    primary.updated_at = primary.updated_at.max(max_activity);
+    primary
+}
+
+fn merge_log_into_vp(vp: &mut PracticeBoardProblem, item: &PracticeLogItem) {
+    if practice_status_rank(item.status) > practice_status_rank(vp.status) {
+        vp.status = item.status;
+    }
+    if vp.title.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        vp.title = item.title.clone();
+    }
+    if vp.url.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        vp.url = item.url.clone();
+    }
+    if vp.difficulty.is_none() {
+        vp.difficulty = item.difficulty;
+    }
+}
+
+fn manual_shadow_matches_oj(
+    manual: &PracticeLogItem,
+    oj_platform: &str,
+    oj_problem_key: &str,
+    oj_title: Option<&str>,
+) -> bool {
+    let raw_title = manual.title.as_deref().unwrap_or("").trim().to_lowercase();
+    let slug_src = if !manual.problem_key.trim().is_empty() {
+        manual.problem_key.as_str()
+    } else {
+        manual.key.as_str()
+    };
+    let raw_slug: String = slug_src
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if raw_title.is_empty() && raw_slug.is_empty() {
+        return false;
+    }
+
+    let bare = xcpc_domain::format_problem_key_body(oj_platform, oj_problem_key)
+        .trim()
+        .to_lowercase();
+    if bare.is_empty() {
+        return false;
+    }
+    let bare_compact: String = bare.chars().filter(|c| !c.is_whitespace()).collect();
+    let code_zh = xcpc_domain::format_platform_problem_key(oj_platform, oj_problem_key)
+        .trim()
+        .to_lowercase();
+    let code_en = {
+        let short = xcpc_domain::platform_short_name(oj_platform, true);
+        if short.is_empty() {
+            bare.clone()
+        } else {
+            format!("{short} {bare}").to_lowercase()
+        }
+    };
+    let oj_title_low = oj_title.unwrap_or("").trim().to_lowercase();
+
+    let title_matches = raw_title == format!("{bare} {oj_title_low}").trim()
+        || raw_title == format!("{code_zh} {oj_title_low}").trim()
+        || raw_title == format!("{code_en} {oj_title_low}").trim()
+        || (!oj_title_low.is_empty()
+            && raw_title.starts_with(&bare)
+            && raw_title.ends_with(&oj_title_low));
+    let slug_matches = !raw_slug.is_empty()
+        && !bare_compact.is_empty()
+        && raw_slug.ends_with(&bare_compact)
+        && (oj_title_low.is_empty()
+            || raw_title.is_empty()
+            || raw_title.contains(&oj_title_low)
+            || raw_title.contains(&bare));
+    title_matches || slug_matches
+}
+
+/// Normalizes and deduplicates practice entries across VP groups, contest groups, and loose
+/// lists: splits malformed embedded titles, normalizes all 17 platform aliases, merges
+/// duplicate OJ rows with status precedence, and drops manual/custom shadow rows.
+pub(crate) fn dedupe_and_normalize_practice_items(
+    vp_groups: &mut [PracticeVpGroup],
+    contest_groups: &mut Vec<PracticeContestGroup>,
+    loose_all: &mut Vec<PracticeLogItem>,
+) {
+    // 1. Normalize all VP, contest, and loose items.
+    for g in vp_groups.iter_mut() {
+        for p in &mut g.problems {
+            normalize_vp_problem(p);
+        }
+        for p in &mut g.removed {
+            normalize_vp_problem(p);
+        }
+    }
+    for g in contest_groups.iter_mut() {
+        g.platform = xcpc_domain::normalize_platform_id(&g.platform);
+        for item in &mut g.problems {
+            normalize_practice_log_item(item);
+        }
+    }
+    for item in loose_all.iter_mut() {
+        normalize_practice_log_item(item);
+    }
+
+    // 2. Index VP problems (highest priority) by exact key and canonical OJ `(platform, compact_code)`.
+    let mut vp_by_key: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut vp_by_oj: HashMap<String, (usize, usize)> = HashMap::new();
+    for (gi, g) in vp_groups.iter().enumerate() {
+        for (pi, p) in g.problems.iter().enumerate() {
+            let lk = p.key.trim().to_ascii_lowercase();
+            if !lk.is_empty() {
+                vp_by_key.entry(lk).or_insert((gi, pi));
+            }
+            if let (Some(plat), Some(pk)) = (p.platform.as_deref(), p.problem_key.as_deref())
+                && !is_manual_platform(plat)
+            {
+                let compact = compact_oj_code(plat, pk);
+                if !compact.is_empty() {
+                    vp_by_oj
+                        .entry(format!("{plat}:{compact}"))
+                        .or_insert((gi, pi));
+                }
+            }
+        }
+    }
+
+    // 3. Deduplicate contest group items (merging into VP if already present there, or within
+    //    contest groups by exact key / canonical OJ key).
+    let mut cg_by_key: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut cg_by_oj: HashMap<String, (usize, usize)> = HashMap::new();
+    for (gi, g) in contest_groups.iter_mut().enumerate() {
+        let mut kept: Vec<PracticeLogItem> = Vec::with_capacity(g.problems.len());
+        for item in std::mem::take(&mut g.problems) {
+            let lk = item.key.trim().to_ascii_lowercase();
+            let oj_key = if !is_manual_platform(&item.platform) {
+                let compact = compact_oj_code(&item.platform, &item.problem_key);
+                (!compact.is_empty()).then(|| format!("{}:{compact}", item.platform))
+            } else {
+                None
+            };
+            if let Some(&(vgi, vpi)) = vp_by_key
+                .get(&lk)
+                .or_else(|| oj_key.as_deref().and_then(|k| vp_by_oj.get(k)))
+            {
+                merge_log_into_vp(&mut vp_groups[vgi].problems[vpi], &item);
+                continue;
+            }
+            if let Some(&(cgi, cpi)) = cg_by_key
+                .get(&lk)
+                .or_else(|| oj_key.as_deref().and_then(|k| cg_by_oj.get(k)))
+            {
+                if cgi == gi {
+                    let existing = std::mem::replace(&mut kept[cpi], item.clone());
+                    kept[cpi] = merge_log_item_pair(existing, item);
+                }
+                continue;
+            }
+            let idx = kept.len();
+            if !lk.is_empty() {
+                cg_by_key.insert(lk, (gi, idx));
+            }
+            if let Some(oj) = oj_key {
+                cg_by_oj.insert(oj, (gi, idx));
+            }
+            kept.push(item);
+        }
+        g.problems = kept;
+    }
+
+    // 4. Deduplicate loose items against VP, contest groups, and other loose items.
+    let mut loose_by_key: HashMap<String, usize> = HashMap::new();
+    let mut loose_by_oj: HashMap<String, usize> = HashMap::new();
+    let mut deduped_loose: Vec<PracticeLogItem> = Vec::with_capacity(loose_all.len());
+    for item in std::mem::take(loose_all) {
+        let lk = item.key.trim().to_ascii_lowercase();
+        let oj_key = if !is_manual_platform(&item.platform) {
+            let compact = compact_oj_code(&item.platform, &item.problem_key);
+            (!compact.is_empty()).then(|| format!("{}:{compact}", item.platform))
+        } else {
+            None
+        };
+        if let Some(&(vgi, vpi)) = vp_by_key
+            .get(&lk)
+            .or_else(|| oj_key.as_deref().and_then(|k| vp_by_oj.get(k)))
+        {
+            merge_log_into_vp(&mut vp_groups[vgi].problems[vpi], &item);
+            continue;
+        }
+        if let Some(&(cgi, cpi)) = cg_by_key
+            .get(&lk)
+            .or_else(|| oj_key.as_deref().and_then(|k| cg_by_oj.get(k)))
+        {
+            let existing = std::mem::replace(&mut contest_groups[cgi].problems[cpi], item.clone());
+            contest_groups[cgi].problems[cpi] = merge_log_item_pair(existing, item);
+            continue;
+        }
+        if let Some(&existing_idx) = loose_by_key
+            .get(&lk)
+            .or_else(|| oj_key.as_deref().and_then(|k| loose_by_oj.get(k)))
+        {
+            let existing = std::mem::replace(&mut deduped_loose[existing_idx], item.clone());
+            deduped_loose[existing_idx] = merge_log_item_pair(existing, item);
+            if let Some(oj) = oj_key {
+                loose_by_oj.insert(oj, existing_idx);
+            }
+        } else {
+            let idx = deduped_loose.len();
+            if !lk.is_empty() {
+                loose_by_key.insert(lk, idx);
+            }
+            if let Some(oj) = oj_key {
+                loose_by_oj.insert(oj, idx);
+            }
+            deduped_loose.push(item);
+        }
+    }
+
+    // 5. Drop manual/custom shadow rows in `deduped_loose` that duplicate an existing canonical
+    //    OJ entry in VP, contest groups, or `deduped_loose`.
+    #[derive(Clone, Copy)]
+    enum OjTarget {
+        Vp(usize, usize),
+        Contest(usize, usize),
+        Loose(usize),
+    }
+
+    let mut oj_targets: Vec<(OjTarget, String, String, Option<String>)> = Vec::new();
+    for (gi, g) in vp_groups.iter().enumerate() {
+        for (pi, p) in g.problems.iter().enumerate() {
+            if let (Some(plat), Some(pk)) = (p.platform.as_deref(), p.problem_key.as_deref())
+                && !is_manual_platform(plat)
+                && !pk.trim().is_empty()
+            {
+                oj_targets.push((
+                    OjTarget::Vp(gi, pi),
+                    plat.to_owned(),
+                    pk.to_owned(),
+                    p.title.clone(),
+                ));
+            }
+        }
+    }
+    for (gi, g) in contest_groups.iter().enumerate() {
+        for (pi, p) in g.problems.iter().enumerate() {
+            if !is_manual_platform(&p.platform) && !p.problem_key.trim().is_empty() {
+                oj_targets.push((
+                    OjTarget::Contest(gi, pi),
+                    p.platform.clone(),
+                    p.problem_key.clone(),
+                    p.title.clone(),
+                ));
+            }
+        }
+    }
+    for (li, p) in deduped_loose.iter().enumerate() {
+        if !is_manual_platform(&p.platform) && !p.problem_key.trim().is_empty() {
+            oj_targets.push((
+                OjTarget::Loose(li),
+                p.platform.clone(),
+                p.problem_key.clone(),
+                p.title.clone(),
+            ));
+        }
+    }
+
+    let mut dropped_loose = vec![false; deduped_loose.len()];
+    for idx in 0..deduped_loose.len() {
+        if !is_manual_platform(&deduped_loose[idx].platform) {
+            continue;
+        }
+        let matched = oj_targets.iter().find_map(|(target, plat, pk, title)| {
+            manual_shadow_matches_oj(&deduped_loose[idx], plat, pk, title.as_deref())
+                .then_some(*target)
+        });
+        if let Some(target) = matched {
+            dropped_loose[idx] = true;
+            let shadow = deduped_loose[idx].clone();
+            match target {
+                OjTarget::Vp(gi, pi) => {
+                    merge_log_into_vp(&mut vp_groups[gi].problems[pi], &shadow);
+                }
+                OjTarget::Contest(gi, pi) => {
+                    let existing =
+                        std::mem::replace(&mut contest_groups[gi].problems[pi], shadow.clone());
+                    contest_groups[gi].problems[pi] = merge_log_item_pair(existing, shadow);
+                }
+                OjTarget::Loose(li) => {
+                    let existing = std::mem::replace(&mut deduped_loose[li], shadow.clone());
+                    deduped_loose[li] = merge_log_item_pair(existing, shadow);
+                }
+            }
+        }
+    }
+
+    *loose_all = deduped_loose
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, item)| (!dropped_loose[i]).then_some(item))
+        .collect();
+
+    // 6. Recompute contest group counts/timestamps after merges.
+    for g in contest_groups.iter_mut() {
+        g.problems.sort_by(|a, b| {
+            is_done(a.status)
+                .cmp(&is_done(b.status))
+                .then_with(|| a.problem_key.cmp(&b.problem_key))
+        });
+        g.done = g.problems.iter().filter(|p| is_done(p.status)).count();
+        g.total = g.problems.len();
+        g.updated_at = g
+            .problems
+            .iter()
+            .map(|p| p.updated_at.max(p.added_at))
+            .max()
+            .unwrap_or(0);
+    }
+    contest_groups.retain(|g| !g.problems.is_empty());
+    contest_groups.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.key.cmp(&b.key))
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2590,5 +3101,146 @@ mod tests {
                 "missing group {expected}"
             );
         }
+    }
+
+    fn make_log_item(
+        key: &str,
+        platform: &str,
+        problem_key: &str,
+        title: Option<&str>,
+        status: TrainingStatus,
+        activity: i64,
+    ) -> PracticeLogItem {
+        PracticeLogItem {
+            key: key.to_owned(),
+            platform: platform.to_owned(),
+            problem_key: problem_key.to_owned(),
+            title: title.map(str::to_owned),
+            url: None,
+            difficulty: None,
+            library_problem_id: None,
+            status,
+            added_at: activity,
+            updated_at: activity,
+            contest_id: None,
+            contest_name: None,
+        }
+    }
+
+    #[test]
+    fn dedupe_splits_embedded_title_and_drops_manual_shadow_row() {
+        let manual_shadow = make_log_item(
+            "custom:cf-2025d",
+            "custom",
+            "cf-2025d",
+            Some("2025D Attribute Checks"),
+            TrainingStatus::Attempted,
+            100,
+        );
+        let mut oj_malformed = make_log_item(
+            "codeforces:2025d attribute checks",
+            "codeforces",
+            "2025D Attribute Checks",
+            None,
+            TrainingStatus::Todo,
+            200,
+        );
+        oj_malformed.url = Some("https://codeforces.com/problemset/problem/2025/D".to_owned());
+        oj_malformed.difficulty = Some(Difficulty::from_level(3).unwrap());
+        let atcoder_ok = make_log_item(
+            "atcoder:abc350_f",
+            "atcoder",
+            "abc350_f",
+            Some("Transpose"),
+            TrainingStatus::Todo,
+            150,
+        );
+        let atcoder_formatted = make_log_item(
+            "atcoder:arc180_ex",
+            "atcoder",
+            "ARC180 Ex",
+            Some("Example"),
+            TrainingStatus::Todo,
+            160,
+        );
+
+        let mut vp = Vec::new();
+        let mut cg = Vec::new();
+        let mut loose = vec![manual_shadow, oj_malformed, atcoder_ok, atcoder_formatted];
+        dedupe_and_normalize_practice_items(&mut vp, &mut cg, &mut loose);
+
+        assert_eq!(loose.len(), 3);
+        let cf = loose.iter().find(|e| e.platform == "codeforces").unwrap();
+        assert_eq!(cf.problem_key, "2025D");
+        assert_eq!(cf.title.as_deref(), Some("Attribute Checks"));
+        assert_eq!(cf.status, TrainingStatus::Attempted);
+        assert_eq!(cf.updated_at, 200);
+
+        let atc = loose.iter().find(|e| e.problem_key == "abc350_f").unwrap();
+        assert_eq!(atc.title.as_deref(), Some("Transpose"));
+        // AtCoder `ARC180 Ex` must not be mis-split.
+        let arc = loose.iter().find(|e| e.problem_key == "ARC180 Ex").unwrap();
+        assert_eq!(arc.title.as_deref(), Some("Example"));
+    }
+
+    #[test]
+    fn dedupe_merges_platform_alias_collisions_across_all_17_platforms() {
+        let cf_alias = make_log_item("cf:1999a", "cf", "1999A", None, TrainingStatus::Todo, 100);
+        let mut cf_canon = make_log_item(
+            "codeforces:1999a",
+            "codeforces",
+            "1999a",
+            Some("A+B Again?"),
+            TrainingStatus::Ac,
+            300,
+        );
+        cf_canon.url = Some("https://codeforces.com/problemset/problem/1999/A".to_owned());
+
+        let ac_alias = make_log_item(
+            "ac:abc350_a",
+            "ac",
+            "abc350_a",
+            Some("Past ABCs"),
+            TrainingStatus::Attempted,
+            120,
+        );
+        let atc_alias = make_log_item(
+            "atc:abc350_a",
+            "atc",
+            "ABC350 A",
+            None,
+            TrainingStatus::Ac,
+            250,
+        );
+
+        let vj_alias = make_log_item("vj:1001", "vj", "1001", None, TrainingStatus::Todo, 50);
+        let vj_canon = make_log_item(
+            "vjudge:1001",
+            "vjudge",
+            "1001",
+            Some("VJ Problem"),
+            TrainingStatus::Ac,
+            90,
+        );
+
+        let mut vp = Vec::new();
+        let mut cg = Vec::new();
+        let mut loose = vec![cf_alias, cf_canon, ac_alias, atc_alias, vj_alias, vj_canon];
+        dedupe_and_normalize_practice_items(&mut vp, &mut cg, &mut loose);
+
+        assert_eq!(loose.len(), 3);
+        let cf = loose.iter().find(|e| e.platform == "codeforces").unwrap();
+        assert_eq!(cf.status, TrainingStatus::Ac);
+        assert_eq!(cf.title.as_deref(), Some("A+B Again?"));
+        assert_eq!(cf.updated_at, 300);
+
+        let atc = loose.iter().find(|e| e.platform == "atcoder").unwrap();
+        assert_eq!(atc.status, TrainingStatus::Ac);
+        assert_eq!(atc.title.as_deref(), Some("Past ABCs"));
+        assert_eq!(atc.updated_at, 250);
+
+        let vj = loose.iter().find(|e| e.platform == "vjudge").unwrap();
+        assert_eq!(vj.status, TrainingStatus::Ac);
+        assert_eq!(vj.title.as_deref(), Some("VJ Problem"));
     }
 }

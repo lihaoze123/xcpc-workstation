@@ -33,6 +33,10 @@ pub struct LoadedProblemSheet {
 /// Derived runtime state of a single item in a problem sheet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProblemSheetItemState {
+    /// Canonical cross-feature identity key (`<platform>:<problem_key>`, `local:<library_id>`,
+    /// or `local:title:<lowercase_title>`).
+    #[serde(default)]
+    pub key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

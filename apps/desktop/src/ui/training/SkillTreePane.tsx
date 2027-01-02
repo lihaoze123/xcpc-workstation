@@ -23,7 +23,7 @@ import { Input } from "nsh/base";
 import { Preview, type WikiDocTocJs, type WikiSearchHitJs } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
 import { resolveLocalized, t } from "../i18n";
-import { Btn, Chip, FOCUS_RING, IconBtn, RatingBadge, tip, TruncText } from "../kit";
+import { Btn, Chip, DelayedSpinner, FOCUS_RING, IconBtn, RatingBadge, tip, TruncText } from "../kit";
 import { PageLoading } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { cardShadow, popoverShadow, skillTreePalette, token } from "../theme";
@@ -61,7 +61,6 @@ import {
   computeFitTransform,
   DAG_NODE_H,
   DAG_NODE_W,
-  findInferredSourceNode,
   layoutDomainDag,
   resolveBoundSections,
   sheetItemKey,
@@ -312,6 +311,8 @@ export function SkillTreePane(props: {
   selectedDomainId: string;
   selectedNodeId: string | null;
   readOnly?: boolean;
+  /** True while a manual skill or domain status IPC update is in flight. */
+  statusPending?: boolean;
   /** Lowercase canonical keys currently open in 「做题」 (Phase 10.5 §1.5). */
   inPracticeKeys?: ReadonlySet<string>;
   onSelectDomain: (domainId: string) => void;
@@ -624,7 +625,7 @@ export function SkillTreePane(props: {
 
   const nodeSourceText = (node: SkillNodeState): string | null => {
     if (node.inferred) {
-      const src = findInferredSourceNode(allNodes(), node.id);
+      const src = node.inferredFromNodeId ? nodeById().get(node.inferredFromNodeId) : undefined;
       if (src) {
         return t("training.progression.sourceInferredFrom", {
           name: resolveLocalized(src.name) || src.id,
@@ -718,6 +719,7 @@ export function SkillTreePane(props: {
                   {resolveLocalized(sel().name) || sel().id}
                 </TruncText>
                 <If when={!props.readOnly}>
+                  <DelayedSpinner active={Boolean(props.statusPending)} size={12} />
                   <AppMenu
                     entries={statusMenuEntries(sel())}
                     align="end"
@@ -1306,6 +1308,7 @@ export function SkillTreePane(props: {
                     {t("training.progression.recommendedTitle")}
                   </Text>
                   <If when={!props.readOnly && props.onSetDomainStatus && activeDomain()}>
+                    <DelayedSpinner active={Boolean(props.statusPending)} size={12} />
                     <AppMenu
                       entries={domainMenuEntries()}
                       align="end"

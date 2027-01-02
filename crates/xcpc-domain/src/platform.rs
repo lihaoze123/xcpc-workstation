@@ -52,7 +52,7 @@ const PLATFORM_TABLE: &[StaticPlatformEntry] = &[
     },
     StaticPlatformEntry {
         id: "atcoder",
-        aliases: &["at", "ac"],
+        aliases: &["at", "ac", "atc"],
         full_name: "AtCoder",
         full_name_en: "AtCoder",
         short_name: "AtCoder",
@@ -594,5 +594,40 @@ mod tests {
             generate_unique_slug("???", "snippet", |s| existing.contains(&s)),
             "snippet-2"
         );
+    }
+
+    #[test]
+    fn normalize_platform_id_covers_all_17_platforms_and_aliases() {
+        assert_eq!(PLATFORM_TABLE.len(), 17);
+        for (raw, expected) in [
+            ("cf", "codeforces"),
+            ("Codeforces", "codeforces"),
+            ("at", "atcoder"),
+            ("ac", "atcoder"),
+            ("atc", "atcoder"),
+            ("atcoder", "atcoder"),
+            ("lg", "luogu"),
+            ("洛谷", "luogu"),
+            ("nc", "nowcoder"),
+            ("牛客", "nowcoder"),
+            ("vj", "vjudge"),
+            ("libreoj", "loj"),
+            ("hdoj", "hdu"),
+            ("lc", "leetcode"),
+            ("力扣", "leetcode"),
+            ("pintia", "pta"),
+            ("cc", "codechef"),
+            ("cfgym", "gym"),
+            ("cf-gym", "gym"),
+            ("qoj", "qoj"),
+            ("uoj", "uoj"),
+            ("poj", "poj"),
+            ("acwing", "acwing"),
+            ("spoj", "spoj"),
+            ("kattis", "kattis"),
+        ] {
+            assert_eq!(normalize_platform_id(raw), expected, "raw={raw}");
+        }
+        assert_eq!(normalize_platform_id("  MyCustomOJ  "), "mycustomoj");
     }
 }

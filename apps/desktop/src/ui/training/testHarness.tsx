@@ -16,8 +16,6 @@ import { DifficultyCard } from "./DifficultyCard";
 import { OverviewTab } from "./OverviewTab";
 import { ProgressionLoadError } from "./progressionBridge";
 import {
-  applyOptimisticDomainSkillStatus,
-  applyOptimisticSkillStatus,
   type SkillManualStatus,
   type TrainingProgression,
 } from "./progressionLogic";
@@ -494,6 +492,7 @@ function makeSampleProgression(): TrainingProgression {
             skillNodes: ["bit"],
             items: [
               {
+                key: "luogu:P3374",
                 platform: "luogu",
                 problemKey: "P3374",
                 problemId: null,
@@ -510,6 +509,7 @@ function makeSampleProgression(): TrainingProgression {
                 hasEditorial: false,
               },
               {
+                key: "luogu:P3368",
                 platform: "luogu",
                 problemKey: "P3368",
                 problemId: null,
@@ -913,11 +913,35 @@ function TrainingTestHarness() {
             fetchPractice={() => makeEmptyPractice()}
             fetchProgression={() => liveProgression}
             setSkillStatus={(nodeId: string, status: SkillManualStatus) => {
-              liveProgression = applyOptimisticSkillStatus(liveProgression, nodeId, status);
+              liveProgression = {
+                ...liveProgression,
+                nodes: liveProgression.nodes.map((n) =>
+                  n.id === nodeId
+                    ? {
+                        ...n,
+                        manualStatus: status,
+                        level: status === "auto" ? n.provenLevel : status,
+                        selfAssessed: status === "proficient",
+                      }
+                    : n,
+                ),
+              };
               return { ok: true, data: liveProgression };
             }}
             setDomainSkillStatus={(domainId: string, status: SkillManualStatus) => {
-              liveProgression = applyOptimisticDomainSkillStatus(liveProgression, domainId, status);
+              liveProgression = {
+                ...liveProgression,
+                nodes: liveProgression.nodes.map((n) =>
+                  n.domain === domainId
+                    ? {
+                        ...n,
+                        manualStatus: status,
+                        level: status === "auto" ? n.provenLevel : status,
+                        selfAssessed: status === "proficient",
+                      }
+                    : n,
+                ),
+              };
               return { ok: true, data: liveProgression };
             }}
             markAchievementsSeen={() => {

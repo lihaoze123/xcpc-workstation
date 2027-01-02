@@ -3,9 +3,12 @@
 
 import type {
   BoardContestSummaryJs,
+  BoardListEntryJs,
   BoardProblemCellJs,
   BoardRowJs,
+  BoardSectionJs,
   BoardStandingsJs,
+  BoardTypeTabJs,
   InfoSourceJs,
   NavCategoryGroupJs,
   NavEntryJs,
@@ -536,64 +539,25 @@ export function filterStandingsRows(
 }
 
 const FORMAL_SUFFIX = /\s*[-–—]?\s*正式赛\s*$/;
-const WARMUP_SUFFIX = /\s*[-–—]?\s*(热身赛|warm-?up)\s*$/i;
-const WARMUP_KEY = /[-_]warm-?up$/i;
+
+/** Locale-neutral fallback keys emitted by Rust Core `xcpc-info::board_model`. */
+export const BOARD_FALLBACK_TYPE_OTHER = "__other__";
+export const BOARD_FALLBACK_SECTION_UNDATED = "__undated__";
+
+/** One row of the contest picker: a contest and the warmup folded under it, if any. */
+export type BoardListEntry = BoardListEntryJs;
+
+/** A section of a type: a season, province or school (`label == null`: the type's own contests). */
+export type BoardSection = BoardSectionJs;
+
+/** A browse tab: one type and its sections. */
+export type BoardTypeTab = BoardTypeTabJs;
 
 /** The list title of a contest: its title without a trailing 「- 正式赛」 (its warmup is folded under it). */
 export function boardDisplayTitle(title: string): string {
   const stripped = title.replace(FORMAL_SUFFIX, "").trim();
   return stripped || title.trim();
 }
-
-/** True when a contest is a warmup (`…-warmup` key or a title ending in 「热身赛」/ "warmup"). */
-export function isWarmupContest(c: Pick<BoardContestSummaryJs, "id" | "title">): boolean {
-  return WARMUP_KEY.test(c.id) || WARMUP_SUFFIX.test(c.title.trim());
-}
-
-function warmupBaseTitle(title: string): string {
-  return title.replace(WARMUP_SUFFIX, "").replace(FORMAL_SUFFIX, "").trim();
-}
-
-/** One row of the contest picker: a contest and the warmup folded under it, if any. */
-export interface BoardListEntry {
-  contest: BoardContestSummaryJs;
-  warmup: BoardContestSummaryJs | null;
-}
-
-/**
- * Folds each warmup under its formal contest: same source, and the same id without the
- * `-warmup` suffix or the same title without 「热身赛」/「正式赛」. Warmups without a pair stay
- * as rows of their own.
- */
-export function pairBoardWarmups(contests: readonly BoardContestSummaryJs[]): BoardListEntry[] {
-  const formalById = new Map<string, BoardContestSummaryJs>();
-  const formalByTitle = new Map<string, BoardContestSummaryJs>();
-  for (const c of contests) {
-    if (isWarmupContest(c)) continue;
-    formalById.set(c.id, c);
-    formalByTitle.set(`${c.sourceId}\u0000${warmupBaseTitle(c.title)}`, c);
-  }
-  const warmupOf = new Map<string, BoardContestSummaryJs>();
-  const standalone = new Set<string>();
-  for (const c of contests) {
-    if (!isWarmupContest(c)) continue;
-    const byId = formalById.get(c.id.replace(WARMUP_KEY, ""));
-    const formal =
-      (byId && byId.sourceId === c.sourceId ? byId : undefined) ??
-      formalByTitle.get(`${c.sourceId}\u0000${warmupBaseTitle(c.title)}`);
-    if (formal && !warmupOf.has(formal.id)) warmupOf.set(formal.id, c);
-    else standalone.add(c.id);
-  }
-  const out: BoardListEntry[] = [];
-  for (const c of contests) {
-    if (isWarmupContest(c) && !standalone.has(c.id)) continue;
-    out.push({ contest: c, warmup: warmupOf.get(c.id) ?? null });
-  }
-  return out;
-}
-
-/** Types first in this order; the rest keep the order they first appear in (the fallback type last). */
-export const BOARD_TYPE_ORDER: readonly string[] = ["ICPC", "CCPC", "省赛", "校赛"];
 
 /** Short display label for a board type in the toolbar segmented control (S9). */
 export function boardTypeDisplay(key: string): { label: string; tooltip?: string } {
@@ -607,156 +571,6 @@ export function boardTypeDisplay(key: string): { label: string; tooltip?: string
 export function boardShortName(c: Pick<BoardContestSummaryJs, "title" | "meta">): string {
   const short = c.meta.shortTitle?.trim();
   return short || boardDisplayTitle(c.title);
-}
-
-/** A section of a type: a season, province or school (`label == null`: the type's own contests). */
-export interface BoardSection {
-  key: string;
-  /** The type it belongs to (shown as 「类型 › 分节」 in search results). */
-  type: string;
-  label: string | null;
-  entries: BoardListEntry[];
-}
-
-/** A browse tab: one type and its sections. */
-export interface BoardTypeTab {
-  key: string;
-  sections: BoardSection[];
-  count: number;
-}
-
-/**
- * Where a contest sits: its source's `group`, or `[otherLabel, year]` when the source gave none
- * (`undatedLabel` without a year).
- */
-export function boardGroupPath(
-  c: Pick<BoardContestSummaryJs, "year" | "meta">,
-  otherLabel: string,
-  undatedLabel: string,
-): { type: string; section: string | null; fallback: boolean } {
-  const group = (c.meta.group ?? []).map((g) => g.trim()).filter(Boolean);
-  if (group.length > 0) return { type: group[0], section: group[1] ?? null, fallback: false };
-  const year = typeof c.year === "number" && Number.isFinite(c.year) ? String(c.year) : undatedLabel;
-  return { type: otherLabel, section: year, fallback: true };
-}
-
-/**
- * Orders keys as the sources list them, merging the sources' lists: the longest list is the
- * base, and each key another source adds lands right after its predecessor in that source (or
- * before its successor), so two sources interleave instead of one sorting wholly first.
- */
-function mergeSourceOrders(seen: Map<string, Map<string, number>>, firstSeen: Map<string, number>): string[] {
-  const perSource = new Map<string, [string, number][]>();
-  for (const [key, bySource] of seen) {
-    for (const [source, order] of bySource) {
-      const list = perSource.get(source);
-      if (list) list.push([key, order]);
-      else perSource.set(source, [[key, order]]);
-    }
-  }
-  const lists = [...perSource.values()].map((list) =>
-    list.sort((x, y) => x[1] - y[1] || (firstSeen.get(x[0]) ?? 0) - (firstSeen.get(y[0]) ?? 0)).map(([key]) => key),
-  );
-  lists.sort((x, y) => y.length - x.length || (firstSeen.get(x[0]) ?? 0) - (firstSeen.get(y[0]) ?? 0));
-  const out: string[] = [];
-  for (const list of lists) {
-    list.forEach((key, i) => {
-      if (out.includes(key)) return;
-      const prev = list.slice(0, i).reverse().find((k) => out.includes(k));
-      if (prev !== undefined) {
-        out.splice(out.indexOf(prev) + 1, 0, key);
-        return;
-      }
-      const next = list.slice(i + 1).find((k) => out.includes(k));
-      if (next !== undefined) out.splice(out.indexOf(next), 0, key);
-      else out.push(key);
-    });
-  }
-  return out;
-}
-
-/**
- * Builds the browse tree: types (`BOARD_TYPE_ORDER` first, then in the sources' own order, the
- * fallback type last) → sections (the sources' order, or year descending under the fallback
- * type) → contests (newest first). Same-named types and sections from several sources merge; the
- * same contest from two sources stays twice.
- */
-export function buildBoardTree(entries: readonly BoardListEntry[], otherLabel: string, undatedLabel: string): BoardTypeTab[] {
-  interface SectionAcc {
-    label: string | null;
-    entries: BoardListEntry[];
-  }
-  interface TypeAcc {
-    fallback: boolean;
-    count: number;
-    sections: Map<string, SectionAcc>;
-    sectionOrder: Map<string, Map<string, number>>;
-    sectionSeen: Map<string, number>;
-  }
-  const types = new Map<string, TypeAcc>();
-  const typeOrder = new Map<string, Map<string, number>>();
-  const typeSeen = new Map<string, number>();
-  const note = (orders: Map<string, Map<string, number>>, key: string, source: string, order: number) => {
-    let bySource = orders.get(key);
-    if (!bySource) orders.set(key, (bySource = new Map()));
-    bySource.set(source, Math.min(bySource.get(source) ?? Number.POSITIVE_INFINITY, order));
-  };
-  entries.forEach((e, i) => {
-    const path = boardGroupPath(e.contest, otherLabel, undatedLabel);
-    // Without `indexOrder` (a native source), the list position stands in.
-    const order = e.contest.meta.indexOrder ?? i;
-    const source = e.contest.sourceId;
-    let t = types.get(path.type);
-    if (!t) {
-      t = { fallback: path.fallback, count: 0, sections: new Map(), sectionOrder: new Map(), sectionSeen: new Map() };
-      types.set(path.type, t);
-      typeSeen.set(path.type, i);
-    }
-    note(typeOrder, path.type, source, order);
-    t.count += 1;
-    const skey = path.section ?? "";
-    let sec = t.sections.get(skey);
-    if (!sec) {
-      sec = { label: path.section, entries: [] };
-      t.sections.set(skey, sec);
-      t.sectionSeen.set(skey, i);
-    }
-    note(t.sectionOrder, skey, source, order);
-    sec.entries.push(e);
-  });
-  const startOf = (e: BoardListEntry) => e.contest.startTime ?? Number.NEGATIVE_INFINITY;
-  const typeRank = new Map(mergeSourceOrders(typeOrder, typeSeen).map((k, i) => [k, i]));
-  const typeTier = (key: string, t: TypeAcc): number => (t.fallback ? 2 : BOARD_TYPE_ORDER.includes(key) ? 0 : 1);
-  return [...types.entries()]
-    .sort(
-      (a, b) =>
-        typeTier(a[0], a[1]) - typeTier(b[0], b[1]) ||
-        BOARD_TYPE_ORDER.indexOf(a[0]) - BOARD_TYPE_ORDER.indexOf(b[0]) ||
-        (typeRank.get(a[0]) ?? 0) - (typeRank.get(b[0]) ?? 0),
-    )
-    .map(([key, t]) => {
-      let keys = [...t.sections.keys()];
-      if (t.fallback) {
-        // Year sections: newest first, the undated one last.
-        const year = (k: string) => {
-          const y = Number(t.sections.get(k)?.label);
-          return Number.isFinite(y) ? y : Number.NEGATIVE_INFINITY;
-        };
-        keys.sort((a, b) => year(b) - year(a));
-      } else {
-        keys = mergeSourceOrders(t.sectionOrder, t.sectionSeen);
-      }
-      return {
-        key,
-        count: t.count,
-        sections: keys.map((skey) => ({
-          key: `${key}::${skey}`,
-          type: key,
-          label: t.sections.get(skey)!.label,
-          entries: [...t.sections.get(skey)!.entries].sort((a, b) => startOf(b) - startOf(a)),
-        })),
-      };
-    });
 }
 
 /** `MM-DD` of a Unix timestamp (the year is the section header). */
