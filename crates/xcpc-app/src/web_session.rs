@@ -144,6 +144,11 @@ impl WebSessionProxy for DesktopWebSessionBridge {
         if !self.is_logged_in(plugin_id) {
             return Ok(None);
         }
+        // WebView fetch proxy only supports UTF-8 text request bodies; binary (`body_base64`)
+        // and `multipart/form-data` uploads fall back to the host HTTP client.
+        if req.body_base64.is_some() || req.multipart.is_some() {
+            return Ok(None);
+        }
         let seq = self.next_id.fetch_add(1, Ordering::Relaxed);
         let id = format!("wf-{seq}");
         let timeout_ms = req.timeout_ms.unwrap_or(15_000).clamp(1_000, 60_000);
@@ -190,5 +195,52 @@ impl WebSessionProxy for DesktopWebSessionBridge {
                 )))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_web_session_bridge_declines_binary_and_multipart_requests() {
+        let bridge = DesktopWebSessionBridge::new();
+        bridge.set_logged_in("demo-plugin", true);
+
+        let bin_req = HttpRequest {
+            url: "https://example.com/upload".into(),
+            method: "POST".into(),
+            headers: BTreeMap::new(),
+            body: None,
+            body_base64: Some("AQID".into()),
+            multipart: None,
+            timeout_ms: Some(1_000),
+            response_type: HttpResponseType::Text,
+        };
+        assert!(
+            bridge.try_fetch("demo-plugin", &bin_req).unwrap().is_none(),
+            "binary body_base64 request must fall back to host HTTP client"
+        );
+
+        let mp_req = HttpRequest {
+            url: "https://example.com/upload".into(),
+            method: "POST".into(),
+            headers: BTreeMap::new(),
+            body: None,
+            body_base64: None,
+            multipart: Some(vec![xcpc_plugin::MultipartPart {
+                name: "file".into(),
+                filename: Some("a.bin".into()),
+                content_type: None,
+                text: None,
+                content_base64: Some("AQID".into()),
+            }]),
+            timeout_ms: Some(1_000),
+            response_type: HttpResponseType::Text,
+        };
+        assert!(
+            bridge.try_fetch("demo-plugin", &mp_req).unwrap().is_none(),
+            "multipart request must fall back to host HTTP client"
+        );
     }
 }

@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::types::{CreateProblemFromUrlResultJs, ResolvedProblemUrlJs, difficulty_from_js};
+
 use xcpc_convert::publish::{self, FreezeOutcome};
 use xcpc_domain::{
     AuditFailOn, BatchReport, CheckStage, ContestMeta, ContestMetaPatch, DeleteGroupReport,
@@ -337,4 +339,179 @@ pub fn verify_external_contest(
 
 pub fn render_external_contest_markdown(report: &ExternalContestReport) -> String {
     xcpc_judge::render_external_contest_markdown(report)
+}
+
+// ── Desktop State: URL Problem Resolution & Creation ───────────────────────
+
+impl crate::state::State {
+    // ---- Resolve & Create Problem from URL ---------------------------------------------
+
+    pub fn resolve_problem_url(&self, url: &str) -> ResolvedProblemUrlJs {
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            return ResolvedProblemUrlJs {
+                ok: false,
+                error: Some("URL cannot be empty".to_owned()),
+                ..Default::default()
+            };
+        }
+
+        let engine = match self.sync_engine() {
+            Ok(e) => e,
+            Err(err) => {
+                return ResolvedProblemUrlJs {
+                    ok: false,
+                    error: Some(err),
+                    ..Default::default()
+                };
+            }
+        };
+
+        let resolved = match engine.resolve_problem_url(trimmed) {
+            Ok(Some(r)) => r,
+            Ok(None) => {
+                return ResolvedProblemUrlJs {
+                    ok: false,
+                    error: Some("unsupported problem URL".to_owned()),
+                    ..Default::default()
+                };
+            }
+            Err(err) => {
+                return ResolvedProblemUrlJs {
+                    ok: false,
+                    error: Some(err.to_string()),
+                    ..Default::default()
+                };
+            }
+        };
+
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let existing_problem_id = ws.as_ref().and_then(|w| {
+            w.find_problem_by_source(&resolved.platform, &resolved.problem_key)
+                .ok()
+                .flatten()
+        });
+
+        ResolvedProblemUrlJs {
+            ok: true,
+            platform: resolved.platform,
+            problem_key: resolved.problem_key,
+            suggested_slug: resolved.suggested_slug,
+            title: resolved.title,
+            tags: resolved.tags,
+            url: resolved.url,
+            existing_problem_id,
+            error: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_problem_from_url(
+        &self,
+        id: &str,
+        title: &str,
+        platform: &str,
+        source_id: &str,
+        url: &str,
+        tags: Vec<String>,
+        difficulty: Option<u32>,
+    ) -> CreateProblemFromUrlResultJs {
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return CreateProblemFromUrlResultJs {
+                ok: false,
+                code: Some("no_workspace".to_owned()),
+                error: Some("no workspace is open".to_owned()),
+                ..Default::default()
+            };
+        };
+
+        let plat = platform.trim();
+        let src_id = source_id.trim();
+        if !plat.is_empty()
+            && !src_id.is_empty()
+            && let Ok(Some(existing)) = ws.find_problem_by_source(plat, src_id)
+        {
+            return CreateProblemFromUrlResultJs {
+                ok: true,
+                problem_id: existing,
+                existed: true,
+                code: None,
+                error: None,
+            };
+        }
+
+        let mut sources = Vec::new();
+        if !plat.is_empty() && !src_id.is_empty() {
+            sources.push(ProblemSource {
+                platform: plat.to_owned(),
+                id: src_id.to_owned(),
+                url: (!url.trim().is_empty()).then(|| url.trim().to_owned()),
+                difficulty: None,
+            });
+        }
+
+        let options = CreateProblemOptions {
+            sources,
+            tags,
+            difficulty: difficulty_from_js(difficulty),
+        };
+        let pid = id.trim();
+        let clean_title = if title.trim().is_empty() {
+            pid
+        } else {
+            title.trim()
+        };
+
+        match ws.create_problem_with_options(pid, clean_title, &options) {
+            Ok(_) => {
+                // Best-effort: fetch full statement_md and samples from the OJ plugin and
+                // persist them atomically into `statement.md` and `samples/`.
+                let trimmed_url = url.trim();
+                if !trimmed_url.is_empty()
+                    && let Ok(dir) = self.effective_data_dir()
+                {
+                    let engine = SyncEngine::default_for_data_dir(dir);
+                    if let Ok(Some(resolved)) =
+                        engine.resolve_problem_url_with_statement(trimmed_url)
+                    {
+                        let _ = xcpc_sync::persist_resolved_statement_and_samples(
+                            &ws,
+                            pid,
+                            resolved.statement_md.as_deref(),
+                            &resolved.samples,
+                        );
+                    }
+                }
+                let _ = self
+                    .session
+                    .core
+                    .lock()
+                    .unwrap()
+                    .index
+                    .refresh_problem(&ws, pid);
+                self.invalidate_cache();
+                CreateProblemFromUrlResultJs {
+                    ok: true,
+                    problem_id: pid.to_owned(),
+                    existed: false,
+                    code: None,
+                    error: None,
+                }
+            }
+            Err(e) => CreateProblemFromUrlResultJs {
+                ok: false,
+                problem_id: String::new(),
+                existed: false,
+                code: Some(e.code().to_owned()),
+                error: Some(e.to_string()),
+            },
+        }
+    }
 }

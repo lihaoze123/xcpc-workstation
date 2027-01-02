@@ -364,7 +364,8 @@ pub(crate) fn run_export(cli: &Cli, args: &ExportArgs) -> Result<ExitCode, Fatal
     };
 
     let data_dir = resolve_data_dir()?;
-    let output = xcpc_app::plugins::run_plugin_exporter(&data_dir, plugin_id, exporter_id, &ctx)?;
+    let output =
+        xcpc_app::plugins::run_plugin_exporter(&ws, &data_dir, plugin_id, exporter_id, &ctx)?;
     let written = xcpc_app::plugins::write_plugin_export_output(&ws, &output, &out_dir)?;
 
     if cli.json {

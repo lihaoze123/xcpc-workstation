@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use url::Url;
 use crate::archive::{CreateZipEntry, create_zip, list_zip, read_zip, sha256_encoded};
 use crate::credentials::CredentialStore;
 use crate::error::{PluginError, Result};
-use crate::http::{HttpClient, HttpRequest};
+use crate::http::{HttpClient, HttpRequest, MultipartPart, encode_http_request_body};
 use crate::kv::KvStore;
 use crate::manifest::PluginManifest;
 use crate::render::{
@@ -21,8 +21,9 @@ use crate::render::{
     render_typst_snippet, svg_to_png_base64, svg_to_rgba,
 };
 use crate::workspace::{
-    CreateProblemInput, UpdateProblemPatch, UpsertSnippetInput, WorkspaceReader, WorkspaceSample,
-    WorkspaceWriter,
+    CreateProblemInput, ListProblemFilesOptions, MAX_PROBLEM_FILES_CUMULATIVE_BYTES,
+    ReadProblemFileOptions, UpdateProblemPatch, UpsertSnippetInput, WorkspaceReader,
+    WorkspaceSample, WorkspaceWriter,
 };
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
@@ -87,6 +88,10 @@ struct JsFetchRequest {
     headers: BTreeMap<String, String>,
     #[serde(default)]
     body: Option<String>,
+    #[serde(default, alias = "body_base64")]
+    body_base64: Option<String>,
+    #[serde(default)]
+    multipart: Option<Vec<MultipartPart>>,
     #[serde(default)]
     credential_header: Option<CredentialHeaderSpec>,
     #[serde(default)]
@@ -97,6 +102,26 @@ struct JsFetchRequest {
 
 fn default_get() -> String {
     "GET".to_string()
+}
+
+fn lookup_declared_credential(
+    manifest: &PluginManifest,
+    creds: &dyn CredentialStore,
+    key: &str,
+) -> Result<Option<String>> {
+    let trimmed = key.trim();
+    let declared = !trimmed.is_empty()
+        && manifest
+            .credentials
+            .iter()
+            .any(|spec| spec.key.trim() == trimmed);
+    if !declared {
+        return Err(PluginError::PermissionDenied {
+            plugin_id: manifest.id.clone(),
+            permission: format!("credentials.{trimmed}"),
+        });
+    }
+    creds.get(&manifest.id, trimmed)
 }
 
 #[derive(Debug, Serialize)]
@@ -207,6 +232,12 @@ const HOST_BOOTSTRAP_JS: &str = r#"
       },
       getTrd(id) {
         return JSON.parse(_wsRead("getTrd", JSON.stringify({ id: String(id ?? "") })));
+      },
+      listProblemFiles(problemId, opts) {
+        return JSON.parse(_wsRead("listProblemFiles", JSON.stringify({ problemId: String(problemId ?? ""), opts: opts ?? {} })));
+      },
+      readProblemFile(problemId, relPath, opts) {
+        return JSON.parse(_wsRead("readProblemFile", JSON.stringify({ problemId: String(problemId ?? ""), relPath: String(relPath ?? ""), opts: opts ?? {} })));
       },
       createProblem(draft) {
         return JSON.parse(_wsWrite("createProblem", JSON.stringify(draft ?? {})));
@@ -737,7 +768,7 @@ fn register_native_bridges<'js>(
                         header,
                         key,
                         prefix,
-                    } => match creds.get(&manifest.id, &key) {
+                    } => match lookup_declared_credential(&manifest, creds.as_ref(), &key) {
                         Ok(Some(secret)) => {
                             let val = match prefix {
                                 Some(p) => format!("{p}{secret}"),
@@ -755,7 +786,7 @@ fn register_native_bridges<'js>(
                     },
                     CredentialHeaderSpec::Map(map) => {
                         for (header, key) in map {
-                            match creds.get(&manifest.id, &key) {
+                            match lookup_declared_credential(&manifest, creds.as_ref(), &key) {
                                 Ok(Some(secret)) => {
                                     credential_header_names.push(header.to_ascii_lowercase());
                                     headers.insert(header, secret);
@@ -770,6 +801,24 @@ fn register_native_bridges<'js>(
                         }
                     }
                 }
+            }
+
+            // Validate mutually exclusive payload fields, base64, multipart headers, and 20 MiB limit
+            // up front so both MockHttpClient and WebSessionProxy see validated requests.
+            let validation_req = HttpRequest {
+                url: url.to_string(),
+                method: parsed.method.clone(),
+                headers: headers.clone(),
+                body: parsed.body.clone(),
+                body_base64: parsed.body_base64.clone(),
+                multipart: parsed.multipart.clone(),
+                timeout_ms: parsed.timeout_ms,
+                response_type: parsed.response_type,
+            };
+            if let Err(e) = encode_http_request_body(&validation_req) {
+                let msg = e.to_string();
+                *last_err.lock().unwrap() = Some(e);
+                return Err(Exception::throw_message(&ctx, &msg));
             }
 
             // If no explicit Cookie header was provided (manual Cookie takes precedence)
@@ -788,15 +837,7 @@ fn register_native_bridges<'js>(
                         .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
                     && url.port_or_known_default() == wl_url.port_or_known_default();
                 if same_origin {
-                    let proxy_req = HttpRequest {
-                        url: url.to_string(),
-                        method: parsed.method.clone(),
-                        headers: headers.clone(),
-                        body: parsed.body.clone(),
-                        timeout_ms: parsed.timeout_ms,
-                        response_type: parsed.response_type,
-                    };
-                    match crate::http::try_web_session_fetch(&manifest.id, &proxy_req) {
+                    match crate::http::try_web_session_fetch(&manifest.id, &validation_req) {
                         Ok(Some(resp)) => {
                             return serde_json::to_string(&resp)
                                 .map_err(|e| Exception::throw_message(&ctx, &e.to_string()));
@@ -815,6 +856,8 @@ fn register_native_bridges<'js>(
             let mut current_url = url;
             let mut current_method = parsed.method;
             let mut current_body = parsed.body;
+            let mut current_body_base64 = parsed.body_base64;
+            let mut current_multipart = parsed.multipart;
             let mut redirect_count = 0usize;
 
             let resp = loop {
@@ -823,6 +866,8 @@ fn register_native_bridges<'js>(
                     method: current_method.clone(),
                     headers: headers.clone(),
                     body: current_body.clone(),
+                    body_base64: current_body_base64.clone(),
+                    multipart: current_multipart.clone(),
                     timeout_ms: parsed.timeout_ms,
                     response_type: parsed.response_type,
                 };
@@ -912,6 +957,8 @@ fn register_native_bridges<'js>(
                 {
                     current_method = "GET".to_string();
                     current_body = None;
+                    current_body_base64 = None;
+                    current_multipart = None;
                 }
                 current_url = next_url;
             };
@@ -926,11 +973,11 @@ fn register_native_bridges<'js>(
 
     // 2. host.credentials.get
     {
-        let plugin_id = host_ctx.manifest.id.clone();
+        let manifest = host_ctx.manifest.clone();
         let creds = Arc::clone(&host_ctx.credentials);
         let last_err = Arc::clone(last_host_error);
         let func = Function::new(ctx.clone(), move |ctx: Ctx<'js>, key: String| {
-            match creds.get(&plugin_id, &key) {
+            match lookup_declared_credential(&manifest, creds.as_ref(), &key) {
                 Ok(v) => Ok(v),
                 Err(e) => {
                     let msg = e.to_string();
@@ -1045,6 +1092,7 @@ fn register_native_bridges<'js>(
         let allowed_read = host_ctx.manifest.permissions.workspace_read;
         let ws = host_ctx.workspace.clone();
         let last_err = Arc::clone(last_host_error);
+        let cumulative_problem_bytes = Arc::new(AtomicU64::new(0));
         let func_read = Function::new(
             ctx.clone(),
             move |ctx: Ctx<'js>, method: String, args_json: String| {
@@ -1099,6 +1147,57 @@ fn register_native_bridges<'js>(
                     "getTrd" => reader
                         .get_trd(&id_arg())
                         .and_then(|v| Ok(serde_json::to_string(&v)?)),
+                    "listProblemFiles" => (|| -> crate::Result<String> {
+                        let problem_id = args
+                            .get("problemId")
+                            .or_else(|| args.get("id"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let opts: ListProblemFilesOptions = args
+                            .get("opts")
+                            .cloned()
+                            .map(serde_json::from_value)
+                            .transpose()
+                            .map_err(|e| PluginError::InvalidArgument(e.to_string()))?
+                            .unwrap_or_default();
+                        let v = reader.list_problem_files(problem_id, &opts)?;
+                        Ok(serde_json::to_string(&v)?)
+                    })(),
+                    "readProblemFile" => (|| -> crate::Result<String> {
+                        let problem_id = args
+                            .get("problemId")
+                            .or_else(|| args.get("id"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let rel_path = args
+                            .get("relPath")
+                            .or_else(|| args.get("path"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let opts: ReadProblemFileOptions = args
+                            .get("opts")
+                            .cloned()
+                            .map(serde_json::from_value)
+                            .transpose()
+                            .map_err(|e| PluginError::InvalidArgument(e.to_string()))?
+                            .unwrap_or_default();
+                        match reader.read_problem_file(problem_id, rel_path, &opts)? {
+                            Some(file) => {
+                                let prev = cumulative_problem_bytes
+                                    .fetch_add(file.size, Ordering::Relaxed);
+                                if prev.saturating_add(file.size)
+                                    > MAX_PROBLEM_FILES_CUMULATIVE_BYTES
+                                {
+                                    Err(PluginError::InvalidPackage(format!(
+                                        "cumulative problem file reads exceed limit ({MAX_PROBLEM_FILES_CUMULATIVE_BYTES} bytes)"
+                                    )))
+                                } else {
+                                    Ok(serde_json::to_string(&Some(file))?)
+                                }
+                            }
+                            None => Ok(serde_json::to_string(&Option::<serde_json::Value>::None)?),
+                        }
+                    })(),
                     other => Err(PluginError::InvalidArgument(format!(
                         "unknown workspace read method '{other}'"
                     ))),

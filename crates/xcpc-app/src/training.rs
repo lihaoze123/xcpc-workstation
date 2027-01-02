@@ -1,6 +1,24 @@
 //! Headless training orchestration helpers shared by the CLI and application layer.
 
 use std::path::Path;
+use std::str::FromStr;
+use std::sync::atomic::Ordering;
+
+use xcpc_domain::{LocalizedText, ProblemSheetDef};
+use xcpc_plugin::{PluginCapability, PluginManager};
+use xcpc_sync::{
+    TimeWindow, ToggleSheetItemAcRequest, compute_progression,
+    compute_training_dashboard_with_resolver, current_unix_secs, load_plugin_progression_packs,
+    local_tz_offset_secs, progression_workspace_key, query_contests,
+    query_submissions_with_resolver, read_progression_config, resolve_progression_definitions,
+    save_workspace_sheet, set_skill_node_manual_status, toggle_sheet_item_ac,
+    upsert_workspace_sheet_section,
+};
+
+use crate::types::{
+    ActionResult, JsonReportResultJs, ManualLogResultJs, TrainingSubmissionsQueryJs,
+    difficulty_from_js,
+};
 
 use xcpc_domain::{
     SkillManualStatus, SyncedProblemStatus, TrainingLogEntry, TrainingLogStatus, TrainingStatus,
@@ -626,4 +644,800 @@ pub fn bind_practice_problem(
 ) -> Result<xcpc_domain::TrainingBindings, (String, String)> {
     let pm = xcpc_plugin::PluginManager::new(data_dir);
     crate::practice::bind_problem(ws, &pm, data_dir, contest_id, label, url)
+}
+
+// ── Desktop State: Training Dashboard, Progression, Sheets & Difficulty ────
+
+impl crate::state::State {
+    // ---- Phase 4B: Training Dashboard, Contests Calendar, Submissions & Ingest ---------
+
+    pub fn training_dashboard(
+        &self,
+        window: Option<String>,
+        heatmap_year: Option<i32>,
+        tag_min_difficulty: Option<u32>,
+    ) -> crate::training_types::TrainingDashboardResultJs {
+        use crate::training_types::{TrainingDashboardJs, TrainingDashboardResultJs};
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => return TrainingDashboardResultJs::err("data_dir", err),
+        };
+        let parsed_window = match window.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => match TimeWindow::from_str(raw) {
+                Ok(w) => w,
+                Err(err) => return TrainingDashboardResultJs::err("invalid", err),
+            },
+            None => TimeWindow::All,
+        };
+        let db = match SyncDb::open(&dir) {
+            Ok(db) => db,
+            Err(err) => return TrainingDashboardResultJs::from_sync_error(&err),
+        };
+        let config = SyncConfig::load(&dir).unwrap_or_default();
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let query = TrainingDashboardQuery {
+            window: parsed_window,
+            heatmap_year,
+            tag_min_difficulty: difficulty_from_js(tag_min_difficulty),
+            platform: None,
+            now_unix: None,
+        };
+        let resolver = DifficultyResolver::from_data_dir(&dir);
+        match compute_training_dashboard_with_resolver(&db, &config, ws.as_ref(), &query, &resolver)
+        {
+            Ok(dashboard) => TrainingDashboardResultJs::ok(TrainingDashboardJs::from(dashboard)),
+            Err(err) => TrainingDashboardResultJs::from_sync_error(&err),
+        }
+    }
+
+    // ---- Phase 8: Training Progression (Skill Tree, Problem Sheets & Achievements) -----
+
+    fn vp_upsolve_keys(
+        &self,
+        ws: Option<&Workspace>,
+        db: &SyncDb,
+    ) -> std::collections::HashSet<(String, String)> {
+        let Some(ws) = ws else {
+            return std::collections::HashSet::new();
+        };
+        let Ok((_, svc)) = self.open_info_service() else {
+            return std::collections::HashSet::new();
+        };
+        crate::practice::vp_post_contest_ac_keys(&svc, ws, db)
+    }
+
+    pub fn platform_display_table(&self) -> crate::training_types::PlatformDisplayTableResultJs {
+        let table = xcpc_domain::platform_display_table();
+        let platforms = table
+            .iter()
+            .map(crate::training_types::CorePlatformDisplayInfoJs::from)
+            .collect();
+        crate::training_types::PlatformDisplayTableResultJs {
+            ok: true,
+            platforms,
+            error: None,
+            code: None,
+        }
+    }
+
+    pub(crate) fn compute_current_progression(
+        &self,
+        preset: Option<String>,
+    ) -> Result<
+        xcpc_sync::TrainingProgression,
+        Box<crate::training_types::TrainingProgressionResultJs>,
+    > {
+        use crate::training_types::TrainingProgressionResultJs;
+        let dir = self
+            .effective_data_dir()
+            .map_err(|err| Box::new(TrainingProgressionResultJs::err("data_dir", err)))?;
+        let db = SyncDb::open(&dir)
+            .map_err(|err| Box::new(TrainingProgressionResultJs::from_sync_error(&err)))?;
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
+        let preset_override = preset
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
+        let vp_post_contest_ac_keys = self.vp_upsolve_keys(ws.as_ref(), &db);
+        let opts = ProgressionOptions {
+            preset_override,
+            workspace_key: Some(progression_workspace_key(ws.as_ref())),
+            plugin_presets,
+            plugin_overlays,
+            plugin_sheets,
+            tz_offset_secs: Some(local_tz_offset_secs()),
+            now_unix: Some(current_unix_secs()),
+            verified_snippets_override: None,
+            difficulty_resolver,
+            vp_post_contest_ac_keys,
+        };
+        compute_progression(&db, ws.as_ref(), &opts)
+            .map_err(|err| Box::new(TrainingProgressionResultJs::from_sync_error(&err)))
+    }
+
+    pub(crate) fn resolve_skill_node_names(
+        &self,
+        ws: Option<&Workspace>,
+    ) -> Result<Vec<(String, LocalizedText)>, JsonReportResultJs> {
+        let dir = self
+            .effective_data_dir()
+            .map_err(|err| JsonReportResultJs::err("data_dir", err))?;
+        let (plugin_presets, plugin_overlays, _) = load_plugin_progression_packs(&dir);
+        let ws_config = match ws {
+            Some(ws) => read_progression_config(ws)
+                .map_err(|err| JsonReportResultJs::from_sync_error(&err))?,
+            None => xcpc_domain::ProgressionConfig::default(),
+        };
+        let resolved =
+            resolve_progression_definitions(None, &plugin_presets, &plugin_overlays, &ws_config)
+                .map_err(|err| JsonReportResultJs::from_sync_error(&err))?;
+        Ok(resolved
+            .tree
+            .nodes
+            .into_iter()
+            .map(|n| (n.id, n.name))
+            .collect())
+    }
+
+    pub fn training_progression(
+        &self,
+        preset: Option<String>,
+    ) -> crate::training_types::TrainingProgressionResultJs {
+        use crate::training_types::{TrainingProgressionJs, TrainingProgressionResultJs};
+        match self.compute_current_progression(preset) {
+            Ok(progression) => {
+                TrainingProgressionResultJs::ok(TrainingProgressionJs::from(progression))
+            }
+            Err(err_res) => *err_res,
+        }
+    }
+
+    pub fn training_skill_set(
+        &self,
+        node_id: &str,
+        status: &str,
+    ) -> crate::training_types::TrainingProgressionResultJs {
+        use crate::training_types::{TrainingProgressionJs, TrainingProgressionResultJs};
+        let node_id = node_id.trim();
+        if node_id.is_empty() {
+            return TrainingProgressionResultJs::err("invalid", "skill node ID cannot be empty");
+        }
+        let parsed_status = match SkillManualStatus::from_str(status.trim()) {
+            Ok(s) => s,
+            Err(err) => return TrainingProgressionResultJs::err("invalid", err),
+        };
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return TrainingProgressionResultJs::err("no_workspace", "no workspace is open");
+        };
+        if ws.is_read_only() {
+            return TrainingProgressionResultJs::err(
+                "read_only",
+                "the workspace is open read-only",
+            );
+        }
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => return TrainingProgressionResultJs::err("data_dir", err),
+        };
+        let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
+        let ws_config = match read_progression_config(&ws) {
+            Ok(c) => c,
+            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
+        };
+        let resolved = match resolve_progression_definitions(
+            None,
+            &plugin_presets,
+            &plugin_overlays,
+            &ws_config,
+        ) {
+            Ok(r) => r,
+            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
+        };
+        let known_node = resolved.tree.nodes.iter().any(|n| n.id == node_id)
+            || plugin_presets
+                .iter()
+                .any(|p| p.tree.nodes.iter().any(|n| n.id == node_id));
+        if !known_node {
+            return TrainingProgressionResultJs::err(
+                "not_found",
+                format!("unknown skill node '{node_id}' in active skill tree"),
+            );
+        }
+        if let Err(err) = set_skill_node_manual_status(&ws, node_id, parsed_status) {
+            return TrainingProgressionResultJs::from_sync_error(&err);
+        }
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
+
+        let db = match SyncDb::open(&dir) {
+            Ok(db) => db,
+            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
+        };
+        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
+        let opts = ProgressionOptions {
+            preset_override: None,
+            workspace_key: Some(progression_workspace_key(Some(&ws))),
+            plugin_presets,
+            plugin_overlays,
+            plugin_sheets,
+            tz_offset_secs: Some(local_tz_offset_secs()),
+            now_unix: Some(current_unix_secs()),
+            verified_snippets_override: None,
+            difficulty_resolver,
+            vp_post_contest_ac_keys: self.vp_upsolve_keys(Some(&ws), &db),
+        };
+        match compute_progression(&db, Some(&ws), &opts) {
+            Ok(progression) => {
+                TrainingProgressionResultJs::ok(TrainingProgressionJs::from(progression))
+            }
+            Err(err) => TrainingProgressionResultJs::from_sync_error(&err),
+        }
+    }
+
+    pub fn training_domain_skill_set(
+        &self,
+        domain_id: &str,
+        status: &str,
+    ) -> crate::training_types::TrainingProgressionResultJs {
+        use crate::training_types::{TrainingProgressionJs, TrainingProgressionResultJs};
+        let domain_id = domain_id.trim();
+        if domain_id.is_empty() {
+            return TrainingProgressionResultJs::err("invalid", "skill domain ID cannot be empty");
+        }
+        let parsed_status = match SkillManualStatus::from_str(status.trim()) {
+            Ok(s) => s,
+            Err(err) => return TrainingProgressionResultJs::err("invalid", err),
+        };
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return TrainingProgressionResultJs::err("no_workspace", "no workspace is open");
+        };
+        if ws.is_read_only() {
+            return TrainingProgressionResultJs::err(
+                "read_only",
+                "the workspace is open read-only",
+            );
+        }
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => return TrainingProgressionResultJs::err("data_dir", err),
+        };
+        let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
+        let ws_config = match read_progression_config(&ws) {
+            Ok(c) => c,
+            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
+        };
+        let resolved = match resolve_progression_definitions(
+            None,
+            &plugin_presets,
+            &plugin_overlays,
+            &ws_config,
+        ) {
+            Ok(r) => r,
+            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
+        };
+        if !resolved.tree.domains.iter().any(|d| d.id == domain_id) {
+            return TrainingProgressionResultJs::err(
+                "not_found",
+                format!("unknown skill domain '{domain_id}' in active skill tree"),
+            );
+        }
+
+        let db = match SyncDb::open(&dir) {
+            Ok(db) => db,
+            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
+        };
+        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
+        let opts = ProgressionOptions {
+            preset_override: None,
+            workspace_key: Some(progression_workspace_key(Some(&ws))),
+            plugin_presets,
+            plugin_overlays,
+            plugin_sheets,
+            tz_offset_secs: Some(local_tz_offset_secs()),
+            now_unix: Some(current_unix_secs()),
+            verified_snippets_override: None,
+            difficulty_resolver,
+            vp_post_contest_ac_keys: self.vp_upsolve_keys(Some(&ws), &db),
+        };
+        let current_nodes = if parsed_status == SkillManualStatus::Proficient {
+            match compute_progression(&db, Some(&ws), &opts) {
+                Ok(p) => Some(p.nodes),
+                Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
+            }
+        } else {
+            None
+        };
+
+        if let Err(err) = xcpc_sync::set_domain_skill_status(
+            &ws,
+            &resolved.tree,
+            current_nodes.as_deref(),
+            domain_id,
+            parsed_status,
+        ) {
+            return TrainingProgressionResultJs::from_sync_error(&err);
+        }
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
+
+        match compute_progression(&db, Some(&ws), &opts) {
+            Ok(progression) => {
+                TrainingProgressionResultJs::ok(TrainingProgressionJs::from(progression))
+            }
+            Err(err) => TrainingProgressionResultJs::from_sync_error(&err),
+        }
+    }
+
+    pub fn training_achievements_mark_seen(&self) -> ActionResult {
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => return ActionResult::err("data_dir", err),
+        };
+        let db = match SyncDb::open(&dir) {
+            Ok(db) => db,
+            Err(err) => return ActionResult::err("sync_error", err.to_string()),
+        };
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let workspace_key = progression_workspace_key(ws.as_ref());
+        let now_unix = current_unix_secs();
+        let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
+        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
+        let opts = ProgressionOptions {
+            preset_override: None,
+            workspace_key: Some(workspace_key.clone()),
+            plugin_presets,
+            plugin_overlays,
+            plugin_sheets,
+            tz_offset_secs: Some(local_tz_offset_secs()),
+            now_unix: Some(now_unix),
+            verified_snippets_override: None,
+            difficulty_resolver,
+            vp_post_contest_ac_keys: self.vp_upsolve_keys(ws.as_ref(), &db),
+        };
+        let progression = match compute_progression(&db, ws.as_ref(), &opts) {
+            Ok(p) => p,
+            Err(err) => return ActionResult::err("sync_error", err.to_string()),
+        };
+        let current_tiers: Vec<(String, u8)> = progression
+            .achievements
+            .iter()
+            .map(|a| (a.id.clone(), a.current_tier))
+            .collect();
+        match db.mark_achievements_seen(&workspace_key, &current_tiers, now_unix) {
+            Ok(_) => ActionResult::ok(),
+            Err(err) => ActionResult::err("sync_error", err.to_string()),
+        }
+    }
+
+    // ---- Phase 8C: Problem Sheets (3-tier read, workspace CRUD, quick AC toggle) -------
+
+    pub fn list_problem_sheets(&self) -> JsonReportResultJs {
+        match self.compute_current_progression(None) {
+            Ok(progression) => match serde_json::to_string(&progression.sheets) {
+                Ok(json) => JsonReportResultJs {
+                    ok: true,
+                    report_json: Some(json),
+                    markdown: None,
+                    error: None,
+                    code: None,
+                },
+                Err(err) => JsonReportResultJs::err("serialize", err.to_string()),
+            },
+            Err(err_res) => JsonReportResultJs::err(
+                err_res.code.unwrap_or_else(|| "sync_error".to_owned()),
+                err_res.error.unwrap_or_default(),
+            ),
+        }
+    }
+
+    pub fn get_problem_sheet(&self, sheet_id: &str) -> JsonReportResultJs {
+        let sheet_id = sheet_id.trim();
+        if sheet_id.is_empty() {
+            return JsonReportResultJs::err("invalid", "sheet ID cannot be empty");
+        }
+        match self.compute_current_progression(None) {
+            Ok(progression) => match progression.sheets.into_iter().find(|s| s.id == sheet_id) {
+                Some(sheet) => match serde_json::to_string(&sheet) {
+                    Ok(json) => JsonReportResultJs {
+                        ok: true,
+                        report_json: Some(json),
+                        markdown: None,
+                        error: None,
+                        code: None,
+                    },
+                    Err(err) => JsonReportResultJs::err("serialize", err.to_string()),
+                },
+                None => JsonReportResultJs::err(
+                    "not_found",
+                    format!("problem sheet '{sheet_id}' not found"),
+                ),
+            },
+            Err(err_res) => JsonReportResultJs::err(
+                err_res.code.unwrap_or_else(|| "sync_error".to_owned()),
+                err_res.error.unwrap_or_default(),
+            ),
+        }
+    }
+
+    pub fn create_workspace_problem_sheet(
+        &self,
+        req: crate::training_types::CreateWorkspaceSheetRequestJs,
+    ) -> crate::training_types::TrainingProgressionResultJs {
+        use crate::training_types::TrainingProgressionResultJs;
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return TrainingProgressionResultJs::err("no_workspace", "no workspace is open");
+        };
+        if ws.is_read_only() {
+            return TrainingProgressionResultJs::err(
+                "read_only",
+                "the workspace is open read-only",
+            );
+        }
+        if let Err(err) = xcpc_sync::create_workspace_sheet(
+            &ws,
+            &req.id,
+            req.name.into(),
+            req.description.map(Into::into),
+        ) {
+            return TrainingProgressionResultJs::from_sync_error(&err);
+        }
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
+        self.training_progression(None)
+    }
+
+    pub fn upsert_workspace_problem_sheet(&self, sheet_json: &str) -> JsonReportResultJs {
+        let sheet: ProblemSheetDef = match serde_json::from_str(sheet_json) {
+            Ok(s) => s,
+            Err(err) => return JsonReportResultJs::err("invalid", format!("invalid JSON: {err}")),
+        };
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return JsonReportResultJs::err("no_workspace", "no workspace is open");
+        };
+        if ws.is_read_only() {
+            return JsonReportResultJs::err("read_only", "the workspace is open read-only");
+        }
+        {
+            let _lock = match ws.lock_scope(&format!("sheet-{}", sheet.id.trim())) {
+                Ok(lock) => lock,
+                Err(err) => return JsonReportResultJs::err(err.code(), err.to_string()),
+            };
+            if let Err(err) = save_workspace_sheet(&ws, &sheet) {
+                return JsonReportResultJs::from_sync_error(&err);
+            }
+        }
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
+        match self.compute_current_progression(None) {
+            Ok(progression) => match serde_json::to_string(&progression) {
+                Ok(json) => JsonReportResultJs::ok(Some(json), None),
+                Err(err) => JsonReportResultJs::err("serialize", err.to_string()),
+            },
+            Err(err_res) => JsonReportResultJs::err(
+                err_res.code.unwrap_or_else(|| "sync_error".to_owned()),
+                err_res.error.unwrap_or_default(),
+            ),
+        }
+    }
+
+    pub fn upsert_workspace_sheet_section(
+        &self,
+        sheet_id: &str,
+        section: crate::training_types::ProblemSheetSectionInputJs,
+    ) -> crate::training_types::TrainingProgressionResultJs {
+        use crate::training_types::TrainingProgressionResultJs;
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return TrainingProgressionResultJs::err("no_workspace", "no workspace is open");
+        };
+        if ws.is_read_only() {
+            return TrainingProgressionResultJs::err(
+                "read_only",
+                "the workspace is open read-only",
+            );
+        }
+        if let Err(err) = upsert_workspace_sheet_section(&ws, sheet_id.trim(), section.into()) {
+            return TrainingProgressionResultJs::from_sync_error(&err);
+        }
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
+        self.training_progression(None)
+    }
+
+    pub fn add_workspace_sheet_item(
+        &self,
+        sheet_id: &str,
+        section_id: &str,
+        item: crate::training_types::ProblemSheetItemInputJs,
+    ) -> crate::training_types::TrainingProgressionResultJs {
+        use crate::training_types::TrainingProgressionResultJs;
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return TrainingProgressionResultJs::err("no_workspace", "no workspace is open");
+        };
+        if ws.is_read_only() {
+            return TrainingProgressionResultJs::err(
+                "read_only",
+                "the workspace is open read-only",
+            );
+        }
+        if let Err(err) = xcpc_sync::add_workspace_sheet_item(
+            &ws,
+            sheet_id.trim(),
+            section_id.trim(),
+            item.into(),
+        ) {
+            return TrainingProgressionResultJs::from_sync_error(&err);
+        }
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
+        self.training_progression(None)
+    }
+
+    pub fn toggle_sheet_item_ac(
+        &self,
+        req: crate::training_types::ToggleSheetItemAcRequestJs,
+    ) -> crate::training_types::TrainingProgressionResultJs {
+        use crate::training_types::TrainingProgressionResultJs;
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return TrainingProgressionResultJs::err("no_workspace", "no workspace is open");
+        };
+        if ws.is_read_only() {
+            return TrainingProgressionResultJs::err(
+                "read_only",
+                "the workspace is open read-only",
+            );
+        }
+        let core_req: ToggleSheetItemAcRequest = req.into();
+        if let Err(err) = toggle_sheet_item_ac(&ws, &core_req) {
+            return TrainingProgressionResultJs::from_sync_error(&err);
+        }
+        self.session.revision.fetch_add(1, Ordering::AcqRel);
+        self.training_progression(None)
+    }
+
+    pub fn training_contests(
+        &self,
+        platform: Option<String>,
+        include_finished: bool,
+    ) -> crate::training_types::TrainingContestsResultJs {
+        use crate::training_types::{ContestCalendarItemJs, TrainingContestsResultJs};
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => return TrainingContestsResultJs::err("data_dir", err),
+        };
+        let db = match SyncDb::open(&dir) {
+            Ok(db) => db,
+            Err(err) => return TrainingContestsResultJs::err("sync_error", err.to_string()),
+        };
+        let query = ContestsQuery {
+            platform: platform
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
+            include_finished,
+            now_unix: None,
+        };
+        match query_contests(&db, &query) {
+            Ok(contests) => TrainingContestsResultJs {
+                ok: true,
+                contests: contests
+                    .into_iter()
+                    .map(ContestCalendarItemJs::from)
+                    .collect(),
+                error: None,
+                code: None,
+            },
+            Err(err) => TrainingContestsResultJs::err("sync_error", err.to_string()),
+        }
+    }
+
+    pub fn training_submissions(
+        &self,
+        query: TrainingSubmissionsQueryJs,
+    ) -> crate::training_types::TrainingSubmissionsResultJs {
+        use crate::training_types::{SubmissionsPageJs, TrainingSubmissionsResultJs};
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => return TrainingSubmissionsResultJs::err("data_dir", err),
+        };
+        let db = match SyncDb::open(&dir) {
+            Ok(db) => db,
+            Err(err) => return TrainingSubmissionsResultJs::err("sync_error", err.to_string()),
+        };
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let resolver = DifficultyResolver::from_data_dir(&dir);
+        let core_query = SubmissionsQuery {
+            by_problem: query.by_problem,
+            platform: query.platform,
+            problem_key: query.problem_key,
+            verdict: query.verdict,
+            unsolved_only: query.unsolved_only,
+            min_difficulty: difficulty_from_js(query.min_difficulty),
+            max_difficulty: difficulty_from_js(query.max_difficulty),
+            tag: query.tag,
+            search: query.search,
+            limit: query.limit.map(|v| v as usize),
+            offset: query.offset.map(|v| v as usize),
+        };
+        match query_submissions_with_resolver(&db, ws.as_ref(), &core_query, &resolver) {
+            Ok(page) => TrainingSubmissionsResultJs {
+                ok: true,
+                page: Some(SubmissionsPageJs::from(page)),
+                error: None,
+                code: None,
+            },
+            Err(err) => TrainingSubmissionsResultJs::err("sync_error", err.to_string()),
+        }
+    }
+
+    // ---- Native difficulty metadata (reference only) & self-rated difficulty ------------
+
+    /// Returns typed metadata for all discovered `oj_source` plugins (`[difficulty]`, effective
+    /// `[rating]`, `[oj]`), used to show native difficulty as a reference.
+    pub fn oj_platforms_metadata(&self) -> crate::training_types::OjPlatformsMetadataResultJs {
+        use crate::training_types::{
+            DifficultySpecJs, OjMetaSpecJs, OjPlatformMetadataJs, OjPlatformsMetadataResultJs,
+            RatingSpecJs,
+        };
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => return OjPlatformsMetadataResultJs::err("data_dir", err),
+        };
+        let pm = PluginManager::new(&dir);
+        let plugins = match pm.list_plugins() {
+            Ok(list) => list,
+            Err(err) => return OjPlatformsMetadataResultJs::err(err.code(), err.to_string()),
+        };
+
+        let platforms: Vec<OjPlatformMetadataJs> = plugins
+            .into_iter()
+            .filter(|p| p.manifest.has_capability(PluginCapability::OjSource))
+            .map(|p| {
+                let meta = p.manifest.oj_metadata();
+                OjPlatformMetadataJs {
+                    plugin_id: meta.plugin_id,
+                    name: meta.name,
+                    enabled: p.enabled,
+                    pending_trust: p.pending_trust,
+                    difficulty: meta.difficulty.as_ref().map(DifficultySpecJs::from),
+                    rating: meta.rating.as_ref().map(RatingSpecJs::from),
+                    oj: meta.oj.as_ref().map(OjMetaSpecJs::from),
+                }
+            })
+            .collect();
+
+        OjPlatformsMetadataResultJs {
+            ok: true,
+            platforms,
+            error: None,
+            code: None,
+        }
+    }
+
+    /// Sets (or clears) the self-rated difficulty of training keys in `training/difficulty.toml`.
+    pub fn set_training_difficulty(
+        &self,
+        keys: &[String],
+        difficulty: Option<u32>,
+    ) -> ActionResult {
+        let level = difficulty_from_js(difficulty);
+        if difficulty.is_some() && level.is_none() {
+            return ActionResult::err("invalid", "difficulty must be 1..=5");
+        }
+        let ws = self.session.core.lock().unwrap().workspace.clone();
+        let Some(ws) = ws else {
+            return ActionResult::err("no_workspace", "no workspace is open");
+        };
+        match ws.set_training_difficulty(keys, level) {
+            Ok(()) => {
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
+                ActionResult::ok()
+            }
+            Err(err) => ActionResult::err(err.code(), err.to_string()),
+        }
+    }
+
+    pub fn training_log_record(
+        &self,
+        req: crate::training_types::ManualLogRequestJs,
+    ) -> ManualLogResultJs {
+        let dir = match self.effective_data_dir() {
+            Ok(d) => d,
+            Err(err) => {
+                return ManualLogResultJs {
+                    ok: false,
+                    error: Some(err),
+                    ..Default::default()
+                };
+            }
+        };
+        let ws = {
+            let core = self.session.core.lock().unwrap();
+            core.workspace.clone()
+        };
+        let Some(ws) = ws else {
+            return ManualLogResultJs {
+                ok: false,
+                error: Some("no workspace is open".to_owned()),
+                ..Default::default()
+            };
+        };
+        let Some(status) = xcpc_domain::TrainingLogStatus::parse(&req.status) else {
+            return ManualLogResultJs {
+                ok: false,
+                error: Some(format!("invalid manual log status: {}", req.status)),
+                ..Default::default()
+            };
+        };
+        let difficulty = difficulty_from_js(req.difficulty);
+        if req.difficulty.is_some() && difficulty.is_none() {
+            return ManualLogResultJs {
+                ok: false,
+                error: Some("difficulty must be 1..=5".to_owned()),
+                ..Default::default()
+            };
+        }
+        let core_req = ManualLogRequest {
+            problem_id: req.problem_id,
+            title: req.title,
+            url: req.url,
+            platform: req.platform,
+            problem_key: req.problem_key,
+            difficulty,
+            tags: req.tags,
+            status,
+            keep_existing: req.keep_existing,
+            at: req.at,
+            note: req.note,
+        };
+        let pm = PluginManager::new(&dir);
+        match xcpc_sync::log_training_record(&ws, &dir, Some(&pm), &core_req) {
+            Ok(res) => {
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
+                ManualLogResultJs {
+                    ok: true,
+                    library_problem_id: res.library_problem_id,
+                    error: None,
+                }
+            }
+            Err(err) => ManualLogResultJs {
+                ok: false,
+                library_problem_id: None,
+                error: Some(err.to_string()),
+            },
+        }
+    }
 }

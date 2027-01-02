@@ -1,10 +1,32 @@
 // @xcpc-workstation/plugin-sdk/host — QuickJS sandbox Host API & plugin module contracts
 
+export interface HostHttpMultipartPart {
+  /** Form field name (`name="..."` in `Content-Disposition`). */
+  name: string;
+  /** Optional filename (`filename="..."` in `Content-Disposition`). */
+  filename?: string;
+  /** Optional MIME content type (defaults to `application/octet-stream` when `filename` is set). */
+  contentType?: string;
+  /** UTF-8 text payload (mutually exclusive with `contentBase64` / `bodyBase64`). */
+  text?: string;
+  /** Base64-encoded binary payload (mutually exclusive with `text`). */
+  contentBase64?: string;
+  /** Alias for `contentBase64`. */
+  content_base64?: string;
+  /** Alias for `contentBase64`. */
+  bodyBase64?: string;
+}
+
 export interface HostHttpRequest {
   url: string;
   method?: "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD";
   headers?: Record<string, string>;
+  /** UTF-8 text request body (mutually exclusive with `bodyBase64` and `multipart`). */
   body?: string;
+  /** Base64-encoded binary request body (up to 20 MiB decoded; mutually exclusive with `body` and `multipart`). */
+  bodyBase64?: string;
+  /** RFC 7578 `multipart/form-data` parts (up to 20 MiB total encoded; mutually exclusive with `body` and `bodyBase64`). */
+  multipart?: HostHttpMultipartPart[];
   credentialHeader?:
     | { header: string; key: string; prefix?: string }
     | Record<string, string>;
@@ -65,6 +87,45 @@ export interface WorkspaceProblemDetail {
   samples?: WorkspaceSample[];
   statement_md?: string;
   editorial_md?: string;
+}
+
+export interface WorkspaceProblemFileEntry {
+  /** Normalized POSIX path relative to the problem root (e.g. `tests/01.in`). */
+  path: string;
+  /** File size in bytes. */
+  size: number;
+  /** File category (`"meta"`, `"judging"`, `"tests"`, `"solutions"`, `"generators"`, `"assets"`, or `"attachments"`). */
+  category: string;
+}
+
+export interface ListProblemFilesOptions {
+  /** Filter to a single file category (e.g. `"tests"`, `"solutions"`, `"judging"`). */
+  category?: string;
+  /** Filter to files matching any of the given categories. */
+  categories?: string[];
+  /** Optional relative subdirectory prefix within the problem allowlist (e.g. `"tests"`). */
+  prefix?: string;
+}
+
+export interface ReadProblemFileOptions {
+  /**
+   * Returned encoding: `"auto"` (default — returns `text` for valid UTF-8,
+   * otherwise `content_base64`), `"text"` / `"utf8"`, or `"base64"`.
+   */
+  encoding?: "auto" | "text" | "utf8" | "base64";
+}
+
+export interface WorkspaceProblemFileContent {
+  /** Normalized POSIX path relative to the problem root. */
+  path: string;
+  /** File size in bytes. */
+  size: number;
+  /** File category (`"meta"`, `"judging"`, `"tests"`, `"solutions"`, `"generators"`, `"assets"`, or `"attachments"`). */
+  category: string;
+  /** UTF-8 text content when `encoding` is `"text"` / `"utf8"`, or under `"auto"` (default) when the file is valid UTF-8. */
+  text?: string;
+  /** Base64-encoded raw bytes when `encoding` is `"base64"`, or under `"auto"` (default) when the file is not valid UTF-8. */
+  content_base64?: string;
 }
 
 export interface WorkspaceContestItem {
@@ -991,6 +1052,24 @@ export interface HostApi {
   readonly workspace: {
     listProblems(): WorkspaceProblemSummary[];
     getProblem(id: string): WorkspaceProblemDetail | null;
+    /**
+     * Lists allowlisted files under a problem directory (`problem.toml`, `tests/`,
+     * `solutions/`, `generators/`, `assets/`, `attachments/`, `checker.*`,
+     * `validator.*`, `interactor.*`). Requires `permissions.workspace_read = true`.
+     */
+    listProblemFiles(
+      id: string,
+      opts?: ListProblemFilesOptions,
+    ): WorkspaceProblemFileEntry[];
+    /**
+     * Reads one allowlisted file under a problem directory (up to 8 MiB per file,
+     * 32 MiB cumulative per invocation). Requires `permissions.workspace_read = true`.
+     */
+    readProblemFile(
+      id: string,
+      relPath: string,
+      opts?: ReadProblemFileOptions,
+    ): WorkspaceProblemFileContent | null;
     listContests(): WorkspaceContestSummary[];
     getContest(id: string): WorkspaceContestDetail | null;
     listSnippets(): WorkspaceSnippetSummary[];
