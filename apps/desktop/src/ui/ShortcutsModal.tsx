@@ -10,7 +10,8 @@ import { FOCUS_RING, IconBtn, Kbd, keyLabel, tip, TruncText } from "./kit";
 import { FilterEmpty } from "./layout";
 import { shortcutForSpace, type NavOpts, type Space } from "./logic";
 import { Modal } from "./Modal";
-import { aiEnabled, navOpts, spaceHidden } from "./store";
+import { aiEnabled } from "./ai/aiStore";
+import { navOpts, spaceHidden } from "./store/navigation";
 
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, ROW, SPACE } from "./tokens";
 export interface ShortcutItem {

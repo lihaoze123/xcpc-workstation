@@ -1,7 +1,10 @@
 // Shared snippet verification runner & poller (used by SnippetsView, SnippetStudio, and CommandPalette).
 
 import { t } from "../i18n";
-import { bumpSnippetsRevision, goSettings, openTrainingAchievements, preview, spaceEnabled } from "../store";
+import { bumpSnippetsRevision } from "./snippetsStore";
+import { preview } from "../store/bridge";
+import { goSettings, spaceEnabled } from "../store/navigation";
+import { openTrainingAchievements } from "../training/trainingRouteStore";
 import { showErrorToast, showToast } from "../Toast";
 import { fetchTrainingProgression, showNewlyUnlockedAchievementsToast } from "../training/progressionBridge";
 import type { SnippetVerifyJobState } from "./types";

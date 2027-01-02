@@ -36,7 +36,9 @@ import {
   type PracticeConfig,
 } from "../practice/companionStore";
 import { openProblem } from "../practice/miniWindow";
-import { info, preview, toolchainState } from "../store";
+import { preview } from "../store/bridge";
+import { toolchainState } from "../store/plugins";
+import { info } from "../store/workspace";
 import { MONO } from "../theme";
 import { showErrorToast, showToast } from "../Toast";
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";

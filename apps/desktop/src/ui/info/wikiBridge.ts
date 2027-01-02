@@ -25,7 +25,7 @@ import type {
   WikiSyncResultJs,
   WikiUnlinkSkillResultJs,
 } from "xcpc-workstation/native";
-import { preview } from "../store";
+import { preview } from "../store/bridge";
 
 export interface WikiBridgeHost {
   infoWikiListPacks?: () => WikiPacksResultJs;

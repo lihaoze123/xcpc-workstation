@@ -34,14 +34,13 @@ import {
   aiPanelWidth,
   aiRunning,
   clampAiPanelWidth,
-  flushAllBeforeQuit,
-  goSettings,
-  preview,
   setAiMode,
   setAiPanelWidth,
-  workspaceVersion,
   type AiExecutionMode,
-} from "../store";
+} from "./aiStore";
+import { preview } from "../store/bridge";
+import { goSettings } from "../store/navigation";
+import { flushAllBeforeQuit, workspaceVersion } from "../store/workspace";
 import { MONO, panelShadow, popoverShadow } from "../theme";
 import { TITLE_BAR } from "../TitleBar";
 import { showErrorToast, showToast } from "../Toast";

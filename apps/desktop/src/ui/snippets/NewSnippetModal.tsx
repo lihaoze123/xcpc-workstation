@@ -13,10 +13,10 @@ import {
   newTrdModalOpen,
   openSnippetStudio,
   openTrdStudio,
-  preview,
   selectedSnippetSlug,
   selectedTrdId,
-} from "../store";
+} from "./snippetsStore";
+import { preview } from "../store/bridge";
 import { MONO } from "../theme";
 import { suggestSnippetSlug } from "./snippetLogic";
 

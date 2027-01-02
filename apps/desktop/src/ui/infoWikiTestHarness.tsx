@@ -8,7 +8,7 @@ import { languagePref } from "./i18n";
 import { setWikiBridgeOverride } from "./info/wikiBridge";
 import { WikiView } from "./info/WikiView";
 import { Btn } from "./kit";
-import { bumpInfoRevision, wikiManagerOpen } from "./store";
+import { bumpInfoRevision, wikiManagerOpen } from "./info/infoStore";
 import { SPACE } from "./tokens";
 
 languagePref.set("zh-CN");

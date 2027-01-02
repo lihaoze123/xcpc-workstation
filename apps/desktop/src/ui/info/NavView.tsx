@@ -20,7 +20,8 @@ import {
 } from "../kit";
 import { Collapsible, EmptyState, FilterEmpty, SectionEmpty, SidebarRow, WithSidebar } from "../layout";
 import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
-import { bumpInfoRevision, infoRevision, preview } from "../store";
+import { bumpInfoRevision, infoRevision } from "./infoStore";
+import { preview } from "../store/bridge";
 import { showErrorToast, showToast } from "../Toast";
 import {
   chevronTransition,

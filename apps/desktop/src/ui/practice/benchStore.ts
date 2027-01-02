@@ -19,7 +19,9 @@ import type {
   PracticeStressReportJs,
 } from "xcpc-workstation/native";
 import { t } from "../i18n";
-import { bumpPracticeRevision, openNotes, preview } from "../store";
+import { openNotes } from "../notes/notesStore";
+import { preview } from "../store/bridge";
+import { bumpPracticeRevision } from "../training/trainingRouteStore";
 import type { PracticeStatus } from "../training/types";
 import { showErrorToast } from "../Toast";
 

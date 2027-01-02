@@ -5,7 +5,7 @@ import { mount, signal, Text, View } from "nsh";
 import type { BoardStandingsJs, VpSessionJs } from "xcpc-workstation/native";
 import { languagePref } from "./i18n";
 import { VpView } from "./info/VpView";
-import { preview } from "./store";
+import { preview } from "./store/bridge";
 
 languagePref.set("zh-CN");
 

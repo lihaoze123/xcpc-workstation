@@ -13,7 +13,9 @@ import { Icon } from "../Icon";
 import { Btn, FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
 import { EmptyState, FilterEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { pluginsRevision, preview, refresh, revision, workspaceVersion } from "../store";
+import { preview } from "../store/bridge";
+import { pluginsRevision } from "../store/plugins";
+import { refresh, revision, workspaceVersion } from "../store/workspace";
 import { MONO } from "../theme";
 import { showErrorToast, showToast } from "../Toast";
 import {

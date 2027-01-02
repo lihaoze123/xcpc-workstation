@@ -2,7 +2,7 @@
 
 import { mount, signal, Text, View } from "nsh";
 import { languagePref } from "../i18n";
-import { info } from "../store";
+import { info } from "../store/workspace";
 import { SPACE } from "../tokens";
 import { NoteMarkdownView } from "./noteImages";
 import { setNotesBridgeOverride } from "./notesBridge";

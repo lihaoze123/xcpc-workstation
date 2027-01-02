@@ -9,22 +9,20 @@ import { NewWorkspaceModal } from "../NewWorkspaceModal";
 import { NoteFullscreenView } from "../notes/NoteFullscreenView";
 import { setNotesBridgeOverride } from "../notes/notesBridge";
 import { SnippetStudio } from "../snippets/SnippetStudio";
+import { activeSnippetStudio, openSnippetStudio } from "../snippets/snippetsStore";
+import { preview } from "../store/bridge";
+import { openStudio, studio } from "../store/studio";
 import {
-  activeSnippetStudio,
   adoptNewWorkspace,
   closeWorkspace,
   confirmInitPendingFolder,
   flushAllBeforeQuit,
   info,
   openRecent,
-  openSnippetStudio,
-  openStudio,
   pendingInitFolder,
-  preview,
   registerQuitFlusher,
-  studio,
   workspaceVersion,
-} from "../store";
+} from "../store/workspace";
 import { currentToast, dismissToast, ToastHost } from "../Toast";
 import { SPACE } from "../tokens";
 import { clearPreservedInlineDrafts, hasPreservedInlineDraft, InlineFileEditor, type InlineFileIo } from "./BuildDetailPane";

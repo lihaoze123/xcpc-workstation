@@ -13,27 +13,24 @@ import {
   activeWikiDocUid,
 } from "./activeObjectStore";
 import {
+  activeVpSessionId,
+  boardOpenContestId,
+  infoSubTab,
+  wikiFocusTarget,
+  wikiRecent,
+  type WikiFocusTargetState,
+} from "../info/infoStore";
+import {
   activeSnippetStudio,
   activeTrdStudio,
-  activeVpSessionId,
-  authoringTab,
-  boardOpenContestId,
-  info,
-  infoSubTab,
-  selectedContest,
-  selectedProblem,
   selectedSnippetSlug,
   selectedTrdId,
   snippetsSubTab,
-  space,
-  studio,
-  vpInTraining,
-  wikiFocusTarget,
-  wikiRecent,
-  type AuthoringTab,
-  type StudioTarget,
-  type WikiFocusTargetState,
-} from "../store";
+} from "../snippets/snippetsStore";
+import { authoringTab, space, type AuthoringTab } from "../store/navigation";
+import { selectedContest, selectedProblem, studio, type StudioTarget } from "../store/studio";
+import { info } from "../store/workspace";
+import { vpInTraining } from "../training/trainingRouteStore";
 
 export type ActiveViewKind =
   | "studio:problem"

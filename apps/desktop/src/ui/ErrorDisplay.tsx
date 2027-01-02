@@ -10,7 +10,7 @@ import { t } from "./i18n";
 import { Icon } from "./Icon";
 import { FOCUS_RING } from "./kit";
 import { errorCopy, errorDetails } from "./logic";
-import type { UiError } from "./store";
+import type { UiError } from "./errors";
 
 import { colorTransition, FONT_SIZE, RADIUS, SPACE } from "./tokens";
 export function ErrorDisplay(props: {

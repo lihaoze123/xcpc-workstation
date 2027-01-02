@@ -3,7 +3,8 @@
 import { cleanup, platform } from "nsh";
 import { Application, currentWindow, isAvailable as desktopAvailable, Window, type WindowRef } from "nsh/desktop";
 import { t } from "../i18n";
-import { flushAllBeforeQuit, preview } from "../store";
+import { preview } from "../store/bridge";
+import { flushAllBeforeQuit } from "../store/workspace";
 import { closeBenchMini } from "../practice/miniWindow";
 import { DiagnosticsWindowContent } from "./DiagnosticsWindow";
 import {

@@ -4,7 +4,8 @@
 
 import type { ManualLogRequestJs, ManualLogResultJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
-import { bumpPracticeRevision, focusPracticeProblem, preview } from "../store";
+import { preview } from "../store/bridge";
+import { bumpPracticeRevision, focusPracticeProblem } from "./trainingRouteStore";
 import { showErrorToast } from "../Toast";
 
 export interface OpenInPracticeTarget {

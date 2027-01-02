@@ -2,7 +2,7 @@
 // (e.g. CommandPalette global search results).
 
 import { signal } from "nsh";
-import { notesEnabled, openNotes } from "../store";
+import { notesEnabled, openNotes } from "./notesStore";
 
 export interface NoteOpenRequest {
   id: string;

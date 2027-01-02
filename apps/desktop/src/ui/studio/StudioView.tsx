@@ -47,33 +47,32 @@ import {
   resolveWorkspaceImageSrc,
   type ResolvedImageAsset,
 } from "../workspaceAsset";
+import { aiPanelRightInset } from "../ai/aiStore";
+import { errorOf, type UiError } from "../errors";
+import { preview } from "../store/bridge";
+import { goAuthoring } from "../store/navigation";
+import { pluginsRevision } from "../store/plugins";
+import { loadPrefs, savePrefs, splitRatioSignal } from "../store/prefs";
 import {
-  activeRevision,
-  aiPanelRightInset,
   book as storeBook,
   closeStudio,
   dialog,
-  errorOf,
-  goAuthoring,
-  info,
-  loadPrefs,
-  onExternalChange,
   openStudio,
-  pluginsRevision,
-  preview,
-  refresh,
-  registerQuitFlusher,
-  savePrefs,
   selectedContest,
-  splitRatioSignal,
   studio,
   studioActions,
   unfreezeFor,
-  workspaceVersion,
   type OjPackageFormat,
   type StudioTarget,
-  type UiError,
-} from "../store";
+} from "../store/studio";
+import {
+  activeRevision,
+  info,
+  onExternalChange,
+  refresh,
+  registerQuitFlusher,
+  workspaceVersion,
+} from "../store/workspace";
 import { afterNextPaint } from "../frame";
 import { isReducedMotion, panelExitMs, panelTransform, panelTransition } from "../tokens";
 import { traceInteraction, traceSpan, traceUntilPaint } from "../trace";

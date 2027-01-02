@@ -14,7 +14,7 @@ import type {
   SavePackageFileResultJs,
 } from "xcpc-workstation/native";
 import { languagePref, systemLocale } from "../i18n";
-import { preview } from "../store";
+import { preview } from "../store/bridge";
 import { BuildConsole } from "./BuildConsole";
 import type { PackageInspectionData } from "./buildLogic";
 

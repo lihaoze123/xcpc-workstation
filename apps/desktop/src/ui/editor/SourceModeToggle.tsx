@@ -3,7 +3,7 @@
 
 import { t } from "../i18n";
 import { Btn } from "../kit";
-import { updateEditorSourceMode } from "../store";
+import { updateEditorSourceMode } from "../store/prefs";
 import { editorSourceMode } from "../theme";
 
 export function SourceModeToggle(props: { testID?: string; disabled?: boolean }) {

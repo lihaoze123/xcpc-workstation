@@ -17,16 +17,10 @@ import { TemplateOptionsEditor, TemplatePicker } from "../TemplateOptionsEditor"
 import { TitleBar } from "../TitleBar";
 import { AiTopBarButton } from "../ai/AiTopBarButton";
 import { showErrorToast, showToast } from "../Toast";
-import {
-  activeTrdStudio,
-  bumpSnippetsRevision,
-  closeTrdStudio,
-  info,
-  openGetMore,
-  preview,
-  revision,
-  snippetsRevision,
-} from "../store";
+import { activeTrdStudio, bumpSnippetsRevision, closeTrdStudio, snippetsRevision } from "./snippetsStore";
+import { preview } from "../store/bridge";
+import { openGetMore } from "../store/navigation";
+import { info, revision } from "../store/workspace";
 import { parsePluginTemplateRef, type TemplateInfo, type TemplateOptionMap, type TemplateOptionsByTemplate } from "../templates";
 import {
   collectMissingDeps,

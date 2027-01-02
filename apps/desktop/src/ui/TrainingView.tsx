@@ -23,30 +23,15 @@ import { Btn, Chevron, FOCUS_RING, IconBtn, tip, TruncText } from "./kit";
 import { SpaceTabs } from "./layout";
 import { AppMenu, type MenuEntry } from "./Menu";
 import { VpView } from "./info/VpView";
-import {
-  activeVpHost,
-  activeVpSessionId,
-  globalLastSyncedAt,
-  goInfo,
-  goInfoWiki,
-  info,
-  jumpToSnippet,
-  openStudio,
-  practiceRevision,
-  pluginsRevision,
-  preview,
-  refresh,
-  refreshPluginsOverview,
-  practiceGroupBy,
-  revision,
-  setGlobalLastSyncedAt,
-  setPracticeGroupBy,
-  snippetsRevision,
-  trainingRouteRequest,
-  type UiError,
-  vpInTraining,
-  workspaceVersion,
-} from "./store";
+import type { UiError } from "./errors";
+import { activeVpHost, activeVpSessionId, goInfo, goInfoWiki } from "./info/infoStore";
+import { jumpToSnippet, snippetsRevision } from "./snippets/snippetsStore";
+import { preview } from "./store/bridge";
+import { globalLastSyncedAt, pluginsRevision, refreshPluginsOverview, setGlobalLastSyncedAt } from "./store/plugins";
+import { practiceGroupBy, setPracticeGroupBy } from "./store/prefs";
+import { openStudio } from "./store/studio";
+import { info, refresh, revision, workspaceVersion } from "./store/workspace";
+import { practiceRevision, trainingRouteRequest, vpInTraining } from "./training/trainingRouteStore";
 import { showErrorToast, showToast } from "./Toast";
 import { AchievementsPane } from "./training/AchievementsPane";
 import { isEn } from "./training/locale";

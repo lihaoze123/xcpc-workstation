@@ -13,13 +13,9 @@ import { Section, SectionRow } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
 import { SWITCH_THUMB, SWITCH_TRACK } from "../practice/companionStore";
-import {
-  aiEnabled as globalAiEnabled,
-  bumpAiConfigRevision,
-  info,
-  preview,
-  setAiEnabled as setGlobalAiEnabled,
-} from "../store";
+import { aiEnabled as globalAiEnabled, bumpAiConfigRevision, setAiEnabled as setGlobalAiEnabled } from "./aiStore";
+import { preview } from "../store/bridge";
+import { info } from "../store/workspace";
 import { WorkspaceSkillsRow } from "../WorkspaceSkillsRow";
 import { MONO } from "../theme";
 import { showErrorToast, showToast } from "../Toast";

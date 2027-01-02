@@ -6,7 +6,7 @@ import { Canvas, Clipboard, colorScheme, computed, Image, Scroll, Text, View, ty
 import { Preview } from "xcpc-workstation/native";
 import { t } from "../i18n";
 import { Btn, TruncText } from "../kit";
-import { openToolPlugin } from "../store";
+import { openToolPlugin } from "../store/plugins";
 import { cardShadow, MONO, SANS, token } from "../theme";
 import { showErrorToast, showToast } from "../Toast";
 import type { GraphEdge, GraphNode, ToolOutputBlock } from "./types";

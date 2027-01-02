@@ -8,7 +8,8 @@ import { catalogItems, type CatalogEntryItem } from "./extensionCatalog";
 import { GetMoreModal } from "./GetMoreModal";
 import { languagePref } from "./i18n";
 import { Btn } from "./kit";
-import { cachedPluginsOverview, openGetMore } from "./store";
+import { openGetMore } from "./store/navigation";
+import { cachedPluginsOverview } from "./store/plugins";
 import { SPACE } from "./tokens";
 
 languagePref.set("zh-CN");

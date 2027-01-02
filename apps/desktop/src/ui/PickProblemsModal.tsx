@@ -25,7 +25,10 @@ import { EmptyState, FilterEmpty, Spacer } from "./layout";
 import { DIFFICULTY_LEVELS, difficultyLabel, togglePickProblem, type DifficultyLevel } from "./logic";
 import { AppMenu, type MenuEntry } from "./Menu";
 import { DialogHeader } from "./Modal";
-import { dialog, errorOf, info, preview, refresh, revision, type UiError } from "./store";
+import { errorOf, type UiError } from "./errors";
+import { preview } from "./store/bridge";
+import { dialog } from "./store/studio";
+import { info, refresh, revision } from "./store/workspace";
 
 import { colorTransition, CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE } from "./tokens";
 const PICK_ROW_HEIGHT = 38;

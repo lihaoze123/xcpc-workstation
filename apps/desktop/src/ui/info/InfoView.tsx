@@ -14,20 +14,20 @@ import { CONTROL, SPACE } from "../tokens";
 import { SpaceTabs } from "../layout";
 import {
   activeVpSessionId,
-  vpInTraining,
   boardOpenContestId,
   bumpInfoRevision,
-  openGetMore,
   wikiManagerOpen,
-  pluginsRevision,
   infoRevision,
   infoSourceManagerOpen,
   infoSubTab,
   infoSyncTrigger,
-  preview,
-  refresh,
   setInfoSubTab,
-} from "../store";
+} from "./infoStore";
+import { preview } from "../store/bridge";
+import { openGetMore } from "../store/navigation";
+import { pluginsRevision } from "../store/plugins";
+import { refresh } from "../store/workspace";
+import { vpInTraining } from "../training/trainingRouteStore";
 import { showErrorToast, showToast } from "../Toast";
 import { BoardView } from "./BoardView";
 import { FeedView } from "./FeedView";

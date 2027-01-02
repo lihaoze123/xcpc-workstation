@@ -8,7 +8,7 @@
 import { colorScheme, Image, signal, Text, View } from "nsh";
 import { Icon, type IconName } from "../Icon";
 import { oklchToHex } from "../oklch";
-import { preview } from "../store";
+import { preview } from "../store/bridge";
 import { FONT_WEIGHT, inner, opacityTransition, RADIUS } from "../tokens";
 import { monogramGlyph, monogramHue } from "./infoLogic";
 

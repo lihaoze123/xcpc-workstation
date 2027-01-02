@@ -34,28 +34,22 @@ import {
 import { anchorOrigin, colorTransition, overlayTransform, overlayTransition, popupEndingStyle, popupStartingStyle, type AnchorPlacement } from "./tokens";
 import { MONO, monoFont, popoverShadow } from "./theme";
 import { PreviewCanvas, type CanvasController } from "./studio/PreviewCanvas";
+import { openNewSnippetModal } from "./snippets/snippetsStore";
+import { preview } from "./store/bridge";
+import { spaceEnabled } from "./store/navigation";
+import { pluginsRevision } from "./store/plugins";
+import { libraryGroupBy, sidebarOpen, setLibraryGroupBy, setSidebarOpen } from "./store/prefs";
 import {
-  activeRevision,
   batchTask,
   dialog,
   importPolygon,
   importingPolygon,
-  info,
   jumpToContest,
-  libraryGroupBy,
-  sidebarOpen,
-  openNewSnippetModal,
   openStudio,
-  pluginsRevision,
-  preview,
-  refresh,
   selectedProblem,
-  setLibraryGroupBy,
-  setSidebarOpen,
   startBatchBuildTask,
-  workspaceVersion,
-  spaceEnabled,
-} from "./store";
+} from "./store/studio";
+import { activeRevision, info, refresh, workspaceVersion } from "./store/workspace";
 import { showErrorToast, showToast } from "./Toast";
 import {
   parseJsonReport,

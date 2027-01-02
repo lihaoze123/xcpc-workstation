@@ -10,7 +10,7 @@ import { Icon } from "./Icon";
 import { FOCUS_RING, Kbd, tip } from "./kit";
 import { moveItem, orderedTopSpaces, shortcutForSpace, spaceName, type TopSpace } from "./logic";
 import { SPACE_ICON } from "./NavRail";
-import { canHideSpace, navHidden, navOpts, navOrder, setNavOrder, setSpaceHidden } from "./store";
+import { canHideSpace, navHidden, navOpts, navOrder, setNavOrder, setSpaceHidden } from "./store/navigation";
 import { createReorder } from "./studio/reorder";
 import { popoverShadow } from "./theme";
 import { colorTransition, opacityTransition, RADIUS, ROW, SPACE, TYPE } from "./tokens";

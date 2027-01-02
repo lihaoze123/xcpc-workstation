@@ -30,7 +30,7 @@ import type {
   WorkspaceBacklogItemJs,
 } from "xcpc-workstation/native";
 import { hexToOklch, oklchToHex } from "../oklch";
-import type { UiError } from "../store";
+import type { UiError } from "../errors";
 import { activeThemePalette } from "../theme";
 
 /**

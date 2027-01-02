@@ -1,7 +1,8 @@
 import { t } from "./i18n";
 import { tip } from "./kit";
 import { SplitBtn } from "./Menu";
-import { openFolder, requestNewWorkspace } from "./store";
+import { requestNewWorkspace } from "./store/navigation";
+import { openFolder } from "./store/workspace";
 
 /** Keep the folder-first flow on the main segment. The menu opens creation options. */
 export function OpenFolderButton(props: {

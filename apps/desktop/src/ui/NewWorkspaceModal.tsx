@@ -10,20 +10,16 @@ import { locale, t } from "./i18n";
 import { Btn, FieldLabel, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
 import { abbreviateHome } from "./logic";
 import { Modal } from "./Modal";
+import { preview } from "./store/bridge";
+import { canHideSpace, goAuthoring, goSpace, setSpaceHidden, spaceHidden } from "./store/navigation";
+import { openExampleContest } from "./store/studio";
 import {
   adoptNewWorkspace,
   beginWorkspaceTransition,
-  canHideSpace,
   finishWorkspaceTransition,
-  goAuthoring,
-  goSpace,
   guardWorkspaceTransition,
   isLatestWorkspaceTransition,
-  openExampleContest,
-  preview,
-  setSpaceHidden,
-  spaceHidden,
-} from "./store";
+} from "./store/workspace";
 import { showToast } from "./Toast";
 import { WorkspaceSkillsRow } from "./WorkspaceSkillsRow";
 import { MONO } from "./theme";

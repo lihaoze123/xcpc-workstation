@@ -14,14 +14,9 @@ import { difficultyLabel, errorCopy, type DifficultyLevel } from "../logic";
 import { difficultyMenuEntries, parseDifficultyMenuId } from "../difficultyMenu";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { colorTransition } from "../tokens";
-import {
-  batchTask,
-  cancelBatchTask,
-  dismissBatchTask,
-  info,
-  openStudio,
-  preview,
-} from "../store";
+import { preview } from "../store/bridge";
+import { batchTask, cancelBatchTask, dismissBatchTask, openStudio } from "../store/studio";
+import { info } from "../store/workspace";
 
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, ROW, SPACE } from "../tokens";
 function formatElapsed(msVal: number): string {
