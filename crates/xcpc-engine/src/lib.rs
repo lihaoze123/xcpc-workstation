@@ -2960,6 +2960,40 @@ $ #pin(1) a + b #pin(2) $
             "unexpected overflow warnings on normal CNOI sample-line-numbers: {clean_overflows:?}"
         );
 
+        // Editorial cover (1.2pt rules) and full-width three-line body tables (1.5pt rules)
+        // must stay inside <xcpc-text-area> with zero overflow warnings.
+        engine.set_main(
+            r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin
+#import "/templates/cnoi-classic.typ" as __xcpc_tpl
+#import "/templates/cnoi-classic.typ": *
+#__xcpc_tpl.render((
+  name: "CNOI 题解封面与表格测试",
+  language: "chinese",
+  book: "editorial",
+  single: false,
+  options: ("cover": "on"),
+  problems: ((
+    id: "a",
+    label: "A",
+    title: "第一题",
+    body: [
+      #table(columns: (1fr, 1fr), [子任务], [范围], [1], [$n <= 10^5$])
+    ],
+  ),),
+))
+"#,
+        );
+        let editorial = engine.compile().unwrap();
+        let editorial_overflows: Vec<_> = editorial
+            .warnings
+            .iter()
+            .filter(|w| w.message.contains("past the"))
+            .collect();
+        assert!(
+            editorial_overflows.is_empty(),
+            "unexpected overflow warnings on CNOI editorial cover / full-width table: {editorial_overflows:?}"
+        );
+
         // Content wider than 210mm - 2 * 2.4cm triggers an overflow warning.
         engine.set_main(
             r#"#import "/xcpc/defaults.typ": section, samples, subsection, runin

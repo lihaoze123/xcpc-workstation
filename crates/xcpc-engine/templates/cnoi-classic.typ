@@ -850,7 +850,9 @@
   )
   show table: it => {
     show underline: u => u.body
-    pad(y: 4pt, align(center, it))
+    // Inset horizontally by 0.8pt so full-width 1.2pt/1.5pt table rules (whose Typst grid
+    // endpoints extend by half their thickness) stay within <xcpc-text-area>.
+    pad(x: 0.8pt, y: 4pt, align(center, it))
   }
 
   lang-state.update(lang)
