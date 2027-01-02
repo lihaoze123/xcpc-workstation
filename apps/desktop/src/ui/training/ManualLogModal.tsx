@@ -12,7 +12,8 @@ import { difficultyMenuEntries, parseDifficultyMenuId } from "../difficultyMenu"
 import { asDifficulty, difficultyLabel, type DifficultyLevel } from "../logic";
 import { DialogHeader, Modal } from "../Modal";
 import { colorTransition } from "../tokens";
-import { preview, refresh } from "../store";
+import { preview } from "../store/bridge";
+import { refresh } from "../store/workspace";
 import { popoverShadow } from "../theme";
 import { isEn } from "./locale";
 import { platformDisplayName, type ManualLogStatus } from "./types";

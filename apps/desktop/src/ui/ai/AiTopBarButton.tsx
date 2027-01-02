@@ -8,7 +8,7 @@ import { Menu as DesktopMenu } from "nsh/desktop";
 import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { FOCUS_RING, tip } from "../kit";
-import { aiEnabled, aiPanelOpen, aiRunning, setAiEnabled, toggleAiPanel } from "../store";
+import { aiEnabled, aiPanelOpen, aiRunning, setAiEnabled, toggleAiPanel } from "./aiStore";
 import { colorTransition, CONTROL, RADIUS } from "../tokens";
 
 export function AiTopBarButton() {

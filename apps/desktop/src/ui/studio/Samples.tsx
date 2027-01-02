@@ -10,7 +10,9 @@ import { Icon } from "../Icon";
 import { Btn, IconBtn, tip } from "../kit";
 import { createListMotion, EmptyState } from "../layout";
 import { cleanSample, moveItem, samplesEqual } from "../logic";
-import { errorOf, preview, revision, type UiError } from "../store";
+import { errorOf, type UiError } from "../errors";
+import { preview } from "../store/bridge";
+import { revision } from "../store/workspace";
 import { cardShadow, EDITOR_MONO, popoverShadow } from "../theme";
 import { createReorder } from "./reorder";
 

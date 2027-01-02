@@ -10,7 +10,10 @@ import { ErrorDisplay } from "./ErrorDisplay";
 import { DialogHeader, Modal } from "./Modal";
 import { diffKind, difficultyLabel } from "./logic";
 import { MONO } from "./theme";
-import { activeRevision, errorOf, info, preview, refresh, unfreezeFor, type UiError } from "./store";
+import { errorOf, type UiError } from "./errors";
+import { preview } from "./store/bridge";
+import { unfreezeFor } from "./store/studio";
+import { activeRevision, info, refresh } from "./store/workspace";
 
 import { FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE, TYPE } from "./tokens";
 

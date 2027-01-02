@@ -4,7 +4,7 @@
 
 import { computed, signal } from "nsh";
 import type { VpSessionJs } from "xcpc-workstation/native";
-import { preview } from "../store";
+import { preview } from "../store/bridge";
 import { isVpFinished, vpRemainingSeconds } from "../info/infoLogic";
 
 const PERSIST_EVERY_TICKS = 15;

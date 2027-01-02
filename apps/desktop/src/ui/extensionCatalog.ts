@@ -7,13 +7,9 @@ import type { PluginRepoConfigJs, PluginSummaryJs, RepoPluginEntryJs } from "xcp
 import { t } from "./i18n";
 import { extCategoriesOf, type ExtCategory } from "./extensionCategories";
 import { isPendingTrust, pluginDescription, type ExtendedPluginSummary } from "./OjAccountsCard";
-import {
-  cachedPluginsOverview,
-  notifyPluginsChanged,
-  preview,
-  refreshPluginsOverview,
-  type GetMoreScope,
-} from "./store";
+import { preview } from "./store/bridge";
+import type { GetMoreScope } from "./store/navigation";
+import { cachedPluginsOverview, notifyPluginsChanged, refreshPluginsOverview } from "./store/plugins";
 import { showErrorToast, showToast } from "./Toast";
 import { formatPluginError } from "./tools/pluginErrors";
 

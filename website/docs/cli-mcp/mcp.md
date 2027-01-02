@@ -12,7 +12,7 @@ title: MCP 服务接入
 
 ## 客户端接入配置
 
-在 **设置 → 工作区 → 命令行与 MCP** 中安装 CLI，打开工作区后选择 **复制配置**。生成的 JSON 使用可执行文件的绝对路径，只读工作区会自动附加 `--read-only`。使用下方示例时，请将 `xcpc` 替换为实际路径（或将其所在目录加入 `PATH`），并替换工作区路径。详见[下载与安装](../getting-started/installation.md)。
+在 **设置 → 工具链与环境 → 命令行与 MCP** 中安装 CLI，打开工作区后选择 **复制配置**。生成的 JSON 使用可执行文件的绝对路径，只读工作区会自动附加 `--read-only`。使用下方示例时，请将 `xcpc` 替换为实际路径（或将其所在目录加入 `PATH`），并替换工作区路径。详见[下载与安装](../getting-started/installation.md)。
 
 === "Claude Desktop"
 
@@ -85,11 +85,11 @@ title: MCP 服务接入
 
 ## 内置指南资源（MCP Resources）
 
-`xcpc mcp` 在握手阶段的 `instructions` 中内建了题面格式与工具调用顺序核心约定，并通过标准 MCP `resources/list` 与 `resources/read` 按需提供 5 份指南文档（无需额外安装 Skill 即可读取）：
+`xcpc mcp` 在握手阶段的 `initialize.instructions` 中内建了题面格式与工具调用顺序核心约定，并通过标准 MCP `resources/list` 与 `resources/read` 按需提供 5 份指南文档（无需额外安装 Skill 即可读取）：
 
 | 资源 URI | 内容 |
 | :--- | :--- |
-| `xcpc://guides/statement-format` | 题面与题解 Markdown 规范（禁止一级标题、二级标题识别清单、样例文件存放与排版、数学公式、本地配图与交互/子任务章节） |
+| `xcpc://guides/statement-format` | 题面与题解 Markdown 规范（禁止一级标题、二级标题识别清单、`samples/01.{in,ans}` 样例约定、数学公式、本地配图与交互/`grader`/子任务章节） |
 | `xcpc://guides/problem-toml` | `problem.toml` 完整字段参考（元数据、限制、外部来源、模板选项、`[package]`、`[[subtask]]`、`[[test]]`、`[solutions.*]`） |
 | `xcpc://guides/package-workflow` | 出题与本地评测工作流（先 `write_problem` 后 `init_package`、调试对拍、严格验收门禁与反偷懒红线） |
 | `xcpc://guides/contest-and-templates` | 组卷活引用、元数据覆写、模板参数、赛前体检、定稿归档与 OJ 数据包导出 |

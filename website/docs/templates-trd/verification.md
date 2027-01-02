@@ -57,7 +57,7 @@ title: 三源自动验证
 为适应国内网络环境与无网/弱网赛前备战场景，Library Checker 题源解析遵循严格的优先级顺序：
 
 1. **本地缓存命中**：若 `~/.cache/xcpc/library-checker/<problem>/` 下已存在 `info.toml`、`checker.cpp` 与 `sol/correct.cpp`，直接离线复用，不发起任何网络请求。
-2. **本地 Git 仓库**：若配置了本地 `library-checker-problems` 克隆路径（在 **「设置 → 工具链与环境」** 的 Library Checker 题源中配置本地克隆目录，或设置环境变量 `XCPC_LC_REPO`），直接从本地仓库拷贝题源到缓存目录。
+2. **本地 Git 仓库**：若配置了本地 `library-checker-problems` 克隆路径（在 **「设置 → 扩展」** 的 Library Checker 题源中配置本地克隆目录，或设置环境变量 `XCPC_LC_REPO`），直接从本地仓库拷贝题源到缓存目录。
 3. **远程 HTTP 拉取（支持镜像）**：从 GitHub Raw 拉取；可通过设置中的「镜像前缀」或环境变量 `XCPC_LC_MIRROR` 指定镜像前缀（例如 `https://ghproxy.net/https://raw.githubusercontent.com`）。
 
 !!! note "离线安全降级（不误杀已验证状态）"
@@ -108,6 +108,9 @@ xcpc snippet verify ntt --force
 
 # 指定构建并行度（透传给底层构建引擎）
 xcpc snippet verify --all -j 4
+
+# 临时指定用于本次验证的 C++ 编译器路径
+xcpc snippet verify modint --compiler /usr/bin/g++-14
 ```
 
 | 参数 | 说明 |
@@ -116,6 +119,9 @@ xcpc snippet verify --all -j 4
 | `--cascade` | 同时按拓扑顺序验证依赖 `<slug>` 的全部下游模板 |
 | `--all` | 按拓扑顺序验证工作区内的所有算法模板 |
 | `--force` | 忽略 `.xcpc/snippet-verify/<slug>.json` 中的命中缓存，强制重跑 |
+| `--compiler <PATH>` | 显式指定本次验证使用的 C++ 编译器路径 |
 | `-j, --jobs <N>` | 指定底层题库构建并行度 |
+
+编译器按 `--compiler <PATH>` > `<dataDir>/prefs.json` 中的 `cxxOverride` > 环境变量 `XCPC_CXX` > `PATH` 自动探测（优先 `g++`，其次 `clang++`）的顺序解析。由于 `xcpc snippet verify` 会将验证结果写入 `.xcpc/snippet-verify/<slug>.json`，在 `--read-only` 只读工作区模式下会被拒绝执行。
 
 在桌面端 **「算法库 → 模板」** 中，可以在条目详情页点击「运行检查」，或在编辑器「检查」标签页中点击「检查本条及下游依赖」并查看各项验证源的判定结果、通过用例数与错误信息；列表仅在验证失败时显示红色提示，通过或未检查状态不额外占位。如需检查全库，可通过命令面板运行「检查全部模板」。

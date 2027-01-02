@@ -38,7 +38,7 @@ use crate::runner::{
 };
 use crate::toolchain::{
     CompileFailure, CompileResult, CppStd, DetectedCompiler, GraderLinkSpec, SourceLanguage,
-    compile_cached_sanitized, compile_linked_cached_sanitized, probe_sanitizer_support,
+    compile_cached_sanitized, compile_linked_cached_sanitized, probe_sanitizer_support_cached,
     resolve_active_compiler,
 };
 
@@ -298,8 +298,8 @@ pub fn sanitize_package(
     let san_tool_limits = RunLimits::sanitizer_tool_defaults();
     let is_subset = !opts.tests.is_empty() || !opts.solutions.is_empty();
 
-    // Probe toolchain sanitizer support gracefully.
-    if let Err(reason) = probe_sanitizer_support(&compiler) {
+    // Probe toolchain sanitizer support gracefully (reusing in-process and on-disk markers).
+    if let Err(reason) = probe_sanitizer_support_cached(&cache, &compiler) {
         let report = SanitizerReport {
             problem_id: slug.to_owned(),
             package_hash,

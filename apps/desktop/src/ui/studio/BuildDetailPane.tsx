@@ -10,7 +10,9 @@ import { Icon, type IconName } from "../Icon";
 import { locale, t } from "../i18n";
 import { Btn, createTransientFlag, IconBtn, tip, TruncText } from "../kit";
 import { EmptyState } from "../layout";
-import { errorOf, preview, registerQuitFlusher, workspaceVersion, type UiError } from "../store";
+import { errorOf, type UiError } from "../errors";
+import { preview } from "../store/bridge";
+import { registerQuitFlusher, workspaceVersion } from "../store/workspace";
 import { editorFontSize, editorLineHeight, editorMono, MONO, popoverShadow } from "../theme";
 import {
   cellTimeMs,

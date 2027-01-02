@@ -29,7 +29,9 @@ import { Btn, createTransientValue, FOCUS_RING, IconBtn, tip, TruncText } from "
 import { EmptyState, PageLoading } from "../layout";
 import { Modal } from "../Modal";
 import { colorTransition, isReducedMotion, overlayCloseMs, overlayTransform, overlayTransition, panelTransition } from "../tokens";
-import { errorOf, info, preview, revision, type UiError } from "../store";
+import { errorOf, type UiError } from "../errors";
+import { preview } from "../store/bridge";
+import { info, revision } from "../store/workspace";
 import { MONO, token } from "../theme";
 import { absPathToWorkspaceRel, clearWorkspaceAssetCache, readWorkspaceAsset } from "../workspaceAsset";
 

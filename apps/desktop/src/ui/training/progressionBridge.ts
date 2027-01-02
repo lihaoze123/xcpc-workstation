@@ -7,7 +7,7 @@ import type {
   TrainingProgressionResultJs,
 } from "xcpc-workstation/native";
 import { resolveLocalized, t } from "../i18n";
-import { preview } from "../store";
+import { preview } from "../store/bridge";
 import { showToast } from "../Toast";
 import {
   formatNewlyUnlockedToastText,

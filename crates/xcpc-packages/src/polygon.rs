@@ -2142,6 +2142,7 @@ fn handle_contest_open_tag(
 mod tests {
     use std::fs::File;
     use std::io::{Read, Write};
+    use std::path::PathBuf;
 
     use tempfile::TempDir;
     use xcpc_judge::{BuildMode, BuildOptions, build_package};
@@ -2152,6 +2153,15 @@ mod tests {
     use super::*;
     use crate::export::export_oj_package;
     use crate::types::{ExportOjOptions, ExportTarget, OjFormat};
+
+    fn shared_test_cache_dir() -> PathBuf {
+        let dir = std::env::var_os("XCPC_CACHE_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("xcpc-judge-test-cache"));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
 
     fn create_test_zip(path: &Path, entries: &[(&str, &[u8])]) {
         let file = File::create(path).expect("create test zip");
@@ -2666,7 +2676,7 @@ int main(int argc, char* argv[]) {
             "scored-sample",
             &BuildOptions {
                 mode: BuildMode::Verify,
-                cache_dir: Some(tmp.path().join("cache")),
+                cache_dir: Some(shared_test_cache_dir()),
                 ..Default::default()
             },
             None,

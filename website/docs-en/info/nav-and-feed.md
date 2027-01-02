@@ -4,7 +4,7 @@ title: Directory & Feed Reader
 
 # Directory & Feed Reader
 
-![XCPC Workstation Info Hub Directory: source-grouped category sidebar and compact resource table](../assets/images/info.png)
+![XCPC Workstation Info → Feed view: release notes list on the left and native Markdown reader on the right](../assets/images/info.png)
 
 ## Directory View
 

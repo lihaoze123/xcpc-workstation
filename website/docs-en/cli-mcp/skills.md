@@ -19,7 +19,7 @@ All **4 official Skills** (`xcpc-training-review`, `xcpc-trd-curator`, `xcpc-pro
 
 ### 2. External AI assistants
 
-In **New Workspace** or **Settings → Workspace** for a writable workspace, select **Copy install command** under **Skills for external AI assistants**. The desktop app only copies the command. After creating the workspace, open a terminal in the directory containing `workspace.toml`. With Node.js, npm (including `npx`) and Git installed, run the following command.
+In **New Workspace** or **Settings → AI → Workspace Agent Skills** for a writable workspace, select **Copy install command**. The desktop app only copies the command. After creating the workspace, open a terminal in the directory containing `workspace.toml`. With Node.js, npm (including `npx`) and Git installed, run the following command.
 
 ```bash
 npx skills add lihaoze123/xcpc-workstation --skill "*"

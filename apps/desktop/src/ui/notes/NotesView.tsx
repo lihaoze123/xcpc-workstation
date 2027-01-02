@@ -18,19 +18,10 @@ import { Btn, FOCUS_RING, IconBtn, SearchInput, tip } from "../kit";
 import { FilterEmpty, SectionEmpty, SidebarRow, SidebarToggle, Toolbar, WithSidebar } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { ConfirmDeleteModal } from "../Modal";
-import {
-  activeRevision,
-  clearNotesContext,
-  info,
-  newSnippetSeed,
-  notesContext,
-  openNewSnippetModal,
-  refresh,
-  selectedSnippetSlug,
-  setSidebarOpen,
-  sidebarOpen,
-  snippetsRevision,
-} from "../store";
+import { clearNotesContext, notesContext } from "./notesStore";
+import { newSnippetSeed, openNewSnippetModal, selectedSnippetSlug, snippetsRevision } from "../snippets/snippetsStore";
+import { setSidebarOpen, sidebarOpen } from "../store/prefs";
+import { activeRevision, info, refresh } from "../store/workspace";
 import { showErrorToast, showToast } from "../Toast";
 import { cardFadeImage } from "../theme";
 import { animateLayoutStandard, colorTransition, CONTROL, FONT_SIZE, GUTTER, LINE_HEIGHT, RADIUS, SPACE, TYPE } from "../tokens";

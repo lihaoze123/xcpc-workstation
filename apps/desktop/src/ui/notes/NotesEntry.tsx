@@ -5,7 +5,7 @@ import { Text, View } from "nsh";
 import { Icon } from "../Icon";
 import { t } from "../i18n";
 import { FOCUS_RING } from "../kit";
-import { notesEnabled, openNotes } from "../store";
+import { notesEnabled, openNotes } from "./notesStore";
 import { CONTROL, SPACE, TYPE } from "../tokens";
 import { noteCount } from "./notesBridge";
 

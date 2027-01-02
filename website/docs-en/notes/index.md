@@ -60,7 +60,7 @@ You can jump straight into **Notes** scoped to whatever you are working on. A fi
 | **Add a note / Notes N** at the end of an [Offline Wiki](../info/wiki.md) page | Notes linked to that wiki article |
 | **Add a note / Notes N** in a [Skill Tree](../training/progression.md) node inspector | Notes linked to that skill node |
 
-If you prefer not to use Notes, toggle **Notes** off under **Settings → Appearance** (Sidebar Navigation section) or right-click its sidebar icon to hide it; the cross-space entry points hide along with it without deleting any `notes/*.md` files.
+If you prefer not to use Notes, toggle **Notes** off under **Settings → Navigation** or right-click its sidebar icon to hide it; the cross-space entry points hide along with it without deleting any `notes/*.md` files.
 
 ---
 

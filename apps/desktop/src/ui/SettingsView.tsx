@@ -54,51 +54,56 @@ import {
 import { PluginTrustModal } from "./PluginTrustModal";
 import { chevronTransition, colorTransition } from "./tokens";
 import { ShortcutsList } from "./ShortcutsModal";
+import { errorOf, type UiError } from "./errors";
+import { preview } from "./store/bridge";
 import {
-  activeRevision,
   brandReplayOpen,
-  cachedPluginsOverview,
-  cancelInitPendingFolder,
-  closeWorkspace,
-  confirmInitPendingFolder,
-  ensureToolchainLoaded,
-  errorOf,
-  globalLastSyncedAt,
   goSettings,
-  hasWorkspace,
-  info,
-  loadPrefs,
-  notifyPluginsChanged,
-  openError,
   openGetMore,
-  openRecent,
-  pendingInitFolder,
-  pluginsRevision,
-  preview,
-  quickStartPersonalWorkspace,
-  refresh,
-  refreshPluginsOverview,
-  refreshToolchain,
-  refreshWorkspaceProfile,
-  removeRecentWorkspace,
-  resetEditorTypography,
-  selectThemePreset,
-  setGlobalLastSyncedAt,
   settingsSection,
   spaceHidden,
-  syncPrefsCache,
-  toggleWorkspaceProfile,
   toolchainAdvancedOpen,
+  type SettingsSection,
+} from "./store/navigation";
+import {
+  cachedPluginsOverview,
+  ensureToolchainLoaded,
+  globalLastSyncedAt,
+  notifyPluginsChanged,
+  pluginsRevision,
+  refreshPluginsOverview,
+  refreshToolchain,
+  setGlobalLastSyncedAt,
   toolchainState,
+} from "./store/plugins";
+import {
+  loadPrefs,
+  resetEditorTypography,
+  selectThemePreset,
+  syncPrefsCache,
   updateAppearanceMode,
   updateEditorFontSize,
   updateEditorLigatures,
   updateEditorLineHeight,
   updateLanguagePref,
+} from "./store/prefs";
+import {
+  activeRevision,
+  cancelInitPendingFolder,
+  closeWorkspace,
+  confirmInitPendingFolder,
+  hasWorkspace,
+  info,
+  openError,
+  openRecent,
+  pendingInitFolder,
+  quickStartPersonalWorkspace,
+  refresh,
+  refreshWorkspaceProfile,
+  removeRecentWorkspace,
+  toggleWorkspaceProfile,
   workspaceVersion,
-  type SettingsSection,
-  type UiError,
-} from "./store";
+} from "./store/workspace";
 import { showErrorToast, showToast } from "./Toast";
 import {
   editorialTemplates,

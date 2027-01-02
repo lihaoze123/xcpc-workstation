@@ -30,27 +30,24 @@ import { AppMenu, MoreTrigger, type MenuEntry } from "../Menu";
 import { ConfirmDeleteModal } from "../Modal";
 import { PreviewCanvas, type CanvasController } from "../studio/PreviewCanvas";
 import { showErrorToast, showToast } from "../Toast";
+import { goInfoWiki } from "../info/infoStore";
+import { notesEnabled } from "../notes/notesStore";
 import {
-  activeRevision,
   bumpSnippetsRevision,
-  goInfoWiki,
-  goSettings,
-  info,
-  jumpToProblem,
   newTrdModalOpen,
-  notesEnabled,
   openNewSnippetModal,
   openSnippetStudio,
   openTrdStudio,
-  preview,
   selectedSnippetSlug,
   selectedTrdId,
-  setSidebarOpen,
-  sidebarOpen,
   snippetsRevision,
   snippetsSubTab,
-  spaceEnabled,
-} from "../store";
+} from "./snippetsStore";
+import { preview } from "../store/bridge";
+import { goSettings, spaceEnabled } from "../store/navigation";
+import { setSidebarOpen, sidebarOpen } from "../store/prefs";
+import { jumpToProblem } from "../store/studio";
+import { activeRevision, info } from "../store/workspace";
 import { editorFontSize, editorLineHeight, MONO, monoFont, popoverShadow, token } from "../theme";
 import {
   filterSnippets,

@@ -4,25 +4,25 @@ title: Algorithm Snippets & TRD Overview
 
 # Algorithm Snippets & Team Reference Document (TRD)
 
-XCPC Workstation keeps your daily algorithm snippet library and print-ready Team Reference Document (TRD) in the same open-directory workspace: snippet sources are real C++ headers that can be precompiled via `#include`, verified automatically, and expanded on demand for OJ submission—while also serving as the single source of truth for TRD typesetting, eliminating code/handbook drift before contests.
+XCPC Workstation keeps your daily algorithm snippet library and print-ready Team Reference Document (TRD) in the same open-directory workspace: snippet sources are real C++ headers that can be precompiled via `#include`, verified automatically, and expanded on demand for OJ submission, while also serving as the single source of truth for TRD typesetting so code and handbook never drift before contests.
 
 ![XCPC Workstation TRD workbench: chapter and snippet outline on the left, live A4 typesetting and cumulative checksum preview in the center, and Info/Layout properties drawer on the right](../assets/images/trd.png)
 
 ## Daily Competitor Workflow
 
-From everyday practice to pre-contest printing, one source tree drives the entire pipeline:
+The workspace automatically maintains an aggregate header `snippets/snippets.h` that includes `<bits/stdc++.h>` and every code snippet. Place `#include "snippets.h"` as your first include to call any snippet directly; with GCC, local sample runs precompile the standard library and all snippets once so editing your solution never reparses the library.
 
-1. **One-line include while coding (`#include "snippets.h"`)**: The workspace automatically maintains an aggregate header `snippets/snippets.h` (including `<bits/stdc++.h>` and every code snippet). Place it as your first `#include` to use any snippet directly; with GCC, local sample runs precompile the standard library and all snippets once so editing your solution never reparses the library.
-2. **On-demand single-file expansion before submitting**: Clicking **Copy code** in the floating practice window (or running `xcpc run --bundle --copy`) expands only the snippets actually referenced by your solution plus their transitive dependencies, verifies the expanded file with a local compile check, and copies it to the clipboard. For arbitrary files or explicit full expansion, use `xcpc bundle`.
-3. **Three-source automatic verification & cascading regression**: Attach self-contained unit tests (`self`), local workspace problems (`problem`), or [Library Checker](https://judge.yosupo.jp/) tests (`library_checker`). Editing an upstream snippet (such as `modint`) automatically marks downstream dependents (such as `ntt`) as stale so you can cascade-verify them in topological order.
-4. **Live-reference TRD composition & printing**: Under **Snippets → TRD**, organize snippets and formula cards into chapters with live references, switch between `trd-compact` (landscape multi-column) and `trd-book` (portrait study handbook), and preview A4 layout with KACTL++ cumulative line checksums in real time. Before printing, run pre-checks and finalize to lock the exact sources and PDF into a read-only snapshot.
+Before submitting, clicking **Copy code** in the floating practice window or running `xcpc run --bundle --copy` expands only the snippets referenced by your solution plus their transitive dependencies, verifies the expanded file with a local compile check, and copies it to the clipboard. For arbitrary local files or explicit full expansion, run `xcpc bundle`.
+
+Each snippet can attach self-contained unit tests (`self`), local workspace problems (`problem`), or [Library Checker](https://judge.yosupo.jp/) tests (`library_checker`). Editing an upstream snippet such as `modint` automatically marks downstream dependents such as `ntt` as stale so you can cascade-verify them in topological order. Under **Snippets → TRD**, organize snippets and formula cards into chapters with live references, switch between `trd-compact` (landscape multi-column) and `trd-book` (portrait study handbook), and preview A4 layout with KACTL++ cumulative line checksums in real time; before printing, run pre-checks and finalize to lock the exact sources and PDF into a read-only snapshot.
 
 ## Desktop Snippets Space
 
-The main navigation provides a dedicated **Snippets** space with two tabs—**Snippets** and **TRD**:
+The main navigation provides a dedicated **Snippets** space with two tabs: **Snippets** and **TRD**.
 
-- **Snippet library & editor**: The detail view features **Copy Single File** as its primary action alongside full code, dependencies, reverse references, and **Verify**. Opening the snippet workbench lets you edit `code.hpp` and `notes.md`, inspect per-source verification details, and preview the single-snippet Typst layout with cumulative checksums.
-- **TRD composition & finalization**: In the TRD workbench, arrange `[[chapter]]` sections and snippet order via live references, tune column count, font size, hash interval, and comment stripping in the right-hand properties drawer, run pre-print checks (missing dependencies, cycles, stale or failed items), and finalize to lock the snapshot under `snapshot/`.
+In **Snippets**, the detail view highlights **Copy Single File** as its primary action alongside full code, dependencies, reverse references, and **Verify**. Opening the snippet workbench lets you edit `code.hpp` and `notes.md` side by side, inspect per-source verification details, and preview the single-snippet Typst layout with cumulative checksums.
+
+In the **TRD** workbench, arrange `[[chapter]]` sections and snippet order via live references, tune column count, font size, hash interval, and comment stripping in the right-hand properties drawer, run pre-print checks for missing dependencies, cycles, and stale or failed items, and finalize to lock the snapshot under `snapshot/`.
 
 !!! tip "Try the Built-in Example"
     Initializing a workspace with `xcpc init --example` creates a ready-to-use snippet library containing `modint`, `ntt` (depending on `modint`), `dsu`, and the formula-only card `number-theory-facts`, together with an example Team Reference Document `icpc-regional`.

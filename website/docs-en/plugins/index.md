@@ -4,7 +4,7 @@ title: Plugin Ecosystem Overview
 
 # Plugin Ecosystem Overview
 
-XCPC Workstation uses a **hybrid sandbox plugin architecture**: core logic runs inside an embedded QuickJS sandbox in the Rust Core (shared by the desktop app, CLI, and MCP), while tools requiring rich interactive interfaces run inside a three-layer isolated pure-Web `<WebView>` sandbox in the desktop app.
+XCPC Workstation uses a **hybrid sandbox plugin architecture**: core logic runs inside an embedded QuickJS sandbox in the Rust Core shared by the desktop app, CLI, and MCP, while tools requiring rich interactive interfaces run inside a three-layer isolated pure-Web `<WebView>` sandbox in the desktop app.
 
 ![XCPC Workstation Settings → Extensions: unified management for OJ, info sources, knowledge packs, layouts, and tools](../assets/images/extensions.png)
 
@@ -12,14 +12,14 @@ XCPC Workstation uses a **hybrid sandbox plugin architecture**: core logic runs 
 
 ## Seven Plugin Modes
 
-Whether authored as zero-build plain files or built with Vite, the host recognizes a single self-contained plugin directory layout (`manifest.toml` + optional `index.js` / `ui.html` / `templates/*.typ` / `trees/*.toml` / `achievements/*.toml` / `nav/*.toml` / `feeds/*.toml` / `pack/pack.toml` or `.kpack.tar.zst`). Based on declared capabilities, plugins fall into seven primary modes:
+Whether authored as zero-build plain files or built with Vite, the host recognizes a single self-contained plugin directory layout: `manifest.toml` paired with optional `index.js`, `ui.html`, `templates/*.typ`, `trees/*.toml`, `achievements/*.toml`, `nav/*.toml`, `feeds/*.toml`, `pack/pack.toml`, or `.kpack.tar.zst`. Based on declared capabilities, plugins fall into seven primary modes:
 
 | Mode | Key Declarations | Runtime Environment | Use Cases & Developer Guides |
 | :--- | :--- | :--- | :--- |
-| **OJ Source Plugin** (`oj_source`) | `capabilities = ["oj_source"]` + `[permissions].domains` | Core QuickJS sandbox | Sync OJ accounts, submissions, rating history, and contest schedules. Built-in to the main repo: `codeforces`, `atcoder`. See [OJ Sources & Extensions](./oj-and-extensions.md). |
-| **Headless Form Tool** (Headless `tool`) | `capabilities = ["tool"]` + `[[tools]]` (no `ui_entry`) | Core QuickJS sandbox | Input forms are automatically rendered by the desktop `HeadlessToolRunner` and can also be invoked via CLI (`xcpc tool`). Official examples: `complexity-mem`, `string-lab`. See [Tool Plugins](./tool-plugins.md). |
-| **Pure-Web Custom UI Tool** (`<WebView>` `tool`) | `capabilities = ["tool"]` + `ui_entry = "ui.html"` | Isolated desktop `<WebView>` (optionally backed by `index.js`) | Interactive canvases (Canvas2D, SVG) or high-frequency UI tools bridging host capabilities and theme tokens via `window.xcpc`. Official examples: `graph-editor`, `math-bitwise`. See [Tool Plugins](./tool-plugins.md). |
-| **Typesetting Template Plugin** (`template`) | `capabilities = ["template"]` + `[[templates]]` (optional `font_dirs`) | Read-only virtual mount `/plugins/<id>/...` | Distribute statement, editorial (`kind = "editorial"`), or Team Reference Document (TRD) Typst templates and bundled fonts with `plugin:<id>/<tpl>` live references, one-click eject to workspace, and offline frozen snapshots. See [Typesetting Template Plugins](./template-plugins.md). |
+| **OJ Source Plugin** (`oj_source`) | `capabilities = ["oj_source"]` + `[permissions].domains` | Core QuickJS sandbox | Sync OJ accounts, submissions, rating history, and contest schedules. Built into the main repo: `codeforces`, `atcoder`. See [OJ Sources & Extensions](./oj-and-extensions.md). |
+| **Headless Form Tool** (Headless `tool`) | `capabilities = ["tool"]` + `[[tools]]`, no `ui_entry` | Core QuickJS sandbox | Input forms are rendered by the desktop `HeadlessToolRunner` and can also be invoked via `xcpc tool`. Official examples: `complexity-mem`, `string-lab`. See [Tool Plugins](./tool-plugins.md). |
+| **Pure-Web Custom UI Tool** (`<WebView>` `tool`) | `capabilities = ["tool"]` + `ui_entry = "ui.html"` | Isolated desktop `<WebView>`, optionally backed by `index.js` | Interactive canvases (Canvas2D, SVG) or high-frequency UI tools bridging host capabilities and theme tokens via `window.xcpc`. Official examples: `graph-editor`, `math-bitwise`. See [Tool Plugins](./tool-plugins.md). |
+| **Typesetting Template Plugin** (`template`) | `capabilities = ["template"]` + `[[templates]]`, optional `font_dirs` | Read-only virtual mount `/plugins/<id>/...` | Distribute statement, editorial (`kind = "editorial"`), or Team Reference Document (TRD) Typst templates and bundled fonts with `plugin:<id>/<tpl>` live references, workspace eject, and offline frozen snapshots. See [Typesetting Template Plugins](./template-plugins.md). |
 | **Training Pack Plugin** (`training_pack`) | `capabilities = ["training_pack"]` + `[[skill_trees]]` / `[[problem_sheets]]` / `[[achievement_packs]]` | Core declarative validation & evaluation (zero JS, no trust gate) | Distribute custom algorithm skill tree presets (`preset`), additive overlays (`overlay`), curated problem sheets, and declarative milestone achievement packs. See [Training Packs](./training-packs.md). |
 | **Info Source Plugin** (`info_source`) | `capabilities = ["info_source"]` + `[[nav_packs]]` / `[[declarative_feeds]]` / `[[info_feeds]]` / `[[board_sources]]` / `nav_dynamic` | Core declarative parsing (zero JS, no trust gate) or Core QuickJS sandbox | Provide curated resource directory packs, pure declarative feed descriptors, dynamic QuickJS feeds (`fetchInfoFeed` / `fetchInfoNav`), or contest standings indices and custom board adapters (`fetchBoardIndex` / `fetchBoardContest`) for the Info Hub. See [OJ Sources & Extensions](./oj-and-extensions.md#info-source). |
 | **Knowledge Pack Plugin** (`knowledge_pack`) | `capabilities = ["knowledge_pack"]` + `[[knowledge_packs]]` | Core declarative indexing (zero JS, no trust gate) | Distribute offline algorithm wiki directories or `.kpack.tar.zst` archives for **Info → Wiki** (up to 64 MiB per pack, with CC BY-SA 4.0 TASL attribution). See [OJ Sources & Extensions](./oj-and-extensions.md#knowledge-pack). |
@@ -30,14 +30,17 @@ In addition to these seven primary modes, `manifest.toml` supports `commands` (C
 
 ## Built-in Plugins & Official Plugin Repository
 
-To keep the main repository build free of Node.js dependencies, XCPC Workstation maintains a clear boundary between built-in plugins and external tools:
+To keep the main repository build free of Node.js dependencies, XCPC Workstation separates built-in plugins from external official tools.
 
-- **Built-in plugins**: Bundles two core `oj_source` plugins (`codeforces` and `atcoder`) for out-of-the-box sync in **Training**, plus `xcpc-official` (`info_source`) for Official Announcements and Release Notes. To customize a built-in plugin locally, run `xcpc plugin export <id>` to export it to `<dataDir>/plugins/<id>/` as a local override (uninstalling the override restores the built-in version).
-- **Official plugin repository (`xcpc-plugins`)**: Official offline tools are maintained in a separate repository at [lihaoze123/xcpc-plugins](https://github.com/lihaoze123/xcpc-plugins). Both the desktop app and CLI subscribe to its index URL by default:
-  ```text
-  https://github.com/lihaoze123/xcpc-plugins/releases/download/official-latest/index.json
-  ```
-  To use a mirror, enable and configure **Official Plugin Repository Mirror** under **Settings → Extensions → Repositories** (automatically falls back between the mirror and GitHub origin while preserving SHA-256 verification), or override the default URL via `XCPC_OFFICIAL_PLUGIN_REPO` / `XCPC_OFFICIAL_PLUGIN_REPO_MIRROR`.
+The main repository bundles two core `oj_source` plugins (`codeforces` and `atcoder`) for syncing in **Training**, plus `xcpc-official` (`info_source`) for Official Announcements and Release Notes. To customize a built-in plugin locally, run `xcpc plugin export <id>` to export it to `<dataDir>/plugins/<id>/` as a local override; uninstalling the override restores the built-in version.
+
+Official offline tools are maintained in a separate repository at [lihaoze123/xcpc-plugins](https://github.com/lihaoze123/xcpc-plugins). Both the desktop app and CLI subscribe to its index URL by default:
+
+```text
+https://github.com/lihaoze123/xcpc-plugins/releases/download/official-latest/index.json
+```
+
+To use a mirror, enable and configure **Official Plugin Repository Mirror** under **Settings → Extensions → Repositories**, which falls back between the mirror and GitHub origin while preserving SHA-256 verification, or override the default URL via `XCPC_OFFICIAL_PLUGIN_REPO` / `XCPC_OFFICIAL_PLUGIN_REPO_MIRROR`.
 
 Core tool plugins available in the official repository:
 
@@ -45,25 +48,30 @@ Core tool plugins available in the official repository:
 | :--- | :--- | :--- |
 | `graph-editor` | `<WebView>` tool | Graph and geometry canvas with 60 fps Canvas2D interaction, coordinate preservation when editing edge lists, and publication-grade image export. |
 | `math-bitwise` | `<WebView>` tool | Number theory and bitwise workbench with instant bit toggling, modular arithmetic, and base conversion. |
-| `codesnap` | `<WebView>` tool | High-DPI code screenshot tool with multiple color themes, gradient or transparent backgrounds, and one-click PNG copy. |
+| `codesnap` | `<WebView>` tool | High-DPI code screenshot tool with multiple color themes, gradient or transparent backgrounds, and direct PNG copy. |
 | `profile-card` | `<WebView>` tool | Competitive-programmer profile card generator with rank-colored Codeforces / AtCoder share cards. |
 | `complexity-mem` | Headless form tool | Fast time-complexity and static array memory footprint estimator. |
-| `string-lab` | Headless form tool | String algorithm inspector (prefix function, Z-function, hashing, SAM/SA, and related utilities). |
+| `string-lab` | Headless form tool | String algorithm inspector for prefix function, Z-function, hashing, and SAM/SA analysis. |
 
 ---
 
 ## Installing & Managing Plugins
 
+The desktop app and `xcpc plugin` CLI share the same plugin manager and `<dataDir>/plugins/` directory, so you can manage extensions from either interface.
+
 ### Desktop Management
 
-- **Extension management (`Settings → Extensions`)**: **Settings → Extensions** manages every plugin in one place: browse the extensions in your subscribed repositories, install, update, uninstall, enable or disable them, review trust permissions, restore built-in versions, fill in plugin credentials, and manage repository sources. Filter by **Tools / Info Sources / Knowledge / OJ / Layouts / Other** at the top; a plugin that declares several capabilities appears under each matching type, with inline tags listing all of them. Installing a plugin that declares sensitive permissions opens a permission confirmation dialog and completes directly upon approval.
-- **Get in place (the Get More dialog & Competitor Recommended Pack)**: Browse and install the right kind of extension where you need it, without leaving the page: the Info Directory, Feed and Boards segments and the source manager (listing only info-source plugins that provide directories, feeds or boards, matching the segment), the Wiki and its library manager (knowledge packs), **Add OJ…** in **Settings → Accounts** (OJ plugins), **Settings → Statement Layout** and the missing-layout notices (layouts), and the Tools space (tools). The top of the dialog also offers the **Competitor Recommended Pack** to install popular OJ sync plugins, open scoreboard sources, the OI-wiki pack, and Graph Editor together with a single combined trust confirmation dialog. The current page refreshes once installed; already-installed disabled plugins can be enabled directly. **Manage Extensions** at its bottom opens **Settings → Extensions**.
-- **Tools space (default `Ctrl+6`, shifts to `Ctrl+5` when Authoring is hidden)**: Only runs installed tools. The sidebar lists them, and **Get Tools** at its bottom opens the Get More dialog listing only tools; with no tools installed the space shows an empty state offering the same **Get Tools** action. Pure-Web tools render full-height with their own toolbar and canvas without stacking a redundant host header bar.
-- **OJ accounts & sync (`Settings → Accounts`)**: Open **Settings → Accounts** to manage OJ handles, built-in web sign-in, manual cookies (tucked in each row's `⋯` menu), and sync toggles, or click **Add OJ…** at the bottom to open the Get More dialog listing only OJ plugins.
+**Settings → Extensions** manages every plugin in one place: browse subscribed repositories, install, update, uninstall, enable or disable extensions, review trust permissions, restore built-in versions, fill in plugin credentials, and manage repository sources. Filter by **Tools / Info Sources / Knowledge / OJ / Layouts / Other** at the top; a plugin declaring multiple capabilities appears under each matching category with inline tags listing all of them. Installing a plugin that declares sensitive permissions opens a permission confirmation dialog and completes directly upon approval.
 
-### CLI Management (`xcpc plugin`)
+You can also browse and install the right type of extension in place via the **Get More** dialog without leaving your current page: the Info Directory, Feed, and Boards segments and source manager list only matching info-source plugins; Wiki and its library manager list knowledge packs; **Add OJ…** in **Settings → Accounts** lists OJ plugins; **Settings → Statement Layout** and missing-layout notices list layouts; and the Tools space lists tools. The top of the dialog offers the **Competitor Recommended Pack** to install popular OJ sync plugins, open scoreboard sources, the OI-wiki pack, and Graph Editor together with a single combined trust confirmation dialog. The current page refreshes once installed, disabled plugins can be enabled directly, and **Manage Extensions** at the bottom opens **Settings → Extensions**.
 
-`xcpc plugin` shares the exact same plugin manager and `<dataDir>/plugins/` directory as the desktop app:
+The **Tools** space (default `Ctrl+6`, shifting to `Ctrl+5` when Authoring is hidden) runs installed tools only. Its sidebar lists installed tools, and **Get Tools** at the bottom opens the Get More dialog filtered to tools; when no tools are installed, an empty state offers the same **Get Tools** action. Pure-Web tools render full-height with their own toolbar and canvas without stacking a redundant host header bar.
+
+Open **Settings → Accounts** to manage OJ handles, built-in web sign-in, manual cookies (tucked in each row's `⋯` menu), and sync toggles, or click **Add OJ…** at the bottom to open the Get More dialog filtered to OJ plugins.
+
+### Managing via CLI
+
+`xcpc plugin` provides full installation, toggle, and repository management commands:
 
 ```bash
 # List installed built-in and external plugins
@@ -93,7 +101,7 @@ xcpc plugin repo remove https://example.org/xcpc-plugins/index.json
 
 ---
 
-## Running Headless Tools via CLI (`xcpc tool`)
+## Running Headless Tools via CLI
 
 Any enabled `tool` plugin that exposes headless logic can be invoked directly from the terminal with `xcpc tool`, with `--json` output for scripting or agent orchestration:
 

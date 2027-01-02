@@ -66,7 +66,8 @@ import {
   type CameraLayoutOpts,
   type LiveGpuCamera,
 } from "./previewCamera";
-import { info, preview } from "../store";
+import { preview } from "../store/bridge";
+import { info } from "../store/workspace";
 import { anchorOrigin, colorTransition, overlayTransform, overlayTransition, panelTransition, popupEndingStyle, popupStartingStyle, scrollAnimated, spatialEnabled, type AnchorPlacement } from "../tokens";
 import { popoverShadow } from "../theme";
 import { traceInteraction } from "../trace";

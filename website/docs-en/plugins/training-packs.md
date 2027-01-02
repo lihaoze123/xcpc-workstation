@@ -21,11 +21,13 @@ A single `training_pack` plugin can combine any of the following four declarativ
 | **Curated Problem Sheet** | `[[problem_sheets]]` | Declares structured problem sheets and sections that bind bidirectionally with skill nodes (`skill_nodes` / `sheet_sections`), driving the 0–100 proficiency model and problem-level next-step recommendations. |
 | **Achievement Pack** | `[[achievement_packs]]` | Adds new declarative milestone achievements (or overrides existing ones by `id`), evaluated deterministically by Rust Core's 26 built-in metric primitives with ascending-timestamp unlock date backtracking. |
 
-Rust Core resolves the effective definitions using a strict **3-tier merge order**:
+Rust Core resolves the effective definitions using a strict **3-tier merge order**.
 
-1. **Base Preset**: `builtin:xcpc-default` (built-in default algorithm skill tree) and `builtin:sfoi-luogu` built-in problem sheet (disableable via `disabled_sheets` in `training/progression.toml`), or the selected `plugin:<plugin_id>/<tree_id>`. If the selected preset is unavailable, Rust Core safely falls back to `builtin:xcpc-default` with a notice.
-2. **Enabled Plugin Layer**: All enabled, validated `training_pack` plugins' `overlay` trees, `problem_sheets`, and `achievement_packs` are applied in deterministic lexicographical order by `plugin_id` (matching sheet IDs override the built-in sheet).
-3. **Workspace Override**: `<workspace>/training/progression.toml` and `<workspace>/training/sheets/*.toml` (highest priority) can add or override domains, nodes, tag aliases, problem sheets, and custom achievements.
+First is the base preset layer: `builtin:xcpc-default` (the built-in default algorithm skill tree) and `builtin:sfoi-luogu` (the built-in problem sheet, disableable via `disabled_sheets` in `training/progression.toml`), or the user-selected `plugin:<plugin_id>/<tree_id>`. If the selected preset is unavailable, Rust Core falls back to `builtin:xcpc-default` with a notice.
+
+Second is the enabled plugin layer: all enabled, validated `training_pack` plugins' `overlay` trees, `problem_sheets`, and `achievement_packs` are applied in deterministic lexicographical order by `plugin_id`, with matching sheet IDs overriding the built-in sheet.
+
+Third is the workspace override layer: `<workspace>/training/progression.toml` and `<workspace>/training/sheets/*.toml` take highest priority and can add or override domains, nodes, tag aliases, problem sheets, and custom achievements.
 
 After merging, Rust Core validates the resolved skill tree (DAG acyclicity, domain/prerequisite existence, and count limits) and all achievements (icon whitelist, tier bounds, and metric rule parameters).
 
@@ -241,6 +243,8 @@ min_difficulty = 4
 
 ## 4. Field Reference
 
+The tables below list every field and metric primitive supported across `manifest.toml`, skill trees, problem sheets, and achievement packs.
+
 ### 4.1 `manifest.toml` Fields
 
 | Field | Type | Required | Description |
@@ -335,9 +339,11 @@ skill_nodes = ["segtree"]   # Recommended direction: reuses the default skill tr
 
 #### `LocalizedText`, Tag Normalization & Codeforces Coarse-Tag Isolation
 
-- **`LocalizedText`**: Any localized field accepts either a plain string (`"Graph Theory"`) or a bilingual table (`{ zh = "图论", en = "Graph Theory" }`).
-- **Tag normalization**: Problem tags, node `id`/`tags`, and snippet `slug`/`tags` are normalized before matching—trimmed, lowercased, whitespace and `_` converted to `-`, consecutive `-` collapsed, and trailing `-` stripped (e.g. `"Binary Search"`, `"binary_search"`, and `"binary-search"` are identical).
-- **Codeforces coarse-tag isolation**: Codeforces uses broad umbrella tags (`dp`, `data structures`, `trees`, `graphs`, `math`, `strings`, `geometry`, `number theory`, `implementation`). Map each coarse tag to a **single backbone node** rather than repeating it on fine-grained child nodes, so a single solve does not light up an entire subtree unintentionally.
+Any `LocalizedText` field accepts either a plain string (`"Graph Theory"`) or a bilingual table (`{ zh = "图论", en = "Graph Theory" }`).
+
+Problem tags, node `id`/`tags`, and snippet `slug`/`tags` are normalized before matching: trimmed, lowercased, whitespace and `_` converted to `-`, consecutive `-` collapsed, and trailing `-` stripped, so `"Binary Search"`, `"binary_search"`, and `"binary-search"` are identical.
+
+Codeforces uses broad umbrella tags (`dp`, `data structures`, `trees`, `graphs`, `math`, `strings`, `geometry`, `number theory`, `implementation`). Map each coarse tag to a **single backbone node** rather than repeating it on fine-grained child nodes, so a single solve does not light up an entire subtree unintentionally.
 
 ### 4.3 `achievements/*.toml` Fields
 
@@ -393,11 +399,13 @@ Rust Core evaluates all 26 `snake_case` metrics deterministically in ascending c
 
 `achievements[].icon` must be one of the following host linear icons:
 
-`activity` · `award` · `book-open` · `calendar` · `check-circle` · `clock` · `code` · `compass` · `cpu` · `crown` · `flag` · `flame` · `gem` · `git-branch` · `globe` · `hexagon` · `layers` · `map` · `medal` · `moon` · `mountain` · `pen-tool` · `rocket` · `rotate-ccw` · `shield` · `shield-check` · `sparkles` · `star` · `swords` · `target` · `terminal` · `trending-up` · `trophy` · `zap`
+`activity`, `award`, `book-open`, `calendar`, `check-circle`, `clock`, `code`, `compass`, `cpu`, `crown`, `flag`, `flame`, `gem`, `git-branch`, `globe`, `hexagon`, `layers`, `map`, `medal`, `moon`, `mountain`, `pen-tool`, `rocket`, `rotate-ccw`, `shield`, `shield-check`, `sparkles`, `star`, `swords`, `target`, `terminal`, `trending-up`, `trophy`, `zap`
 
 ---
 
 ## 5. Local Development, Verification & Troubleshooting
+
+After authoring your TOML resources, use the CLI to validate, link, preview progression, and pack the plugin, and refer to the limits table when diagnosing validation errors.
 
 ### 5.1 Check, Link, Activate & Pack
 

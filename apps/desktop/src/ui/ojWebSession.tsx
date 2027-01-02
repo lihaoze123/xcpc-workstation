@@ -23,7 +23,8 @@ import {
 } from "xcpc-workstation/native";
 import { t } from "./i18n";
 import { Btn } from "./kit";
-import { cachedPluginsOverview, preview } from "./store";
+import { preview } from "./store/bridge";
+import { cachedPluginsOverview } from "./store/plugins";
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, SPACE } from "./tokens";
 import type { OjWebLoginSpec } from "./training/difficulty";
 import { platformDisplayName } from "./training/types";

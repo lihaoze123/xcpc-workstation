@@ -16,7 +16,8 @@ import {
   setVpPaused,
 } from "./training/vpSessionStore";
 import { spaceName, windowTitle } from "./logic";
-import { goSpace, info, setSpaceHidden, space } from "./store";
+import { goSpace, setSpaceHidden, space } from "./store/navigation";
+import { info } from "./store/workspace";
 import {
   applyOptimisticDomainSkillStatus,
   applyOptimisticSkillStatus,
@@ -1570,7 +1571,9 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
   });
 
   test("B36: openVp preserves info space host when entered from 信息 → 榜单", async () => {
-    const { activeVpHost, activeVpSessionId, openVp, space, vpInTraining } = await import("./store");
+    const { activeVpHost, activeVpSessionId } = await import("./info/infoStore");
+    const { space } = await import("./store/navigation");
+    const { openVp, vpInTraining } = await import("./training/trainingRouteStore");
     const prevSpace = space();
     const prevVp = activeVpSessionId();
     const prevHost = activeVpHost();

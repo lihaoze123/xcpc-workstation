@@ -285,6 +285,7 @@ pub(crate) fn run_training(cli: &Cli, action: &TrainingCommand) -> Result<ExitCo
                 data_dir.as_deref(),
                 problem_id,
                 status.into_log_status(),
+                None,
             )
             .map_err(training_fatal)?;
 

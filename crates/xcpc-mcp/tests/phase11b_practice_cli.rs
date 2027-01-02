@@ -14,6 +14,15 @@ fn xcpc_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_xcpc"))
 }
 
+fn shared_test_cache_dir() -> PathBuf {
+    let dir = std::env::var_os("XCPC_CACHE_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("xcpc-judge-test-cache"));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 fn run_xcpc_raw(
     cwd: &Path,
     data_dir: &Path,
@@ -65,11 +74,10 @@ fn standalone_run_supports_ac_wa_diff_local_stderr_and_bundle_without_workspace(
     let samples = work.join("samples");
     let lib_dir = work.join("lib");
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     std::fs::create_dir_all(&samples).unwrap();
     std::fs::create_dir_all(&lib_dir).unwrap();
     std::fs::create_dir_all(&data_dir).unwrap();
-    std::fs::create_dir_all(&cache_dir).unwrap();
 
     // Local header for `-I` + `--bundle`
     std::fs::write(
@@ -218,9 +226,8 @@ fn practice_open_zero_arg_run_and_stress_save_hack() {
     let tmp = TempDir::new().unwrap();
     let practice_root = tmp.path().join("practice");
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     std::fs::create_dir_all(&data_dir).unwrap();
-    std::fs::create_dir_all(&cache_dir).unwrap();
 
     // 1. `xcpc practice open codeforces:1999A --dir <root> --json`
     let (code, val, stderr) = run_xcpc_json(
@@ -386,9 +393,8 @@ fn practice_new_list_and_read_only_guards() {
     let tmp = TempDir::new().unwrap();
     let practice_root = tmp.path().join("practice");
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     std::fs::create_dir_all(&data_dir).unwrap();
-    std::fs::create_dir_all(&cache_dir).unwrap();
 
     // `practice new` custom problem
     let (c1, v1, err1) = run_xcpc_json(
@@ -504,9 +510,8 @@ fn practice_listen_once_receives_companion_post_over_localhost() {
     let tmp = TempDir::new().unwrap();
     let practice_root = tmp.path().join("practice");
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     std::fs::create_dir_all(&data_dir).unwrap();
-    std::fs::create_dir_all(&cache_dir).unwrap();
 
     let mut child = Command::new(xcpc_bin())
         .current_dir(tmp.path())
@@ -612,9 +617,8 @@ fn practice_open_in_workspace_records_todo() {
     let tmp = TempDir::new().unwrap();
     let ws = tmp.path().join("ws");
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     std::fs::create_dir_all(&data_dir).unwrap();
-    std::fs::create_dir_all(&cache_dir).unwrap();
     xcpc_storage::init_training_workspace(ws.to_str().unwrap(), None).unwrap();
 
     let (code, v, err) = run_xcpc_json(
@@ -647,9 +651,8 @@ fn run_in_workspace_brings_snippets_header_up_to_date_and_bundles_used_snippets(
     let tmp = TempDir::new().unwrap();
     let ws = tmp.path().join("ws");
     let data_dir = tmp.path().join("data");
-    let cache_dir = tmp.path().join("cache");
+    let cache_dir = shared_test_cache_dir();
     std::fs::create_dir_all(&data_dir).unwrap();
-    std::fs::create_dir_all(&cache_dir).unwrap();
     xcpc_storage::init_training_workspace(ws.to_str().unwrap(), None).unwrap();
     for (slug, code) in [
         (

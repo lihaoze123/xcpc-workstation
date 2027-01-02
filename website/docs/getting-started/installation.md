@@ -10,7 +10,7 @@
 | **macOS (Apple Silicon / aarch64)** | `xcpc-workstation-*-macos-aarch64.tar.gz` | 便携 `.app` 压缩包，供应用内自动更新与自定义目录解压使用。 |
 | **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64-setup.exe` | 每用户安装，无需管理员权限，支持应用内自动更新。 |
 | **Windows (x86_64)** | `xcpc-workstation-*-windows-x86_64.zip` | 便携包，解压到可写目录即可启动桌面端。 |
-| **Debian / Ubuntu (amd64)** | `xcpc-workstation_*_amd64.deb` | 安装桌面端并声明 GTK4 和 WebKitGTK 6.0 依赖。 |
+| **Debian / Ubuntu (amd64)** | `xcpc-workstation_*_amd64.deb` | 安装桌面端、声明 GTK4 和 WebKitGTK 6.0 依赖，并安装 `/etc/apparmor.d/xcpc-workstation` 配置。 |
 | **Arch Linux (x86_64)** | `xcpc-workstation-*-x86_64.pkg.tar.zst` | 通过 `pacman` 安装桌面端和运行时依赖。 |
 | **Linux 通用 (x86_64)** | `xcpc-workstation-*-linux-x86_64.AppImage` / `.tar.gz` | AppImage 赋予执行权限即可运行；`.tar.gz` 解压后运行，支持应用内自动更新。 |
 | **纯 CLI / MCP** | `xcpc-cli-*-{macos-aarch64,linux-x86_64,windows-x86_64}.{tar.gz,zip}` | 仅包含无头 `xcpc` 二进制，无需图形库依赖，适合服务器、CI 与 MCP 客户端。 |
@@ -64,6 +64,7 @@
     - 程序文件位于 `/opt/xcpc-workstation/`
     - 桌面端启动命令为 `/usr/bin/xcpc-workstation`
     - 桌面快捷方式已自动注册到应用菜单
+    - 自动安装并加载 `/etc/apparmor.d/xcpc-workstation`，允许 Ubuntu 24.04 及以上版本正常启用 WebView 沙箱
 
 === "Arch Linux"
 
@@ -99,9 +100,11 @@
         - **Arch Linux**：`sudo pacman -S gtk4 webkitgtk-6.0`
         - **Fedora**：`sudo dnf install gtk4 webkitgtk6.0`
 
+    在 Ubuntu 24.04 及以上版本中，系统默认限制非特权用户命名空间，AppImage 与 `.tar.gz` 便携版启动内置浏览器沙箱时会受限，导致 WebView 插件工具与 OJ 网页登录不可用。建议改用官方 `.deb` 安装包以自动安装 `/etc/apparmor.d/xcpc-workstation`；若只需同步 OJ 账号，也可在网页登录受限时改用手动填写 Cookie。
+
 === "CLI / MCP"
 
-    打开 **设置 → 工作区 → 命令行与 MCP**，选择 **安装 xcpc**。应用会下载与桌面端同版本的官方 CLI，校验 SHA-256 后安装到用户数据目录下的 `cli/`。桌面端升级后，可在同一位置选择 **更新 xcpc**。如果没有应用管理的副本，但在 `PATH` 中找到了手动安装的 CLI，应用直接使用该文件，更新由你自行管理。
+    打开 **「设置 → 工具链与环境 → 命令行与 MCP」**，选择 **安装 xcpc**。应用会下载与桌面端同版本的官方 CLI，校验 SHA-256 后安装到用户数据目录下的 `cli/`。桌面端升级后，可在同一位置选择 **更新 xcpc**。如果没有应用管理的副本，但在 `PATH` 中找到了手动安装的 CLI，应用直接使用该文件，更新由你自行管理。
 
     选择 **复制路径** 可获得可执行文件的绝对路径。应用不会修改 `PATH`。如需在终端直接运行 `xcpc`，请将文件所在目录加入 Windows 用户环境变量 `Path`，或在 Linux / macOS 的 shell 配置中添加 `export PATH="/path/to/cli:$PATH"`（替换为实际目录）。重启终端并运行 `xcpc --version` 验证。
 

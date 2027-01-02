@@ -13,7 +13,7 @@ This page starts with the five most common competitor troubleshooting topics (do
 If syncing Luogu, NowCoder, or QOJ under **Settings → Accounts** fails with an unauthenticated error, expired cookie, or empty submission history, check the following in order:
 
 1. **Install the OJ extension first**: Codeforces and AtCoder are built in; Luogu (`luogu`), NowCoder (`nowcoder`), and QOJ (`qoj`) must be installed and trusted under **Settings → Extensions** (or via the one-click Recommended Pack).
-2. **Use Built-in Web Login**: Click **Web Login** next to the platform in **Settings → Accounts**, complete sign-in in the embedded login window, and close it. Session credentials are extracted automatically and stored in your OS keychain without manual cookie copying.
+2. **Use Built-in Web Login**: Click **Web Login** next to the platform in **Settings → Accounts**, complete sign-in in the embedded login window, and close it. Session credentials are extracted automatically and stored in your OS keychain without manual cookie copying. On Ubuntu 24.04+ with AppImage or `.tar.gz`, if AppArmor blocks the WebView sandbox, the app prompts you and opens the manual Cookie input fields; install the official `.deb` package to restore embedded Web Login.
 3. **Re-authenticate on expiry**: If the platform invalidates your session, click **Web Login** again to refresh it. Previously synced submissions in `<dataDir>/oj_sync.db` are preserved.
 
 ---
@@ -42,7 +42,7 @@ If opening **Settings → Extensions** or installing the Recommended Pack hangs,
 
 If `#include "snippets.h"` shows red squiggles or no IntelliSense completions in VS Code, or running `xcpc env`, `xcpc run`, or `xcpc bundle` reports `command not found` / not recognized:
 
-1. **Generate editor configuration**: Run the following in your workspace root (or trigger it from **Settings → Toolchain & Environment**):
+1. **Generate editor configuration**: Run the following in your workspace root, or click **Regenerate Config** under **Settings → Practice → External Editor & Config**:
    ```bash
    xcpc env setup
    ```
@@ -65,9 +65,9 @@ If sending a message in the right-side AI companion panel fails with a connectio
 
 ---
 
-## 6. Linux Launch Error: Missing GTK4 or WebKitGTK Libraries
+## 6. Linux Launch Error or WebView Sandbox Unavailable
 
-If launching the desktop app on Linux fails with missing `libgtk-4.so.1` or `libwebkitgtk-6.0.so.4`, or `<WebView>` tool plugin interfaces fail to open, install the native GTK4 and WebKitGTK 6.0 runtime packages for your distribution:
+If launching the desktop app on Linux fails with missing `libgtk-4.so.1` or `libwebkitgtk-6.0.so.4`, install the native GTK4 and WebKitGTK 6.0 runtime packages for your distribution:
 
 - **Debian / Ubuntu**:
   ```bash
@@ -83,6 +83,8 @@ If launching the desktop app on Linux fails with missing `libgtk-4.so.1` or `lib
   ```
 
 Official `.deb` and Arch `.pkg.tar.zst` packages declare these dependencies automatically.
+
+If the desktop app launches normally but WebView plugin tools or OJ Web Login report that the built-in browser sandbox is unavailable, Ubuntu 24.04+ AppArmor rules are blocking unprivileged user namespaces for AppImage or `.tar.gz` builds. Install the official `.deb` package so `/etc/apparmor.d/xcpc-workstation` is installed and loaded automatically, or use manual Cookie sign-in for OJ accounts.
 
 ---
 
@@ -123,7 +125,7 @@ On Linux, install `g++` via your package manager (`sudo apt install g++` on Ubun
 
 ## 9. Library Checker Verification Timeout or Offline Usage
 
-If verifying an Algorithm Snippet with a `kind = "library_checker"` source times out or fails while fetching test data from `yosupo06/library-checker-problems`, note that previously fetched problem data is cached locally and does not require network access again. For first-time fetches or fully offline environments, configure **Library Checker Source** under **Settings → Toolchain & Environment**:
+If verifying an Algorithm Snippet with a `kind = "library_checker"` source times out or fails while fetching test data from `yosupo06/library-checker-problems`, note that previously fetched problem data is cached locally and does not require network access again. For first-time fetches or fully offline environments, configure **Library Checker Source** under **Settings → Extensions**:
 
 1. **Mirror Prefix (`mirror_url`)**: Provide a GitHub Raw mirror prefix (for example, `https://ghproxy.net/https://raw.githubusercontent.com`) instead of connecting directly to `raw.githubusercontent.com`.
 2. **Local Clone Directory (`local_repo_path`)**: Clone `yosupo06/library-checker-problems` to local disk and point to its absolute path for completely offline verification.

@@ -341,11 +341,31 @@ export interface ExportContext {
   kind: "problem" | "contest";
   id: string;
   title: string;
+  /**
+   * Serialized `ProblemMeta` (for `"problem"`) or `ContestMeta` (for `"contest"`).
+   * On contest child entries in `problems`, contest-level overrides (`title`, `limits`,
+   * and per-template `template_options`) are already merged onto `ProblemMeta`.
+   */
   metadata: Record<string, unknown>;
+  /**
+   * Problem statement Markdown (omitted at the top level for `"contest"`).
+   * On contest child entries, selected for `contest.meta.language` with fallback
+   * to untagged `statement.md` and then the first available statement.
+   */
   statement_md?: string;
   editorial_md?: string;
   samples?: DraftSample[];
+  /**
+   * Base64-encoded PDF bytes when available (always unset on contest child entries).
+   * Desktop exports read cached `contests/<id>/snapshot/<id>.pdf` for frozen contests
+   * (without falling back to `build/<id>.pdf`) or `build/<id>.pdf` otherwise;
+   * CLI exports populate this only when `--with-pdf` is passed.
+   */
   pdf_base64?: string;
+  /**
+   * Ordered child problem contexts for `"contest"` exports, loaded from
+   * `contests/<id>/snapshot/` when the contest is frozen.
+   */
   problems?: ExportContext[];
 }
 

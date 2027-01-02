@@ -25,7 +25,8 @@ import {
 } from "../kit";
 import { EmptyState, FilterEmpty, SectionEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
-import { bumpInfoRevision, infoRevision, infoSourceManagerOpen, preview } from "../store";
+import { bumpInfoRevision, infoRevision, infoSourceManagerOpen } from "./infoStore";
+import { preview } from "../store/bridge";
 import { showErrorToast, showToast } from "../Toast";
 import {
   colorTransition,

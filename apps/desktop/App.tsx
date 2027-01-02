@@ -42,40 +42,36 @@ import { bindDiagnosticsLifecycle, openDiagnosticsWindow } from "./src/ui/o11y/w
 import { startCompanion } from "./src/ui/practice/companionStore";
 import { syncTraceStatus, traceInteraction } from "./src/ui/trace";
 import { hydrateUpdaterPrefs, scheduleStartupUpdateCheck } from "./src/ui/updater";
+import { aiEnabled, toggleAiPanel } from "./src/ui/ai/aiStore";
+import { activeSnippetStudio, activeTrdStudio } from "./src/ui/snippets/snippetsStore";
+import { bootstrapDesktopStore } from "./src/ui/store/bootstrap";
+import { preview } from "./src/ui/store/bridge";
 import {
-  activeSnippetStudio,
-  activeTrdStudio,
-  aiEnabled,
   brandReplayOpen,
   canHideSpace,
   firstVisibleSpace,
-  flushPrefs,
   goSpace,
-  hasWorkspace,
-  hydrateAppearancePrefs,
-  importWarnings,
-  info,
-  jumpToContest,
-  closeWorkspace,
   navOpts,
   newWorkspaceModalOpen,
-  openError,
-  openRecent,
   paletteOpen,
-  pickWorkspace,
-  preview,
   requestNewWorkspace,
-  selectedContest,
-  selectedProblem,
   setSpaceHidden,
   space,
   spaceEnabled,
-  startPluginWatch,
+} from "./src/ui/store/navigation";
+import { startPluginWatch } from "./src/ui/store/plugins";
+import { flushPrefs, hydrateAppearancePrefs } from "./src/ui/store/prefs";
+import { importWarnings, jumpToContest, selectedContest, selectedProblem, studio } from "./src/ui/store/studio";
+import {
+  hasWorkspace,
+  info,
+  closeWorkspace,
+  openError,
+  openRecent,
+  pickWorkspace,
   startWatch,
-  studio,
-  toggleAiPanel,
   workspaceVersion,
-} from "./src/ui/store";
+} from "./src/ui/store/workspace";
 
 import { CONTROL, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "./src/ui/tokens";
 // The shell: the title bar, the 3 spaces behind the nav rail, and the studio that
@@ -688,8 +684,10 @@ function loadExtraEditorFonts(): void {
   }
 }
 
-// Register bundled UI fonts and hydrate persisted appearance & updater preferences before mounting
-// the root component so the very first frame renders with zero font-swap or light/dark flash.
+// Register bundled UI fonts, bootstrap desktop store startup effects, and hydrate persisted
+// appearance & updater preferences before mounting the root component so the very first frame
+// renders with zero font-swap or light/dark flash.
+bootstrapDesktopStore();
 void Promise.allSettled([registerBundledUiFonts(), hydrateAppearancePrefs(), hydrateUpdaterPrefs()]).finally(() => {
   mount(App);
   loadExtraEditorFonts();

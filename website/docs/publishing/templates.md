@@ -1,6 +1,8 @@
 # 模板与主题定制
 
-XCPC Workstation 的所有出版模板都是工作区或比赛目录中可直接编辑的普通 `.typ` 文件。内置模板仅作为**预设种子**，在新建工作区或执行 `xcpc template add` 时释放到 `templates/<name>.typ`，运行期不存在不可修改的硬编码特权模板。
+XCPC Workstation 的所有出版模板都是工作区、比赛或手册目录中可直接编辑的普通 `.typ` 文件，可按需搭配同名伴随目录组成多文件模板包（`<stem>.typ` 入口文件与可选的 `<stem>/` 目录，例如 `templates/<name>/`、`contests/<id>/template/` 与 `trds/<id>/template/`）。内置模板仅作为预设种子，在新建工作区或执行 `xcpc template add` 时释放到 `templates/<name>.typ`，运行期不存在不可修改的硬编码特权模板。
+
+多文件模板包在 `templates/<name>/`、`contests/<id>/template/` 或 `trds/<id>/template/` 中存放子模块与静态资源，入口文件通过相对路径 `#import "<stem>/..."` 引用。执行模板派生（`fork`）或比赛分离为专属模板时，Core 会复制整个伴随目录并自动改写入口文件中的相对导入前缀。`templates/preamble` 为保留名称，不可用作模板包名；伴随目录内不允许存在符号链接或 Windows 重解析点，否则读取与打包会返回 `Error::PathEscape`。
 
 ## 三套内置题面模板对比
 
@@ -12,10 +14,10 @@ XCPC Workstation 的所有出版模板都是工作区或比赛目录中可直接
 
 !!! note "模板解析优先级与独立题解模板"
     - **题面编译**：
-      1. **比赛专属模板**：`contests/<id>/template.typ`（若存在且未通过命令行 `--template` 临时覆盖，直接生效，命名空间为 `local`）。
+      1. **比赛专属模板**：`contests/<id>/template.typ` 及可选伴随目录 `contests/<id>/template/`（若存在且未通过命令行 `--template` 临时覆盖，直接生效，命名空间为 `local`）。
       2. **配置模板**：依次读取 `contest.toml` 的 `template` → `workspace.toml` 的 `template` → 默认 `"olymp-classic"`。
     - **独立题解模板（`editorial-template`）**：编译题解（`--editorial`）时，引擎优先读取 `contest.toml` 的 `editorial-template`，缺省读取 `workspace.toml` 的 `editorial-template`；只要配置了独立题解模板，就会覆盖比赛专属 `template.typ` 与题面 `template`（例如题面用 `olymp-classic`，题解用插件提供的幻灯片模板）。若两处均未设置，则沿用该比赛生效的题面模板。
-    - **目标路径解析**：模板标识符若以 `plugin:<plugin-id>/<template-id>` 开头，则从已启用的 `template` 插件中加载（挂载为 `/plugins/<plugin-id>/<entry>`）；否则解析为工作区内的 `templates/<name>.typ`。若目标文件缺失或插件未启用，编译直接报错，不会静默回退到隐藏内置版本。
+    - **目标路径解析**：模板标识符若以 `plugin:<plugin-id>/<template-id>` 开头，则从已启用的 `template` 插件中加载（挂载为 `/plugins/<plugin-id>/<entry>`）；否则解析为工作区内的 `templates/<name>.typ` 及可选伴随目录 `templates/<name>/`。若目标文件缺失或插件未启用，编译直接报错，不会静默回退到隐藏内置版本。
 
     如需将模板连同专属字体与静态资源打包分发，请参阅 [模板插件开发](../plugins/template-plugins.md)。
 
@@ -192,13 +194,16 @@ xcpc template schema olymp-classic
 xcpc template add cnoi-classic
 xcpc template add minimal my-school
 
-# 复制现有工作区模板作为自定义起点
+# 复制现有工作区模板（含同名伴随目录）作为自定义起点，并自动改写相对导入前缀
 xcpc template fork olymp-classic icpc-regional-2026
+
+# 将插件模板弹射为工作区可编辑副本（多文件插件写入 templates/<target>/ 与入口包装文件 templates/<target>.typ）
+xcpc template eject <plugin-id>/<template-id> [target-name]
 ```
 
-## 应用外观主题定制（全局 `theme.toml`）
+## 应用外观主题定制（`theme.toml`）
 
-出版模板控制的是 **PDF 版式**（随工作区进 Git），而桌面客户端本身的配色预设、圆角与编辑器字体属于**个人全局偏好**，存放在用户数据目录 `<dataDir>/theme.toml`（不写入工作区）。
+出版模板控制的是 **PDF 版式**，桌面客户端的配色预设、圆角与编辑器字体则由 `<dataDir>/theme.toml` 作为全局基线配置，并支持在工作区 `.xcpc/theme.toml` 中叠加工作区级覆写（随 Git 同步）。
 
 在桌面端 **「设置 → 外观」** 中可一键切换 **9 套内置浅/深双模式配色预设**；切换时会自动原子更新 `<dataDir>/theme.toml` 的顶层 `preset` 字段，并完整保留已有的 `[editor]`、`[radius]`、`[colors.*]` 手动微调项与文件注释。点击下方的 **「自定义配色…」** 可打开并编辑该文件，保存后无需重启即自动生效：
 

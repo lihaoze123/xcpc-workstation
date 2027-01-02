@@ -8,7 +8,7 @@ import type { PracticeNewDataJs, PracticeNewResultJs } from "xcpc-workstation/na
 import { t } from "../i18n";
 import { Btn, IconBtn, tip } from "../kit";
 import { DialogHeader, Modal } from "../Modal";
-import { preview } from "../store";
+import { preview } from "../store/bridge";
 import { CONTROL, FONT_SIZE, RADIUS, SPACE } from "../tokens";
 
 export type NewProblemResult = PracticeNewDataJs;

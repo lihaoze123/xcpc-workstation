@@ -111,6 +111,8 @@ xcpc tool run my-calc:powmod --input a=2 --input b=10 --input m=998244353 --json
 
 ## 2. Form Input & Output Block Reference
 
+Headless tools declare their input schema in `manifest.toml` and return structured output blocks from `runTool` for rendering in both the desktop app and CLI.
+
 ### `[[tools.inputs]]` Properties & Kinds
 
 Each `[[tools]]` entry accepts `id` (required), `name` (required), `description` (optional), and an `inputs` array. Each `[[tools.inputs]]` item has the following properties:
@@ -312,6 +314,8 @@ All members are defined in `packages/plugin-sdk/ui.d.ts` (`XcpcBridge`):
 
 ## 5. `--xcpc-*` CSS Theme Variables & WebView Host Guarantees
 
+When a pure-Web `<WebView>` plugin mounts, the host synchronizes theme tokens and provides cross-platform base styling and lifecycle management.
+
 ### Injected CSS Custom Properties
 
 The host synchronizes `data-theme="light|dark"` on the `<WebView>` root and injects these 17 `--xcpc-*` custom properties (default light/dark fallbacks shown below):
@@ -338,12 +342,11 @@ The host synchronizes `data-theme="light|dark"` on the `<WebView>` root and inje
 
 ### Pure-Web `<WebView>` Host Environment Guarantees
 
-When running a `ui_entry = "ui.html"` tool, the desktop host provides the following cross-platform guarantees across Linux (WebKitGTK) and Windows (WebView2):
+When running a `ui_entry = "ui.html"` tool on Linux (WebKitGTK) or Windows (WebView2), the desktop host injects the `--xcpc-*` theme variables (`data-theme="light|dark"`) together with inline `Inter` and `JetBrains Mono` `@font-face` declarations (`font-src data:`). If your plugin draws host fonts on Canvas2D or SVG, trigger a redraw after `document.fonts.ready`.
 
-- **Embedded fonts & theme variables**: Automatically injects `--xcpc-*` theme variables (`data-theme="light|dark"`) along with inline `Inter` and `JetBrains Mono` `@font-face` declarations (`font-src data:`). If your plugin draws host fonts on Canvas2D or SVG, trigger a redraw after `document.fonts.ready`.
-- **Zero-specificity base CSS (`:where(...)`)**: Injects zero-specificity `:where(...)` rules for thin `6px` scrollbars, light/dark-aware `<select>` dropdown arrows, and button font inheritance / `white-space: nowrap`, preventing jarring native controls on Windows WebView2 while remaining trivial to override with any custom selector.
-- **Full-height canvas layout**: No redundant host header bar is stacked above pure-Web plugins—the plugin's own toolbar acts directly as the primary top bar, and users can collapse the left plugin rail for a wider canvas.
-- **Cross-platform clipboard & idle reclamation**: `xcpc.clipboard.writeImage(pngBase64)` writes both native `CF_DIB` bitmap and `"PNG"` formats on Windows so pasting works across editors, chat apps, and drawing tools. To keep resident memory low, idle `<WebView>` instances are automatically unmounted ~15 seconds after leaving the **Tools** space—always persist state you want to keep via `xcpc.storage`.
+The host also injects zero-specificity `:where(...)` rules for thin `6px` scrollbars, light/dark-aware `<select>` dropdown arrows, and button font inheritance with `white-space: nowrap`, preventing jarring native controls on Windows WebView2 while letting any custom selector override them cleanly. No redundant host header bar is stacked above pure-Web plugins—the plugin's own toolbar acts directly as the primary top bar, and users can collapse the left plugin rail for a wider canvas.
+
+For clipboard interoperability, `xcpc.clipboard.writeImage(pngBase64)` writes both native `CF_DIB` bitmap and `"PNG"` formats on Windows so pasting works across editors, chat apps, and drawing tools. To keep resident memory low, idle `<WebView>` instances are unmounted ~15 seconds after leaving the **Tools** space, so always persist state you want to keep via `xcpc.storage`.
 
 ---
 

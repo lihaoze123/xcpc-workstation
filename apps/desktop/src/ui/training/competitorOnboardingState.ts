@@ -3,6 +3,7 @@
 // workspace, and never auto-shows again once skipped or completed.
 
 import { signal, Storage } from "nsh";
+import { onWorkspaceReset } from "../store/workspace";
 import type { PracticeView } from "./types";
 
 export type OnboardingStep = 1 | 2 | 3;
@@ -100,6 +101,8 @@ export function armCompetitorOnboarding(): void {
 export function disarmCompetitorOnboarding(): void {
   competitorOnboardingArmed.set(false);
 }
+
+onWorkspaceReset(disarmCompetitorOnboarding);
 
 /** Permanently marks the 3-step competitor onboarding checklist as skipped or completed. */
 export function completeCompetitorOnboarding(): void {

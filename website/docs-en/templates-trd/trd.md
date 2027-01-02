@@ -14,7 +14,7 @@ Each handbook is defined by `trds/<id>/trd.toml`, specifying metadata, template 
 name = "2026 ICPC Regional TRD"
 author = "Team Alpha"
 date = "November 2026"
-template = "trd-compact"      # Options: trd-compact (default), trd-book, or custom templates/<name>.typ
+template = "trd-compact"      # Options: trd-compact (default), trd-book, or custom templates/<name>.typ (and optional companion dir)
 frozen = false
 archived = false
 
@@ -52,7 +52,7 @@ xcpc trd show icpc-regional
 
 ## Built-in Typesetting Templates
 
-XCPC Workstation ships with two print-ready grayscale Typst templates tailored to different workflows. Both support declarative tuning via `[template-options.<template>]` and can be forked into custom workspace templates using `xcpc template fork`:
+XCPC Workstation ships with two print-ready grayscale Typst templates tailored to different workflows. Both support declarative tuning via `[template-options.<template>]` and can be forked into custom workspace templates using `xcpc template fork` (with optional `templates/<name>/` companion directories); an individual handbook can also use a local `trds/<id>/template.typ` with an optional `trds/<id>/template/` companion directory:
 
 | Template ID | Paper & Layout | Default Columns / Size | Typical Use Case |
 | :--- | :--- | :--- | :--- |
@@ -103,7 +103,7 @@ xcpc trd render icpc-regional --page 1 --scale 2.5 -o ./preview/
 
 ## Reversible Finalization and Read-Only Snapshots (`freeze` / `unfreeze`)
 
-When a Team Reference Document is ready for printing, **finalize** it to archive all referenced snippet files, layout settings, and the compiled PDF into `trds/<id>/snapshot/`:
+When a Team Reference Document is ready for printing, **finalize** it to archive all referenced snippet files, layout settings, and the compiled PDF into `trds/<id>/snapshot/`. Single-file templates stay flat as `template.typ`, while multi-file template bundles (from `trds/<id>/template/` or `templates/<name>/`) are archived under `trds/<id>/snapshot/template/`:
 
 ```bash
 # Standard finalization: allows warnings (blocking errors such as missing snippets, missing deps, or cycles still abort)

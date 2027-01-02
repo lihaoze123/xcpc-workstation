@@ -1,6 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 import { spaceVisible, visibleSpaces } from "./logic";
-import { navHidden, setSpaceHidden, settingsSection } from "./store";
+import { navHidden, setSpaceHidden, settingsSection } from "./store/navigation";
 
 describe("Settings → 外观 / 侧栏导航 (v0.12 §2.1)", () => {
   test("lists spaces in rail order, hides any top space including tools, and keeps the last one on", async () => {

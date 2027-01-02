@@ -7,7 +7,7 @@ import { cleanup, createAnimatedValue, effect, signal, Text, untracked, View, ty
 import { t } from "./i18n";
 import { Icon, type IconName } from "./Icon";
 import { DelayedSpinner, FOCUS_RING, IconBtn, Segmented, tip, TruncText } from "./kit";
-import { aiPanelRightInset } from "./store";
+import { aiPanelRightInset } from "./ai/aiStore";
 import { panelShadow, popoverShadow } from "./theme";
 import {
   animateLayoutStandard,

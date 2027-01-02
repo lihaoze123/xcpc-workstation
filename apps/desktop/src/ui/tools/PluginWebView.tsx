@@ -20,14 +20,11 @@ import { t } from "../i18n";
 import { Icon } from "../Icon";
 import { Btn, DelayedSpinner } from "../kit";
 import { checkWebViewSandbox } from "../ojWebSession";
-import {
-  bumpSnippetsRevision,
-  openExtensions,
-  openToolPlugin,
-  pluginRevisionFor,
-  preview,
-  refresh,
-} from "../store";
+import { bumpSnippetsRevision } from "../snippets/snippetsStore";
+import { preview } from "../store/bridge";
+import { openExtensions } from "../store/navigation";
+import { openToolPlugin, pluginRevisionFor } from "../store/plugins";
+import { refresh } from "../store/workspace";
 import { activeThemePalette, MONO, SANS, token } from "../theme";
 import { showToast, type ToastTone } from "../Toast";
 import { classifyPluginUiError, formatPluginError, type PluginUiErrorInfo } from "./pluginErrors";

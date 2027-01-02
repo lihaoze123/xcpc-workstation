@@ -6,7 +6,9 @@
 import { signal } from "nsh";
 import type { BatchTaskSnapshotJs, ContestAuditReportJs, ExternalSubmissionResultJs } from "xcpc-workstation/native";
 import { t } from "../i18n";
-import { onExternalChange, preview, type UiError } from "../store";
+import type { UiError } from "../errors";
+import { preview } from "../store/bridge";
+import { onExternalChange } from "../store/workspace";
 import { showToast } from "../Toast";
 import { idsToCheck } from "./readinessLogic";
 

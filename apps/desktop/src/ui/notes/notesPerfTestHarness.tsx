@@ -2,7 +2,7 @@
 
 import { mount, signal, Text, untracked, View } from "nsh";
 import { languagePref } from "../i18n";
-import { info, revision } from "../store";
+import { info, revision } from "../store/workspace";
 import { SPACE } from "../tokens";
 import { setNotesBridgeOverride, type NotesListRequest } from "./notesBridge";
 import { openNoteById } from "./notesNav";

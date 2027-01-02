@@ -6,7 +6,7 @@ import { cleanup, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "../i18n";
 import { FOCUS_RING, Segmented } from "../kit";
-import { preview } from "../store";
+import { preview } from "../store/bridge";
 import { cardShadow, MONO } from "../theme";
 import { OutputRenderer } from "./OutputRenderer";
 import {

@@ -20,13 +20,9 @@ import { PageLoading } from "./layout";
 import { DialogHeader, Modal } from "./Modal";
 import { isPendingTrust, type ExtendedPluginSummary } from "./OjAccountsCard";
 import { PluginTrustModal } from "./PluginTrustModal";
-import {
-  cachedPluginsOverview,
-  notifyPluginsChanged,
-  preview,
-  refreshMissingExtensions,
-  refreshPluginsOverview,
-} from "./store";
+import { preview } from "./store/bridge";
+import { cachedPluginsOverview, notifyPluginsChanged, refreshPluginsOverview } from "./store/plugins";
+import { refreshMissingExtensions } from "./store/workspace";
 import { MONO } from "./theme";
 import { showToast } from "./Toast";
 import { formatPluginError } from "./tools/pluginErrors";

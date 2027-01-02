@@ -13,16 +13,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
-use xcpc_domain::BundleOptions;
-use xcpc_judge::{
-    DEFAULT_STRESS_MAX_ITERATIONS, DEFAULT_STRESS_TIMEOUT_SECS, PracticeRunRequest,
-    PracticeSampleCase, PracticeStressRequest, discover_sample_cases,
+use xcpc_domain::{BundleOptions, BundleResult};
+pub use xcpc_judge::{
+    CompilerKind, CppStd, DEFAULT_PRACTICE_CHECKER, DEFAULT_PRACTICE_MEMORY_LIMIT_MB,
+    DEFAULT_PRACTICE_TIME_LIMIT_MS, DEFAULT_STRESS_MAX_ITERATIONS, DEFAULT_STRESS_TIMEOUT_SECS,
+    DetectedCompiler, DiffKind, DiffLine, JudgeError, PracticeCaseResult, PracticeCaseVerdict,
+    PracticeRunReport, PracticeRunRequest, PracticeStressReport, PracticeStressRequest,
 };
+use xcpc_judge::{PracticeSampleCase, discover_sample_cases};
 use xcpc_storage::{
     CompanionTask, PRACTICE_META_FILE, PracticeConfig, PracticeMeta, PracticeProblemEntry,
-    PracticeProblemSpec, Workspace, ingest_companion_task, open_or_create_practice_problem,
-    read_practice_meta, save_hack_to_samples, scan_practice_problems, write_atomic,
-    write_practice_meta,
+    PracticeProblemSpec, Workspace, expand_tilde, ingest_companion_task,
+    open_or_create_practice_problem, read_practice_meta, save_hack_to_samples,
+    scan_practice_problems, write_atomic, write_practice_meta,
 };
 
 use crate::companion::CompanionProblem;
@@ -1458,13 +1461,7 @@ impl State {
     fn practice_include_dirs(&self) -> Vec<PathBuf> {
         let ws = self.practice_ws();
         let cxx = self.cxx_override();
-        if let Some(ws) = &ws {
-            let _ = xcpc_judge::sync_snippets_header_checked(ws, cxx.as_deref(), None);
-        }
-        ws.map(|ws| ws.root().join("snippets"))
-            .filter(|p| p.is_dir())
-            .into_iter()
-            .collect()
+        collect_practice_include_dirs(&[], ws.as_ref(), cxx.as_deref())
     }
 
     pub(crate) fn cxx_override(&self) -> Option<PathBuf> {
@@ -1522,7 +1519,7 @@ impl State {
         let cancel = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicUsize::new(0));
         *self.jobs.practice_run.lock().unwrap() = Some((cancel.clone(), done.clone()));
-        let result = xcpc_judge::run_cpp_samples_observed(&req, Some(cancel.clone()), Some(done));
+        let result = run_practice_samples(&req, Some(cancel.clone()), Some(done));
         {
             let mut slot = self.jobs.practice_run.lock().unwrap();
             if slot.as_ref().is_some_and(|(c, _)| Arc::ptr_eq(c, &cancel)) {
@@ -1619,7 +1616,7 @@ impl State {
         let cancel = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicUsize::new(0));
         *self.jobs.practice_run.lock().unwrap() = Some((cancel.clone(), done.clone()));
-        let result = xcpc_judge::run_cpp_stress_observed(&req, Some(cancel.clone()), Some(done));
+        let result = run_practice_stress(&req, None, Some(cancel.clone()), Some(done));
         {
             let mut slot = self.jobs.practice_run.lock().unwrap();
             if slot.as_ref().is_some_and(|(c, _)| Arc::ptr_eq(c, &cancel)) {
@@ -1706,25 +1703,12 @@ impl State {
             include_boundary_comments: false,
         };
         let ws = self.practice_ws();
-        match xcpc_judge::bundle_snippets_solution(ws.as_ref(), &main, &opts, self.cxx_override()) {
-            Ok(Some(b)) => PracticeBundleResultJs::ok(PracticeBundleDataJs::from(PracticeBundle {
+        match bundle_practice_source(ws.as_ref(), &main, &opts, self.cxx_override()) {
+            Ok(b) => PracticeBundleResultJs::ok(PracticeBundleDataJs::from(PracticeBundle {
                 code: b.result.code,
                 all_snippets: b.all_snippets,
                 snippets: b.result.inlined_snippets,
             })),
-            Ok(None) => {
-                let Some(ws) = ws else {
-                    return PracticeBundleResultJs::err("no_workspace", "no workspace open");
-                };
-                match ws.bundle_local_file(&main, &opts) {
-                    Ok(res) => PracticeBundleResultJs::ok(PracticeBundleDataJs {
-                        code: res.code,
-                        all_snippets: false,
-                        snippets: res.inlined_snippets,
-                    }),
-                    Err(e) => PracticeBundleResultJs::err(e.code(), e.to_string()),
-                }
-            }
             Err(e) => PracticeBundleResultJs::err(e.code(), e.human_message()),
         }
     }
@@ -1952,6 +1936,175 @@ fn spawn_editor(
         ),
         Err(e) => PracticeOpenEditorResultJs::err("io", format!("无法启动 {program}：{e}")),
     }
+}
+
+/// Result of bundling a practice C++ source file (with optional `snippets.h` auto-pruning).
+#[derive(Debug, Clone)]
+pub struct BundledPracticeSource {
+    pub result: BundleResult,
+    /// True when `#include "snippets.h"` fallback expanded all workspace snippets.
+    pub all_snippets: bool,
+}
+
+/// Loads `PracticeConfig` from `<data_dir>/prefs.json` and overlays any workspace profile.
+pub fn load_practice_config_with_workspace(
+    ws: Option<&Workspace>,
+    data_dir: Option<&Path>,
+) -> PracticeConfig {
+    let base = crate::prefs::load_practice_config(data_dir);
+    let Some(ws) = ws else {
+        return base;
+    };
+    if let Ok(Some(profile)) = ws.read_workspace_profile() {
+        crate::workspace_config::merge_practice_config_with_profile(&base, &profile)
+    } else {
+        base
+    }
+}
+
+/// Resolves the effective practice root directory from an explicit override or config/workspace.
+pub fn resolve_practice_root(
+    explicit_dir: Option<&Path>,
+    config: &PracticeConfig,
+    ws_root: Option<&Path>,
+) -> PathBuf {
+    if let Some(dir) = explicit_dir {
+        let raw = dir.to_string_lossy();
+        return expand_tilde(&raw);
+    }
+    config.resolve_root_dir(ws_root)
+}
+
+/// Applies the 3-tier `template.cpp` resolution (workspace -> global -> built-in) to `config`.
+pub fn apply_3tier_practice_template(
+    config: &mut PracticeConfig,
+    root: &Path,
+    data_dir: Option<&Path>,
+) {
+    let resolved = xcpc_storage::resolve_practice_template(Some(root), data_dir);
+    config.skeleton_default = resolved.content;
+}
+
+/// Collects deduplicated `#include` search directories, syncing `<workspace>/snippets/snippets.h`
+/// and appending `<workspace>/snippets` when a workspace is open.
+pub fn collect_practice_include_dirs(
+    user_dirs: &[PathBuf],
+    ws: Option<&Workspace>,
+    cxx_override: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::with_capacity(user_dirs.len() + 1);
+    let mut seen = std::collections::HashSet::new();
+    for dir in user_dirs {
+        if seen.insert(dir.clone()) {
+            dirs.push(dir.clone());
+        }
+    }
+    if let Some(ws) = ws {
+        // `#include "snippets.h"` needs the aggregate header up to date before compiling.
+        let _ = xcpc_judge::sync_snippets_header_checked(ws, cxx_override, None);
+        let snippets = ws.root().join("snippets");
+        if snippets.is_dir() && seen.insert(snippets.clone()) {
+            dirs.push(snippets);
+        }
+    }
+    dirs
+}
+
+/// Compiles and runs a practice C++ source file against its sample cases.
+pub fn run_practice_samples(
+    req: &PracticeRunRequest,
+    cancel: Option<Arc<AtomicBool>>,
+    progress: Option<Arc<AtomicUsize>>,
+) -> Result<PracticeRunReport, JudgeError> {
+    xcpc_judge::run_cpp_samples_observed(req, cancel, progress)
+}
+
+/// Runs 3-file practice stress testing, optionally saving any counterexample into
+/// `<samples_save_parent>/samples/NN.{in,ans}`.
+pub fn run_practice_stress(
+    req: &PracticeStressRequest,
+    samples_save_parent: Option<&Path>,
+    cancel: Option<Arc<AtomicBool>>,
+    progress: Option<Arc<AtomicUsize>>,
+) -> Result<PracticeStressReport, JudgeError> {
+    let mut report = xcpc_judge::run_cpp_stress_observed(req, cancel, progress)?;
+    if let Some(parent_dir) = samples_save_parent
+        && let Some(ref mut ce) = report.counterexample
+    {
+        let (in_path, ans_path) = save_hack_to_samples(parent_dir, &ce.input, &ce.brute_stdout)?;
+        ce.saved_input_path = Some(in_path);
+        ce.saved_answer_path = Some(ans_path);
+    }
+    Ok(report)
+}
+
+/// Bundles a practice C++ source file into a single self-contained file, pruning unused
+/// workspace snippets when it starts with `#include "snippets.h"` and otherwise using the
+/// canonical `xcpc-storage` local bundler (with or without a workspace).
+pub fn bundle_practice_source(
+    ws: Option<&Workspace>,
+    source_file: &Path,
+    opts: &BundleOptions,
+    cxx_override: Option<PathBuf>,
+) -> Result<BundledPracticeSource, JudgeError> {
+    if let Some(b) = xcpc_judge::bundle_snippets_solution(ws, source_file, opts, cxx_override)? {
+        return Ok(BundledPracticeSource {
+            result: b.result,
+            all_snippets: b.all_snippets,
+        });
+    }
+    let result = xcpc_storage::bundle_local_file(ws, source_file, opts)?;
+    Ok(BundledPracticeSource {
+        result,
+        all_snippets: false,
+    })
+}
+
+/// Opens or creates a practice problem directory and best-effort records it as `todo` in the
+/// workspace training log (returning any non-fatal warning message).
+pub fn open_practice_problem(
+    root: &Path,
+    config: &PracticeConfig,
+    spec: &PracticeProblemSpec,
+    ws: Option<&Workspace>,
+    data_dir: Option<&Path>,
+) -> xcpc_storage::Result<(PracticeProblemEntry, Option<String>)> {
+    let entry = open_or_create_practice_problem(root, config, spec)?;
+    let warning = if entry.meta.platform != "vp"
+        && let (Some(ws), Some(data_dir)) = (ws, data_dir)
+    {
+        record_practice_todo(ws, data_dir, &entry.meta).err()
+    } else {
+        None
+    };
+    Ok((entry, warning))
+}
+
+/// Lists practice problem directories under `root`, optionally filtered by group or relative prefix.
+pub fn list_practice_problems(
+    root: &Path,
+    group_filter: Option<&str>,
+) -> xcpc_storage::Result<Vec<PracticeProblemEntry>> {
+    let mut entries = scan_practice_problems(root)?;
+    if let Some(prefix) = group_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        let normalized = prefix.trim_end_matches('/');
+        let slash_prefix = format!("{normalized}/");
+        entries.retain(|e| {
+            e.group == normalized
+                || e.rel_path == normalized
+                || e.rel_path.starts_with(&slash_prefix)
+        });
+    }
+    Ok(entries)
+}
+
+/// Ingests a Competitive Companion payload into a practice problem directory.
+pub fn ingest_practice_companion_task(
+    root: &Path,
+    config: &PracticeConfig,
+    task: &CompanionTask,
+) -> xcpc_storage::Result<PracticeProblemEntry> {
+    ingest_companion_task(root, config, task)
 }
 
 /// Lists a CLI-created practice problem in 做题 as 待做 (keeps any existing status).

@@ -30,52 +30,45 @@ import {
 import { notesListAsync, type NotesListRequest } from "./notes/notesBridge";
 import { extractNotePlainSummary, type NotesListResult } from "./notes/types";
 import { openNoteById } from "./notes/notesNav";
+import { aiEnabled, openAiPanelNewSession, toggleAiPanel } from "./ai/aiStore";
+import { goInfo, goInfoWiki, infoSubTab, wikiManagerOpen } from "./info/infoStore";
 import {
   activeSnippetStudio,
   activeTrdStudio,
-  aiEnabled,
-  archivedExpanded,
-  closeWorkspace,
-  dialog,
-  goInfo,
-  goInfoWiki,
+  newTrdModalOpen,
+  openNewSnippetModal,
+  openSnippetStudio,
+  openTrdStudio,
+  snippetsRevision,
+  snippetsSubTab,
+} from "./snippets/snippetsStore";
+import { preview } from "./store/bridge";
+import {
   goSettings,
   goAuthoring,
   goSpace,
-  hasWorkspace,
-  importPolygon,
-  info,
-  infoSubTab,
-  sidebarOpen,
-  newTrdModalOpen,
-  openNewSnippetModal,
-  openAiPanelNewSession,
-  openSnippetStudio,
-  openStudio,
-  openToolPlugin,
-  openTrdStudio,
-  openVp,
   paletteOpen,
-  pickWorkspace,
-  pluginsRevision,
-  preview,
   requestNewWorkspace,
-  selectedContest,
-  selectedProblem,
-  snippetsRevision,
-  snippetsSubTab,
   authoringTab,
   navOpts,
   space,
-  studio,
-  wikiManagerOpen,
-  studioActions,
-  toggleAiPanel,
-  toggleSidebar,
-  unfreezeFor,
-  workspaceVersion,
   spaceEnabled,
-} from "./store";
+} from "./store/navigation";
+import { openToolPlugin, pluginsRevision } from "./store/plugins";
+import { sidebarOpen, toggleSidebar } from "./store/prefs";
+import {
+  archivedExpanded,
+  dialog,
+  importPolygon,
+  openStudio,
+  selectedContest,
+  selectedProblem,
+  studio,
+  studioActions,
+  unfreezeFor,
+} from "./store/studio";
+import { closeWorkspace, hasWorkspace, info, pickWorkspace, workspaceVersion } from "./store/workspace";
+import { openVp } from "./training/trainingRouteStore";
 
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, RADIUS, SPACE } from "./tokens";
 let cachedPluginCmdsRev = -1;

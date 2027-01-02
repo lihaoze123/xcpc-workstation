@@ -40,7 +40,8 @@ import { resolveLocalized, t } from "../i18n";
 import { Icon } from "../Icon";
 import { FOCUS_RING, IconBtn, tip, TruncText } from "../kit";
 import { AppMenu } from "../Menu";
-import { jumpToSkillNode, notesEnabled } from "../store";
+import { notesEnabled } from "../notes/notesStore";
+import { jumpToSkillNode } from "../training/trainingRouteStore";
 import { withAlpha } from "../oklch";
 import {
   isSafeExternalUrl,

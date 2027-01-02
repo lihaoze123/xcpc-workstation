@@ -23,7 +23,8 @@ import {
   wikiNavKey,
   wikiNeighbours,
 } from "./info/wikiLogic";
-import { goInfoWiki, info, infoSubTab, wikiFocusTarget } from "./store";
+import { goInfoWiki, infoSubTab, wikiFocusTarget } from "./info/infoStore";
+import { info } from "./store/workspace";
 
 const SAMPLE_PACK: WikiPackJs = {
   packId: "oi-wiki",

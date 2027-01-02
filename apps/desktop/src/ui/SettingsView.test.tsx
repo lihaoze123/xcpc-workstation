@@ -1,13 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import { en, zhCN } from "./i18n";
 import { groupedSettingsNavItems, orderedSettingsNavItems, searchSettingsEntries } from "./SettingsView";
-import {
-  goSettings,
-  navHidden,
-  resolveSettingsSection,
-  setSpaceHidden,
-  settingsSection,
-} from "./store";
+import { goSettings, navHidden, resolveSettingsSection, setSpaceHidden, settingsSection } from "./store/navigation";
 import { THEME_PRESETS } from "./theme";
 
 describe("SettingsView AppearancePane theme presets (Phase 8G-3)", () => {

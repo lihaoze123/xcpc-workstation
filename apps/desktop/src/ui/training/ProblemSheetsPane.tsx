@@ -14,7 +14,7 @@ import { Btn, Chevron, Chip, FieldLabel, FOCUS_RING, SearchInput, Segmented, Tru
 import { FilterEmpty, PageLoading } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { DialogHeader, Modal } from "../Modal";
-import { preview } from "../store";
+import { preview } from "../store/bridge";
 import { showErrorToast, showToast } from "../Toast";
 import {
   colorTransition,

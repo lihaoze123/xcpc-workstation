@@ -21,16 +21,16 @@ import {
   webLoginSandboxMessageKey,
 } from "./ojWebSession";
 import { PluginTrustModal } from "./PluginTrustModal";
+import { preview } from "./store/bridge";
+import { openGetMore } from "./store/navigation";
 import {
   cachedPluginsOverview,
   notifyPluginsChanged,
-  openGetMore,
   pluginsRevision,
-  preview,
-  refresh,
   refreshPluginsOverview,
   setGlobalLastSyncedAt,
-} from "./store";
+} from "./store/plugins";
+import { refresh } from "./store/workspace";
 import { showErrorToast, showToast } from "./Toast";
 import {
   resolveHandlePlaceholder,

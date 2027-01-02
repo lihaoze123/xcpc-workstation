@@ -3,7 +3,7 @@
 import "../theme";
 import { mount, signal, Text, View } from "nsh";
 import { languagePref } from "../i18n";
-import { flushAllBeforeQuit } from "../store";
+import { flushAllBeforeQuit } from "../store/workspace";
 import { SPACE } from "../tokens";
 import { clearPreservedInlineDrafts, InlineFileEditor, type InlineFileIo } from "./BuildDetailPane";
 

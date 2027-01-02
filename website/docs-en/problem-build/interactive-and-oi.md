@@ -4,9 +4,11 @@ title: Interactive, Multi-Run & OI Subtasks
 
 # Interactive, Multi-Run & OI Subtasks
 
-Beyond traditional batch problems, XCPC Workstation natively supports stdio interactive problems, functional interactive problems using `grader/` (single-process and dual-process modes), multi-run communication problems (`runs = N`), and OI subtask scoring with dependency DAGs and partial scores. All of these run directly in the local native process runner out of the box.
+Beyond traditional batch problems, XCPC Workstation natively supports stdio interactive problems, functional interactive problems using `grader/` (single-process and dual-process modes), multi-run communication problems (`runs = N`), and OI subtask scoring with dependency DAGs and partial scores. All of these run directly in the local native process runner.
 
 ## stdio Interactive Problems
+
+Standard I/O interactive problems judge solutions through bidirectional communication with a local `interactor.cpp`.
 
 ### Automatic Detection and Interactor Contract
 
@@ -14,8 +16,8 @@ When `interactor.cpp` (or `interactor.{17,20,23}.cpp`) is present in the problem
 
 - The interactor initializes via `testlib.h`'s `registerInteraction(argc, argv)` and is launched by the engine as `interactor <input_path> <tout_path>`.
 - Interactive problems do **not** automatically add `samples/*.in` to the test case list (since statement samples typically illustrate an example dialogue rather than hidden input); all test cases must be declared explicitly via `[[test]]`.
-- **Single-stage judging (default)**: The final verdict (`_ok`, `_wa`, `_pe`, or `quitp` partial score) is determined directly from `interactor.cpp`'s exit code and stderr.
-- **Two-stage judging**: If `[package].checker` is explicitly configured or `checker.cpp` exists in the problem directory, after the interactor finishes, the engine passes the `<tout_path>` written by the interactor to the checker (`checker <in> <tout> <ans>`) for secondary verification.
+- By default, judging is **single-stage**: the final verdict (`_ok`, `_wa`, `_pe`, or `quitp` partial score) is determined directly from `interactor.cpp`'s exit code and stderr.
+- If `[package].checker` is explicitly configured or `checker.cpp` exists in the problem directory, judging switches to **two-stage**: after the interactor finishes, the engine passes the `<tout_path>` written by the interactor to `checker <in> <tout> <ans>` for secondary verification.
 
 ```bash
 # Generate an interactive problem scaffold (interactor.cpp and interactive solutions/std.cpp)
@@ -55,9 +57,7 @@ problems/<slug>/
     └── std.cpp                 # No main(); implements the interface declared in Headers
 ```
 
-- **Discovery priority**: The engine looks for the judge grader in the fixed order `grader/grader.cpp`, `grader/grader.20.cpp`, `grader/grader.23.cpp`, `grader/grader.17.cpp` (same priority for `sample_grader`), and collects all top-level `.h` / `.hpp` files under `grader/` in lexicographical order as **Headers**.
-- **`samples/` auto-include skipped**: Whenever a judge grader exists, `samples/*.in` files are not automatically added as leading test cases (matching `interactor.cpp`). Declare any runnable sample input explicitly via `[[test]]`.
-- **Zero-config scaffolding**:
+The engine looks for the judge grader in the fixed order `grader/grader.cpp`, `grader/grader.20.cpp`, `grader/grader.23.cpp`, `grader/grader.17.cpp` (same priority for `sample_grader`), and collects all top-level `.h` / `.hpp` files under `grader/` in lexicographical order as **Headers**. Whenever a judge grader exists, `samples/*.in` files are not automatically added as leading test cases (matching `interactor.cpp`), so declare any runnable sample input explicitly via `[[test]]`. Use `xcpc package init` to scaffold functional interactive problems directly:
 
 ```bash
 # Single-process functional interactive scaffold (grader/<slug_ident>.h, grader/grader.cpp, functional std.cpp & wa.cpp)
@@ -99,7 +99,7 @@ Both functional modes combine freely with `[[subtask]]` and `quitp` partial scor
    - If a header signature changes without updating the sample grader, `sample_grader_compile` fails and blocks `verified`.
 4. **Statement lint and external OJ export**:
    - `xcpc-lint` emits non-blocking warnings when a judge grader is present but `statement.md` lacks an implementation/interaction section (merged into a single warning if `interactor.cpp` is also present) or when `grader/` contains no `.h`/`.hpp` headers.
-   - **Hydro** export copies the judge grader and headers into `testdata/` (writing `user_extra_files` in `testdata/config.yaml` and wrapping `testdata/` headers with a guarded `#include "grader.cpp"` so standard Hydro single-file compilation links out of the box), places unmodified headers and the optional sample grader into `additional_file/` for contestant download, and emits `hydro_functional_grader_compile_hint`. **DOMjudge** export does not block packaging and emits `domjudge_functional_grader_unsupported`.
+   - For **Hydro** export, the engine copies the judge grader and headers into `testdata/` (writing `user_extra_files` in `testdata/config.yaml` and wrapping `testdata/` headers with a guarded `#include "grader.cpp"` so standard Hydro single-file compilation links automatically), places unmodified headers and the optional sample grader into `additional_file/` for contestant download, and emits `hydro_functional_grader_compile_hint`. **DOMjudge** export does not block packaging and emits `domjudge_functional_grader_unsupported`.
 
 ## Multi-Run Communication Problems (`runs = N`)
 
@@ -116,20 +116,16 @@ You can also scaffold one directly:
 xcpc package init encode-decode --interactive --runs 2
 ```
 
-Execution and accounting rules for multi-run problems:
+Multi-run passes chain sequentially: in interactive mode (`interactor.cpp` present), `<tout_path>` written by the interactor in run $k$ automatically becomes `<input_path>` for run $k+1$ with a fresh solution process spawned each run to prevent cross-run memory leaks; in non-interactive mode (no `interactor.cpp`), `stdout` from run $k$ is redirected into `stdin` of run $k+1$.
 
-- **Pass chaining**:
-  - Interactive mode (`interactor.cpp` present): `<tout_path>` written by the interactor in run $k$ automatically becomes `<input_path>` for the interactor in run $k+1$. A fresh solution process is spawned for each run, preventing cross-run memory leaks.
-  - Non-interactive mode (no `interactor.cpp`): `stdout` from run $k$ is redirected into `stdin` of run $k+1$.
-- **Cumulative CPU time and per-run memory limit**:
-  - CPU time accumulates across all runs. Each run starts with a remaining budget of `time_limit_ms - total_cpu_ms`; once cumulative CPU time exceeds `time_limit_ms`, the engine immediately returns `TLE` and aborts subsequent runs.
-  - Memory limit is enforced independently per run, and the report records the peak RSS across all runs.
-- **Short-circuiting and score aggregation**: Any run returning a non-`AC` verdict immediately aborts remaining runs and identifies the failing pass in diagnostics (e.g., `Run 2` of 2). When all runs pass, the overall `score_ratio` is the minimum across all runs.
+CPU time accumulates across all runs, with each run starting at a remaining budget of `time_limit_ms - total_cpu_ms`; once cumulative CPU time exceeds `time_limit_ms`, the engine immediately returns `TLE` and aborts subsequent runs. Memory limit is enforced independently per run while the report records peak RSS across all runs. Any run returning a non-`AC` verdict immediately aborts remaining runs and identifies the failing pass in diagnostics (e.g., `Run 2` of 2); when all runs pass, the overall `score_ratio` is the minimum across all runs.
 
 !!! warning "External OJ Export Note"
     Neither DOMjudge nor Hydro natively supports Polygon-style multi-run communication (`runs >= 2`). Exporting such problems emits a structured warning; manual adaptation to the target OJ's rules is required.
 
 ## OI Subtasks and Partial Scoring
+
+XCPC Workstation natively supports declarative subtask dependency DAGs, per-test `quitp` partial credit, `validator --group` constraint checks, and per-subtask solution score assertions.
 
 ### `[[subtask]]` Declarations and Dependency DAG
 
