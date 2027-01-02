@@ -714,27 +714,119 @@ int main(int argc, char* argv[]) {
 "#;
 
 #[cfg(target_os = "linux")]
+type LinuxHelperKey = (Option<PathBuf>, Option<PathBuf>);
+
+#[cfg(target_os = "linux")]
+std::thread_local! {
+    static LINUX_HELPER_CTX: std::cell::RefCell<LinuxHelperKey> = const {
+        std::cell::RefCell::new((None, None))
+    };
+}
+
+/// RAII guard restoring the thread-local Linux runner helper `(cxx_override, cache_dir)` context.
+pub(crate) struct LinuxHelperContextGuard {
+    #[cfg(target_os = "linux")]
+    prev: LinuxHelperKey,
+}
+
+impl Drop for LinuxHelperContextGuard {
+    fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            let prev = std::mem::take(&mut self.prev);
+            LINUX_HELPER_CTX.with(|cell| {
+                *cell.borrow_mut() = prev;
+            });
+        }
+    }
+}
+
+/// Sets the active `(cxx_override, cache_dir)` context for Linux runner helper resolution on the
+/// current thread (and eagerly resolves/caches the helper once on Linux). No-op on non-Linux.
+pub(crate) fn enter_linux_helper_context(
+    cxx_override: Option<&Path>,
+    cache_dir: Option<&Path>,
+) -> LinuxHelperContextGuard {
+    #[cfg(target_os = "linux")]
+    {
+        let next = (
+            cxx_override.map(Path::to_path_buf),
+            cache_dir.map(Path::to_path_buf),
+        );
+        let prev = LINUX_HELPER_CTX.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), next));
+        let _ = ensure_linux_runner_helper(cxx_override, cache_dir);
+        LinuxHelperContextGuard { prev }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (cxx_override, cache_dir);
+        LinuxHelperContextGuard {}
+    }
+}
+
+/// Propagates `(cxx_override, cache_dir)` Linux helper context to worker threads of a private
+/// rayon thread pool. No-op on non-Linux.
+pub(crate) fn configure_pool_linux_helper_context(
+    builder: rayon::ThreadPoolBuilder,
+    cxx_override: Option<&Path>,
+    cache_dir: Option<&Path>,
+) -> rayon::ThreadPoolBuilder {
+    #[cfg(target_os = "linux")]
+    {
+        let key: LinuxHelperKey = (
+            cxx_override.map(Path::to_path_buf),
+            cache_dir.map(Path::to_path_buf),
+        );
+        builder.start_handler(move |_| {
+            LINUX_HELPER_CTX.with(|cell| {
+                *cell.borrow_mut() = key.clone();
+            });
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (cxx_override, cache_dir);
+        builder
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn get_or_build_linux_helper(
-    cache: &Mutex<Option<PathBuf>>,
+    cache: &Mutex<std::collections::HashMap<LinuxHelperKey, Option<PathBuf>>>,
+    key: LinuxHelperKey,
     builder: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<PathBuf> {
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(ref path) = *guard
-        && path.exists()
-    {
-        return Some(path.clone());
+    if let Some(entry) = guard.get(&key) {
+        match entry {
+            Some(path) if path.exists() => return Some(path.clone()),
+            None => return None,
+            Some(_) => {}
+        }
     }
     let built = builder();
-    *guard = built.clone();
+    guard.insert(key, built.clone());
     built
 }
 
 #[cfg(target_os = "linux")]
-fn ensure_linux_runner_helper() -> Option<std::path::PathBuf> {
-    static HELPER: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
-    get_or_build_linux_helper(&HELPER, || {
-        let compiler = crate::toolchain::resolve_active_compiler(None).ok()?;
-        let cache = crate::cache::JudgeCache::open_default().ok()?;
+pub(crate) fn ensure_linux_runner_helper(
+    cxx_override: Option<&Path>,
+    cache_dir: Option<&Path>,
+) -> Option<std::path::PathBuf> {
+    static HELPER: std::sync::LazyLock<
+        Mutex<std::collections::HashMap<LinuxHelperKey, Option<std::path::PathBuf>>>,
+    > = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+    let key = (
+        cxx_override.map(Path::to_path_buf),
+        cache_dir.map(Path::to_path_buf),
+    );
+    get_or_build_linux_helper(&HELPER, key, || {
+        let compiler = crate::toolchain::resolve_active_compiler(cxx_override).ok()?;
+        let cache = match cache_dir {
+            Some(dir) => crate::cache::JudgeCache::open(dir).ok()?,
+            None => crate::cache::JudgeCache::open_default().ok()?,
+        };
         let testlib = crate::assets::ResolvedTestlib::Bundled {
             content_hash: String::new(),
         };
@@ -753,6 +845,12 @@ fn ensure_linux_runner_helper() -> Option<std::path::PathBuf> {
         .ok()?;
         Some(res.binary_path)
     })
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_linux_runner_helper_for_current_context() -> Option<std::path::PathBuf> {
+    let (cxx_override, cache_dir) = LINUX_HELPER_CTX.with(|cell| cell.borrow().clone());
+    ensure_linux_runner_helper(cxx_override.as_deref(), cache_dir.as_deref())
 }
 
 #[cfg(any(unix, test))]
@@ -873,24 +971,25 @@ fn run_process_unix(
     // binary gives the target a clean `mm` before `execv` and accurate `ru_maxrss` + exact
     // pre-exec `setrlimit`.
     #[cfg(target_os = "linux")]
-    let (mut cmd, meta_file) = if let Some(helper_bin) = ensure_linux_runner_helper() {
-        let meta =
-            tempfile::NamedTempFile::new().map_err(|e| io_err("create runner meta file", e))?;
-        let mut c = Command::new(&helper_bin);
-        c.arg(meta.path())
-            .arg(rlimits.as_limit_bytes.to_string())
-            .arg(rlimits.fsize_bytes.to_string())
-            .arg(rlimits.cpu_secs.to_string())
-            .arg(rlimits.mem_bytes.to_string())
-            .arg(binary)
-            .args(args);
-        (c, Some(meta))
-    } else {
-        let mut c = Command::new(binary);
-        c.args(args);
-        configure_unix_pre_exec(&mut c, rlimits);
-        (c, None)
-    };
+    let (mut cmd, meta_file) =
+        if let Some(helper_bin) = ensure_linux_runner_helper_for_current_context() {
+            let meta =
+                tempfile::NamedTempFile::new().map_err(|e| io_err("create runner meta file", e))?;
+            let mut c = Command::new(&helper_bin);
+            c.arg(meta.path())
+                .arg(rlimits.as_limit_bytes.to_string())
+                .arg(rlimits.fsize_bytes.to_string())
+                .arg(rlimits.cpu_secs.to_string())
+                .arg(rlimits.mem_bytes.to_string())
+                .arg(binary)
+                .args(args);
+            (c, Some(meta))
+        } else {
+            let mut c = Command::new(binary);
+            c.args(args);
+            configure_unix_pre_exec(&mut c, rlimits);
+            (c, None)
+        };
 
     #[cfg(not(target_os = "linux"))]
     let mut cmd = {
@@ -1157,12 +1256,7 @@ fn run_process_windows(
 ) -> Result<RunOutcome> {
     use std::io::Read;
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject,
-    };
+    use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::GetProcessTimes;
 
     let binary_arg = normalize_cli_path(binary);
@@ -1208,29 +1302,9 @@ fn run_process_windows(
     // before the child finishes and before post-run CRLF normalization or checkers read it.
     drop(cmd);
 
-    // Attach to a Job Object to enforce process-tree cleanup and memory limit.
-    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-    if !job.is_null() {
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if limits.memory_limit_kib > 0 {
-            let mem_bytes = (limits.memory_limit_kib as usize).saturating_mul(1024);
-            let hard_cap = mem_bytes
-                .saturating_mul(2)
-                .max(mem_bytes.saturating_add(256 * 1024 * 1024));
-            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-            info.ProcessMemoryLimit = hard_cap;
-        }
-        unsafe {
-            SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                (&raw const info).cast(),
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
-            AssignProcessToJobObject(job, child.as_raw_handle() as _);
-        }
-    }
+    // Attach to a Job Object (RAII) to enforce process-tree cleanup and memory limit.
+    let job = WindowsJobObject::create(limits.memory_limit_kib)
+        .filter(|j| j.assign(child.as_raw_handle() as _));
 
     let stderr_handle = child.stderr.take().map(|mut pipe| {
         std::thread::spawn(move || {
@@ -1289,13 +1363,12 @@ fn run_process_windows(
         }
     };
 
-    let peak_memory_kib = query_windows_peak_memory_kib(child.as_raw_handle() as _, job);
-
-    if !job.is_null() {
-        unsafe {
-            CloseHandle(job);
-        }
-    }
+    let peak_memory_kib = query_windows_peak_memory_kib(
+        child.as_raw_handle() as _,
+        job.as_ref()
+            .map_or(std::ptr::null_mut(), WindowsJobObject::raw),
+    );
+    drop(job);
 
     let stderr = stderr_handle
         .and_then(|h| h.join().ok())
@@ -1587,22 +1660,23 @@ fn run_interactive_unix(
 
     // Spawn solution (via Linux runner helper when available for exact rusage + rlimits).
     #[cfg(target_os = "linux")]
-    let (mut sol_cmd, meta_file) = if let Some(helper_bin) = ensure_linux_runner_helper() {
-        let meta =
-            tempfile::NamedTempFile::new().map_err(|e| io_err("create runner meta file", e))?;
-        let mut c = Command::new(&helper_bin);
-        c.arg(meta.path())
-            .arg(rlimits.as_limit_bytes.to_string())
-            .arg(rlimits.fsize_bytes.to_string())
-            .arg(rlimits.cpu_secs.to_string())
-            .arg(rlimits.mem_bytes.to_string())
-            .arg(solution_bin);
-        (c, Some(meta))
-    } else {
-        let mut c = Command::new(solution_bin);
-        configure_unix_pre_exec(&mut c, rlimits);
-        (c, None)
-    };
+    let (mut sol_cmd, meta_file) =
+        if let Some(helper_bin) = ensure_linux_runner_helper_for_current_context() {
+            let meta =
+                tempfile::NamedTempFile::new().map_err(|e| io_err("create runner meta file", e))?;
+            let mut c = Command::new(&helper_bin);
+            c.arg(meta.path())
+                .arg(rlimits.as_limit_bytes.to_string())
+                .arg(rlimits.fsize_bytes.to_string())
+                .arg(rlimits.cpu_secs.to_string())
+                .arg(rlimits.mem_bytes.to_string())
+                .arg(solution_bin);
+            (c, Some(meta))
+        } else {
+            let mut c = Command::new(solution_bin);
+            configure_unix_pre_exec(&mut c, rlimits);
+            (c, None)
+        };
     #[cfg(not(target_os = "linux"))]
     let mut sol_cmd = {
         let mut c = Command::new(solution_bin);
@@ -1753,11 +1827,14 @@ fn run_interactive_unix(
             term_sent_at = Some(Instant::now());
         }
 
-        // Check wall-clock / idleness limit.
+        // Check wall-clock / idleness limit only while both processes are still running;
+        // once either exits, the bounded EOF grace periods below take over without setting ILE.
         let elapsed_ms = start.elapsed().as_millis() as u64;
         let idle_ms = elapsed_ms.saturating_sub(last_activity_ms.load(Ordering::Relaxed));
         if !killed_by_timeout
             && !killed_by_cancel
+            && sol_exited.is_none()
+            && inter_exited.is_none()
             && (elapsed_ms >= wall_limit_ms || idle_ms >= idle_limit_ms)
         {
             killed_by_timeout = true;
@@ -2203,10 +2280,14 @@ fn run_interactive_windows(
             let _ = inter_child.kill();
             break;
         }
+        // Check wall-clock / idleness limit only while both processes are still running;
+        // once either exits, the bounded EOF grace periods below take over without setting ILE.
         let elapsed_ms = start.elapsed().as_millis() as u64;
         let idle_ms = elapsed_ms.saturating_sub(last_activity_ms.load(Ordering::Relaxed));
         if !killed_by_timeout
             && !killed_by_cancel
+            && sol_status.is_none()
+            && inter_status.is_none()
             && (elapsed_ms >= wall_limit_ms || idle_ms >= idle_limit_ms)
         {
             killed_by_timeout = true;
@@ -2940,37 +3021,162 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_helper_cache_retries_after_failure_and_caches_existing_path() {
+    fn linux_helper_cache_keys_by_context_and_caches_failures_and_existing_paths() {
         let dir = tempfile::tempdir().unwrap();
         let fake_helper = dir.path().join("helper-bin");
         std::fs::write(&fake_helper, b"bin").unwrap();
 
-        let cache: Mutex<Option<PathBuf>> = Mutex::new(None);
+        let cache: Mutex<std::collections::HashMap<LinuxHelperKey, Option<PathBuf>>> =
+            Mutex::new(std::collections::HashMap::new());
         let mut attempts = 0usize;
 
-        // First attempt fails -> returns None and does NOT permanently cache failure.
-        let first = get_or_build_linux_helper(&cache, || {
+        let bad_key: LinuxHelperKey = (
+            Some(PathBuf::from("/nonexistent/cxx")),
+            Some(dir.path().join("cache-a")),
+        );
+        let good_key: LinuxHelperKey = (
+            Some(PathBuf::from("/usr/bin/g++")),
+            Some(dir.path().join("cache-b")),
+        );
+
+        // First failed attempt for bad_key caches None and does NOT re-probe on repeat calls.
+        let first = get_or_build_linux_helper(&cache, bad_key.clone(), || {
             attempts += 1;
             None
         });
         assert!(first.is_none());
         assert_eq!(attempts, 1);
 
-        // Second attempt succeeds -> returns path and caches it.
-        let second = get_or_build_linux_helper(&cache, || {
+        let repeat_fail = get_or_build_linux_helper(&cache, bad_key, || {
+            attempts += 1;
+            Some(fake_helper.clone())
+        });
+        assert!(repeat_fail.is_none());
+        assert_eq!(attempts, 1);
+
+        // Different (cxx_override, cache_dir) key probes independently and caches Some(path).
+        let second = get_or_build_linux_helper(&cache, good_key.clone(), || {
             attempts += 1;
             Some(fake_helper.clone())
         });
         assert_eq!(second.as_deref(), Some(fake_helper.as_path()));
         assert_eq!(attempts, 2);
 
-        // Third call hits cache without invoking builder again.
-        let third = get_or_build_linux_helper(&cache, || {
+        // Third call for good_key hits cache without invoking builder again.
+        let third = get_or_build_linux_helper(&cache, good_key.clone(), || {
             attempts += 1;
             None
         });
         assert_eq!(third.as_deref(), Some(fake_helper.as_path()));
         assert_eq!(attempts, 2);
+
+        // If the cached binary disappears from disk, builder is invoked to rebuild it.
+        std::fs::remove_file(&fake_helper).unwrap();
+        let rebuilt = dir.path().join("helper-bin-rebuilt");
+        std::fs::write(&rebuilt, b"bin2").unwrap();
+        let fourth = get_or_build_linux_helper(&cache, good_key, || {
+            attempts += 1;
+            Some(rebuilt.clone())
+        });
+        assert_eq!(fourth.as_deref(), Some(rebuilt.as_path()));
+        assert_eq!(attempts, 3);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ensure_linux_runner_helper_respects_custom_cache_dir_and_bad_cxx_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad_cxx = dir.path().join("definitely-missing-g++");
+        let custom_cache = dir.path().join("custom-helper-cache");
+        assert!(
+            ensure_linux_runner_helper(Some(&bad_cxx), Some(&custom_cache)).is_none(),
+            "missing cxx_override must fail helper resolution cleanly"
+        );
+        if let Ok(compiler) = crate::toolchain::resolve_active_compiler(None) {
+            let helper =
+                ensure_linux_runner_helper(Some(Path::new(&compiler.path)), Some(&custom_cache))
+                    .expect("valid cxx_override + custom cache_dir must build helper");
+            assert!(
+                helper.starts_with(&custom_cache),
+                "helper binary {} should live under custom cache_dir {}",
+                helper.display(),
+                custom_cache.display()
+            );
+            assert!(helper.is_file());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interactive_eof_grace_period_preserves_wa_and_ac_near_wall_limit() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let input_path = dir.path().join("in.txt");
+        let tout_path = dir.path().join("tout.txt");
+        std::fs::write(&input_path, b"1\n").unwrap();
+
+        let write_script = |name: &str, body: &str| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            let mut perms = std::fs::metadata(&p).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&p, perms).unwrap();
+            p
+        };
+
+        // Case 1: Interactor exits WA just before wall_limit_ms (200ms) while solution finishes
+        // during the 500ms EOF grace period (~320ms). Verdict must stay WA, not ILE.
+        let inter_wa = write_script(
+            "inter_wa.sh",
+            "sleep 0.12\necho 'wrong answer expected 42' >&2\nexit 1",
+        );
+        let sol_slow_eof = write_script("sol_slow_eof.sh", "sleep 0.32\nexit 0");
+        let limits = RunLimits {
+            time_limit_ms: 1000,
+            memory_limit_kib: 0,
+            fsize_limit_bytes: 16 * 1024 * 1024,
+            wall_limit_ms: 200,
+            disable_as_limit: false,
+        };
+        let out_wa = run_interactive(
+            &inter_wa,
+            &sol_slow_eof,
+            &input_path,
+            &tout_path,
+            limits,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            out_wa.verdict,
+            Verdict::WA,
+            "grace period after interactor exit must not overwrite WA with ILE: {out_wa:?}"
+        );
+
+        // Case 2: Solution exits early just before wall_limit_ms (200ms) while interactor finishes
+        // during the 1000ms EOF grace period (~320ms) with AC. Verdict must stay AC, not ILE.
+        let inter_slow_ac = write_script(
+            "inter_slow_ac.sh",
+            "sleep 0.32\necho 'ok answer accepted' >&2\nexit 0",
+        );
+        let sol_fast = write_script("sol_fast.sh", "sleep 0.12\nexit 0");
+        let out_ac = run_interactive(
+            &inter_slow_ac,
+            &sol_fast,
+            &input_path,
+            &tout_path,
+            limits,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            out_ac.verdict,
+            Verdict::AC,
+            "grace period after solution exit must not overwrite AC with ILE: {out_ac:?}"
+        );
     }
 
     #[cfg(target_os = "linux")]

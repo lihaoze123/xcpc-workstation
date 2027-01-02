@@ -27,8 +27,7 @@ use crate::package::{
     CheckerSpec, ExpandedTest, PackageFreshness, TestSource, build_dir_for, check_dirty_inputs,
     compute_package_hash_for_scope, discover_solutions, expand_tests, find_generator_source,
     find_grader_headers, find_grader_source, find_interactor_source, find_sample_grader_source,
-    find_validator_source, has_explicit_checker, load_latest_report, resolve_checker_spec,
-    resolve_package_scope,
+    find_validator_source, has_explicit_checker, resolve_checker_spec, resolve_package_scope,
 };
 use crate::report::{
     BuildReport, DirtyInputIssue, GateResult, InteractionTranscript, SubtaskSummary,
@@ -347,11 +346,17 @@ pub fn inspect_package_in(
     let compiler = crate::toolchain::resolve_active_compiler_optional(None);
     let package_hash =
         compute_package_hash_for_scope(ws, slug, contest, &scope, compiler.as_ref())?;
+    let dep_scope = crate::toolchain::CompiledDepsScope {
+        problem_dir: Some(&scope.problem_dir),
+        testlib_root: Some(&scope.testlib_root),
+        workspace_root: ws.root(),
+    };
     let freshness = crate::package::evaluate_package_freshness_in_dir(
         &scope.build_dir,
         None,
         has_pkg,
         package_hash.clone(),
+        dep_scope,
     );
     let is_interactive = find_interactor_source(&prob_dir).is_some();
     let runs = meta.run_count();
@@ -407,12 +412,17 @@ pub fn inspect_package_in(
             list
         }
     };
-    let last_report = load_latest_report(ws, slug);
+    let last_report = crate::package::load_latest_report_in_dir(&scope.build_dir);
 
     let gates = last_report
         .as_ref()
         .map(|r| r.gates.clone())
         .unwrap_or_default();
+
+    let strict_build_cmd = match contest {
+        Some(cid) => format!("xcpc package build {slug} --strict --contest {cid}"),
+        None => format!("xcpc package build {slug} --strict"),
+    };
 
     let mut next_steps = Vec::new();
     if !has_pkg {
@@ -424,21 +434,17 @@ pub fn inspect_package_in(
             PackageFreshness::VerifiedFresh { .. } => {}
             PackageFreshness::Stale { .. } => {
                 next_steps.push(format!(
-                    "题目包文件已变更，请重新运行 `xcpc package build {slug} --strict`。"
+                    "题目包文件已变更，请重新运行 `{strict_build_cmd}`。"
                 ));
             }
             PackageFreshness::Unverified { .. } => {
-                next_steps.push(format!(
-                    "运行 `xcpc package build {slug} --strict` 执行严格验收。"
-                ));
+                next_steps.push(format!("运行 `{strict_build_cmd}` 执行严格验收。"));
             }
             PackageFreshness::Failed { .. } => {
                 if let Some(ref r) = last_report {
                     next_steps.extend(r.next_steps.clone());
                 } else {
-                    next_steps.push(format!(
-                        "修复失败项后重新运行 `xcpc package build {slug} --strict`。"
-                    ));
+                    next_steps.push(format!("修复失败项后重新运行 `{strict_build_cmd}`。"));
                 }
             }
             PackageFreshness::NotAPackage => {}
@@ -894,6 +900,10 @@ pub fn stress_package_observed(
         Some(dir) => JudgeCache::open(dir)?,
         None => JudgeCache::open_default()?,
     };
+    let _linux_helper_ctx = crate::runner::enter_linux_helper_context(
+        opts.cxx_override.as_deref(),
+        opts.cache_dir.as_deref(),
+    );
     let testlib = resolve_testlib(ws.root(), &prob_dir);
     let limits = RunLimits::from_problem_limits(
         problem.meta.limits.time.as_deref(),

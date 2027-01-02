@@ -24,8 +24,9 @@ use crate::package::{
 use crate::report::BuildMode;
 use crate::runner::{RunLimits, Verdict, run_checker_with_score, run_process};
 use crate::toolchain::{
-    CppStd, DetectedCompiler, SourceLanguage, compile_cached, compile_cached_with_includes,
-    resolve_active_compiler, resolve_active_compiler_optional, validate_compiled_dep_pairs,
+    CompiledDepsScope, CppStd, DetectedCompiler, SourceLanguage, compile_cached,
+    compile_cached_with_includes, normalize_compiled_dep_path, resolve_active_compiler,
+    resolve_active_compiler_optional, validate_scoped_compiled_dep_pairs,
 };
 
 /// Options controlling snippet verification.
@@ -269,21 +270,31 @@ fn hash_compiler_identity(
     }
 }
 
-fn report_compiled_deps_fresh(report: &SnippetVerifyReport) -> bool {
+fn report_compiled_deps_fresh(ws: &Workspace, report: &SnippetVerifyReport) -> bool {
     let Some(deps) = report.compiled_deps.as_deref() else {
         return false;
     };
-    validate_compiled_dep_pairs(deps.iter().map(|d| (d.path.as_str(), d.sha256.as_str())))
+    let scope = CompiledDepsScope {
+        problem_dir: None,
+        testlib_root: None,
+        workspace_root: ws.root(),
+    };
+    validate_scoped_compiled_dep_pairs(
+        deps.iter().map(|d| (d.path.as_str(), d.sha256.as_str())),
+        scope,
+    )
 }
 
 struct SnippetDepsCollector {
+    workspace_root: PathBuf,
     valid: bool,
     by_path: BTreeMap<String, String>,
 }
 
 impl SnippetDepsCollector {
-    fn new() -> Self {
+    fn new(workspace_root: &Path) -> Self {
         Self {
+            workspace_root: workspace_root.to_path_buf(),
             valid: true,
             by_path: BTreeMap::new(),
         }
@@ -297,8 +308,17 @@ impl SnippetDepsCollector {
             self.valid = false;
             return;
         };
+        let scope = CompiledDepsScope {
+            problem_dir: None,
+            testlib_root: None,
+            workspace_root: &self.workspace_root,
+        };
         for dep in deps {
-            if let Some(prev) = self.by_path.insert(dep.path.clone(), dep.sha256.clone())
+            let Some(normalized) = normalize_compiled_dep_path(&dep.path, scope) else {
+                self.valid = false;
+                return;
+            };
+            if let Some(prev) = self.by_path.insert(normalized, dep.sha256.clone())
                 && prev != dep.sha256
             {
                 self.valid = false;
@@ -444,7 +464,7 @@ pub fn snippet_verify_status_with_cxx(
     if matches!(
         report.status,
         SnippetVerifyStatus::Passed | SnippetVerifyStatus::Failed
-    ) && !report_compiled_deps_fresh(&report)
+    ) && !report_compiled_deps_fresh(ws, &report)
     {
         return SnippetVerifyStatus::Stale;
     }
@@ -485,7 +505,7 @@ pub fn all_snippet_verify_statuses_with_cxx(
                 if matches!(
                     report.status,
                     SnippetVerifyStatus::Passed | SnippetVerifyStatus::Failed
-                ) && !report_compiled_deps_fresh(&report)
+                ) && !report_compiled_deps_fresh(ws, &report)
                 {
                     SnippetVerifyStatus::Stale
                 } else {
@@ -532,7 +552,7 @@ fn verify_snippet_inner(
             cached.status,
             SnippetVerifyStatus::Passed | SnippetVerifyStatus::Failed
         )
-        && report_compiled_deps_fresh(&cached)
+        && report_compiled_deps_fresh(ws, &cached)
     {
         return Ok(cached);
     }
@@ -560,6 +580,10 @@ fn verify_snippet_inner(
         Some(dir) => JudgeCache::open(dir)?,
         None => JudgeCache::open_default()?,
     };
+    let _linux_helper_ctx = crate::runner::enter_linux_helper_context(
+        opts.cxx_override.as_deref(),
+        opts.cache_dir.as_deref(),
+    );
     let snippets_inc = ws.root().join("snippets");
     let dep_salt = match hash_ctx.as_deref() {
         Some(ctx) => ctx.headers_salt(slug)?,
@@ -570,7 +594,7 @@ fn verify_snippet_inner(
     };
 
     let mut cases = Vec::with_capacity(meta.verify.len());
-    let mut deps_collector = SnippetDepsCollector::new();
+    let mut deps_collector = SnippetDepsCollector::new(ws.root());
     let mut total_time_ms = 0u64;
     let mut max_memory_kib = 0u64;
     let mut any_real_failure = false;
@@ -634,7 +658,7 @@ fn verify_snippet_inner(
     let prev_is_fresh_passed = previous_report.as_ref().is_some_and(|prev| {
         prev.status == SnippetVerifyStatus::Passed
             && prev.content_hash == content_hash
-            && report_compiled_deps_fresh(prev)
+            && report_compiled_deps_fresh(ws, prev)
     });
     let status = if any_real_failure {
         SnippetVerifyStatus::Failed
@@ -2743,5 +2767,109 @@ int main() {
 
         let statuses_default = all_snippet_verify_statuses(&ws).unwrap();
         assert_eq!(statuses_default["custom-cc"], SnippetVerifyStatus::Stale);
+    }
+
+    #[test]
+    fn snippet_verify_compiled_deps_are_portable_across_workspace_moves_and_reject_legacy_absolute()
+    {
+        if crate::toolchain::detect_toolchain(None).active.is_none() {
+            return;
+        }
+        let parent = tempfile::tempdir().unwrap();
+        let ws_a = parent.path().join("ws-origin");
+        let ws_b = parent.path().join("ws-moved");
+        fs::create_dir_all(&ws_a).unwrap();
+        let ws = xcpc_storage::init_workspace(&ws_a).unwrap();
+
+        ws.write(
+            "shared/helper.hpp",
+            b"#pragma once\ninline int add_five(int x) { return x + 5; }\n",
+        )
+        .unwrap();
+        let meta = xcpc_domain::SnippetMeta {
+            title: "Portable Deps".into(),
+            verify: vec![SnippetVerifySpec::SelfTest {
+                file: "verify.cpp".into(),
+            }],
+            ..Default::default()
+        };
+        ws.create_snippet(
+            "portable-snip",
+            &meta,
+            Some("#pragma once\n#include \"../../shared/helper.hpp\"\ninline int f(int x) { return add_five(x); }\n"),
+            None,
+        )
+        .unwrap();
+        ws.write(
+            "snippets/portable-snip/verify.cpp",
+            b"#include <cassert>\n#include \"code.hpp\"\nint main() { assert(f(3) == 8); return 0; }\n",
+        )
+        .unwrap();
+
+        let cache = tempfile::tempdir().unwrap();
+        let opts = SnippetVerifyOptions {
+            cache_dir: Some(cache.path().to_path_buf()),
+            ..Default::default()
+        };
+        let report = verify_snippet(&ws, "portable-snip", &opts).unwrap();
+        assert_eq!(report.status, SnippetVerifyStatus::Passed);
+        let deps = report
+            .compiled_deps
+            .as_ref()
+            .expect("verified snippet must record compiled_deps");
+        assert!(
+            deps.iter().any(|d| d.path == "workspace:shared/helper.hpp"),
+            "expected workspace-relative dep key, got {deps:#?}"
+        );
+        assert!(
+            deps.iter().all(|d| d.path.starts_with("workspace:")),
+            "all snippet compiled_deps must be workspace-relative: {deps:#?}"
+        );
+
+        // Move workspace to a new directory -> status must remain Passed.
+        drop(ws);
+        fs::rename(&ws_a, &ws_b).unwrap();
+        let ws_moved = Workspace::open(&ws_b, false).unwrap();
+        assert_eq!(
+            snippet_verify_status(&ws_moved, "portable-snip"),
+            SnippetVerifyStatus::Passed
+        );
+
+        // Mutating the shared header inside the moved workspace flips status to Stale.
+        ws_moved
+            .write(
+                "shared/helper.hpp",
+                b"#pragma once\ninline int add_five(int x) { return x + 6; }\n",
+            )
+            .unwrap();
+        assert_eq!(
+            snippet_verify_status(&ws_moved, "portable-snip"),
+            SnippetVerifyStatus::Stale
+        );
+        ws_moved
+            .write(
+                "shared/helper.hpp",
+                b"#pragma once\ninline int add_five(int x) { return x + 5; }\n",
+            )
+            .unwrap();
+        assert_eq!(
+            snippet_verify_status(&ws_moved, "portable-snip"),
+            SnippetVerifyStatus::Passed
+        );
+
+        // Legacy report with raw absolute path in compiled_deps must evaluate as Stale.
+        let mut legacy = load_snippet_verify_report(&ws_moved, "portable-snip").unwrap();
+        let abs_helper = ws_b
+            .join("shared/helper.hpp")
+            .to_string_lossy()
+            .into_owned();
+        if let Some(ref mut list) = legacy.compiled_deps {
+            list[0].path = abs_helper;
+        }
+        save_snippet_verify_report(&ws_moved, &legacy).unwrap();
+        assert_eq!(
+            snippet_verify_status(&ws_moved, "portable-snip"),
+            SnippetVerifyStatus::Stale
+        );
     }
 }

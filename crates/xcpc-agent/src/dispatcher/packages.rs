@@ -155,6 +155,7 @@ impl ToolDispatcher {
                 tests,
                 solutions,
                 jobs,
+                contest,
                 ..Default::default()
             };
             let report = xcpc_app::packages::sanitize_package(&self.ws, &id, &opts)

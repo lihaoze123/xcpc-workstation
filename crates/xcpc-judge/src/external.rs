@@ -25,10 +25,9 @@ use crate::cache::JudgeCache;
 use crate::error::{JudgeError, Result, io_err};
 use crate::ops::set_solution_config;
 use crate::package::{
-    CheckerSpec, ExpandedTest, build_dir_for_in, effective_run_limits, expand_tests,
+    CheckerSpec, ExpandedTest, ResolvedPackageScope, effective_run_limits, expand_tests,
     find_interactor_source, has_explicit_checker, load_latest_report_in_dir,
     load_verified_report_in_dir, resolve_checker_spec, resolve_package_scope,
-    verify_test_outputs_manifest,
 };
 use crate::report::{BuildMode, MatrixCell};
 use crate::runner::{
@@ -615,6 +614,10 @@ fn run_external_batch_for_problem(
         Some(dir) => JudgeCache::open(dir)?,
         None => JudgeCache::open_default()?,
     };
+    let _linux_helper_ctx = crate::runner::enter_linux_helper_context(
+        opts.cxx_override.as_deref(),
+        opts.cache_dir.as_deref(),
+    );
     let testlib = resolve_testlib(&scope.testlib_root, &prob_dir);
 
     let limits = effective_run_limits(ws, slug, contest_id)?;
@@ -639,9 +642,16 @@ fn run_external_batch_for_problem(
         )));
     }
 
-    // Resolve built test inputs & reference answers.
+    // Resolve built test inputs & reference answers against active package hash & compiled_deps.
+    let mut current_hash = crate::package::compute_package_hash_for_scope(
+        ws,
+        slug,
+        contest_id,
+        &scope,
+        Some(&compiler),
+    )?;
     let mut prepared_tests =
-        resolve_built_tests(ws, slug, contest_id, &prob_dir, &all_tests, is_interactive);
+        resolve_built_tests(ws, &scope, &current_hash, &all_tests, is_interactive);
     if prepared_tests.is_none() {
         if opts.auto_build && !ws.is_read_only() {
             let build_opts = BuildOptions {
@@ -653,8 +663,16 @@ fn run_external_batch_for_problem(
                 ..Default::default()
             };
             build_package(ws, slug, &build_opts, cancel.clone(), None)?;
+            // Recompute hash after Debug build to reflect any `sample = true` writeback.
+            current_hash = crate::package::compute_package_hash_for_scope(
+                ws,
+                slug,
+                contest_id,
+                &scope,
+                Some(&compiler),
+            )?;
             prepared_tests =
-                resolve_built_tests(ws, slug, contest_id, &prob_dir, &all_tests, is_interactive);
+                resolve_built_tests(ws, &scope, &current_hash, &all_tests, is_interactive);
         }
         if prepared_tests.is_none() {
             let tests_dir_display = scope.build_dir.join("tests");
@@ -663,7 +681,7 @@ fn run_external_batch_for_problem(
                 None => format!("xcpc package build {slug}"),
             };
             return Err(JudgeError::InvalidConfig(format!(
-                "题目「{slug}」尚未构建完整测试数据（{} 缺失）。请先运行 `{build_cmd}` 构建数据，或启用 auto_build。",
+                "题目「{slug}」尚未构建完整测试数据或测试数据已过期（{}）。请先运行 `{build_cmd}` 重新构建数据，或启用 auto_build。",
                 tests_dir_display.display()
             )));
         }
@@ -732,8 +750,25 @@ fn run_external_batch_for_problem(
 
     let grader_spec = GraderLinkSpec::from_problem_dir(&prob_dir)?;
 
+    let dep_scope = crate::toolchain::CompiledDepsScope {
+        problem_dir: Some(&scope.problem_dir),
+        testlib_root: Some(&scope.testlib_root),
+        workspace_root: ws.root(),
+    };
     let std_max_time_ms = load_verified_report_in_dir(&scope.build_dir, None)
-        .or_else(|| load_latest_report_in_dir(&scope.build_dir))
+        .filter(|r| {
+            crate::package::is_report_fresh_for_scope(r, &scope.build_dir, &current_hash, dep_scope)
+        })
+        .or_else(|| {
+            load_latest_report_in_dir(&scope.build_dir).filter(|r| {
+                crate::package::is_report_fresh_for_scope(
+                    r,
+                    &scope.build_dir,
+                    &current_hash,
+                    dep_scope,
+                )
+            })
+        })
         .map(|r| r.safety_margin.std_max_time_ms)
         .filter(|&ms| ms > 0);
 
@@ -744,10 +779,13 @@ fn run_external_batch_for_problem(
     });
     let pool = if parallel_jobs > 1 && !files.is_empty() {
         Some(
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(parallel_jobs)
-                .build()
-                .map_err(|e| JudgeError::Internal(format!("create thread pool: {e}")))?,
+            crate::runner::configure_pool_linux_helper_context(
+                rayon::ThreadPoolBuilder::new().num_threads(parallel_jobs),
+                opts.cxx_override.as_deref(),
+                opts.cache_dir.as_deref(),
+            )
+            .build()
+            .map_err(|e| JudgeError::Internal(format!("create thread pool: {e}")))?,
         )
     } else {
         None
@@ -1097,22 +1135,25 @@ pub(crate) struct PreparedTest {
 
 pub(crate) fn resolve_built_tests(
     ws: &Workspace,
-    slug: &str,
-    contest_id: Option<&str>,
-    _prob_dir: &Path,
+    scope: &ResolvedPackageScope,
+    current_hash: &str,
     all_tests: &[ExpandedTest],
     is_interactive: bool,
 ) -> Option<Vec<PreparedTest>> {
-    let build_dir = build_dir_for_in(ws, slug, contest_id).ok()?;
+    let build_dir = &scope.build_dir;
     let build_tests_dir = build_dir.join("tests");
-    let manifest_report = load_latest_report_in_dir(&build_dir)
-        .filter(|r| !r.test_outputs.is_empty())
-        .or_else(|| {
-            load_verified_report_in_dir(&build_dir, None).filter(|r| !r.test_outputs.is_empty())
-        })?;
-    if !verify_test_outputs_manifest(&build_tests_dir, &manifest_report.test_outputs) {
-        return None;
-    }
+    let dep_scope = crate::toolchain::CompiledDepsScope {
+        problem_dir: Some(&scope.problem_dir),
+        testlib_root: Some(&scope.testlib_root),
+        workspace_root: ws.root(),
+    };
+    let is_fresh_full_report = |r: &crate::report::BuildReport| {
+        !r.test_outputs.is_empty()
+            && crate::package::is_report_fresh_for_scope(r, build_dir, current_hash, dep_scope)
+    };
+    let _manifest_report = load_latest_report_in_dir(build_dir)
+        .filter(is_fresh_full_report)
+        .or_else(|| load_verified_report_in_dir(build_dir, None).filter(is_fresh_full_report))?;
 
     let mut out = Vec::with_capacity(all_tests.len());
     for t in all_tests {

@@ -533,6 +533,10 @@ pub fn build_package(
         Some(dir) => JudgeCache::open(dir)?,
         None => JudgeCache::open_default()?,
     };
+    let _linux_helper_ctx = crate::runner::enter_linux_helper_context(
+        opts.cxx_override.as_deref(),
+        opts.cache_dir.as_deref(),
+    );
     let testlib = resolve_testlib(&scope.testlib_root, &prob_dir);
 
     let limits = effective_run_limits(ws, slug, opts.contest.as_deref())?;
@@ -615,10 +619,13 @@ pub fn build_package(
             .map(|n| n.get())
             .unwrap_or(4)
     });
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(parallel_jobs)
-        .build()
-        .map_err(|e| JudgeError::Internal(format!("create thread pool: {e}")))?;
+    let pool = crate::runner::configure_pool_linux_helper_context(
+        rayon::ThreadPoolBuilder::new().num_threads(parallel_jobs),
+        opts.cxx_override.as_deref(),
+        opts.cache_dir.as_deref(),
+    )
+    .build()
+    .map_err(|e| JudgeError::Internal(format!("create thread pool: {e}")))?;
 
     // Collect compilation targets.
     let mut compile_targets: Vec<CompileTarget> = Vec::new();
@@ -856,6 +863,11 @@ pub fn build_package(
             None
         };
 
+    let dep_scope = crate::toolchain::CompiledDepsScope {
+        problem_dir: Some(&scope.problem_dir),
+        testlib_root: Some(&scope.testlib_root),
+        workspace_root: ws.root(),
+    };
     let compiled_deps = collect_compiled_deps(
         compiled
             .values()
@@ -865,6 +877,7 @@ pub fn build_package(
                     .iter()
                     .filter_map(|res| res.as_ref().ok().map(|cr| cr.compiled_deps.as_deref())),
             ),
+        dep_scope,
     );
 
     check_cancel()?;
@@ -1479,10 +1492,13 @@ pub fn build_package(
             })
             .collect()
     } else {
-        let sol_pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(sol_jobs)
-            .build()
-            .map_err(|e| JudgeError::Internal(format!("create solution thread pool: {e}")))?;
+        let sol_pool = crate::runner::configure_pool_linux_helper_context(
+            rayon::ThreadPoolBuilder::new().num_threads(sol_jobs),
+            opts.cxx_override.as_deref(),
+            opts.cache_dir.as_deref(),
+        )
+        .build()
+        .map_err(|e| JudgeError::Internal(format!("create solution thread pool: {e}")))?;
         sol_pool.install(|| run_tasks.par_iter().map(exec_one).collect())
     };
 
@@ -2092,12 +2108,14 @@ pub fn build_package(
 
 fn collect_compiled_deps<'a>(
     targets: impl IntoIterator<Item = Option<&'a [CompiledDepEntry]>>,
+    dep_scope: crate::toolchain::CompiledDepsScope<'_>,
 ) -> Option<Vec<CompiledDepEntry>> {
     let mut by_path: BTreeMap<String, String> = BTreeMap::new();
     for deps in targets {
         let deps = deps?;
         for dep in deps {
-            if let Some(prev) = by_path.insert(dep.path.clone(), dep.sha256.clone())
+            let normalized = crate::toolchain::normalize_compiled_dep_path(&dep.path, dep_scope)?;
+            if let Some(prev) = by_path.insert(normalized, dep.sha256.clone())
                 && prev != dep.sha256
             {
                 return None;

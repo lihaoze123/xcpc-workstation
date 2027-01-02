@@ -605,3 +605,265 @@ int main() {
         PackageFreshness::Stale { .. }
     ));
 }
+
+#[test]
+fn frozen_contest_stays_fresh_after_live_header_and_testlib_edits_and_workspace_move() {
+    if detect_toolchain(None).active.is_none() {
+        return;
+    }
+    let parent = tempfile::tempdir().unwrap();
+    let ws_a = parent.path().join("ws-a");
+    let ws_b = parent.path().join("ws-b");
+    fs::create_dir_all(&ws_a).unwrap();
+    let ws = xcpc_storage::init_workspace(&ws_a).unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+
+    create_ab_problem(&ws, "freeze-hdr");
+    ws.write(
+        "problems/freeze-hdr/solutions/local.hpp",
+        b"#pragma once\ninline int local_delta() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/freeze-hdr/solutions/std.cpp",
+        br#"#include <iostream>
+#include "local.hpp"
+int main() {
+    int a, b;
+    if (std::cin >> a >> b) std::cout << (a + b + local_delta()) << "\n";
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    // Workspace-root testlib.h so validator compiles against testlib:testlib.h.
+    ws.write("testlib.h", xcpc_judge::TESTLIB_H.as_bytes())
+        .unwrap();
+
+    ws.write(
+        "contests/c-freeze/contest.toml",
+        b"name = \"Freeze Test\"\n\n[[problem]]\nid = \"freeze-hdr\"\nlabel = \"A\"\n",
+    )
+    .unwrap();
+
+    let verify_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache_dir.path().to_path_buf()),
+        contest: Some("c-freeze".to_owned()),
+        ..Default::default()
+    };
+    let report = build_package(&ws, "freeze-hdr", &verify_opts, None, None).unwrap();
+    assert!(report.verified, "gates: {:?}", report.gates);
+    let deps = report.compiled_deps.as_ref().expect("compiled_deps");
+    assert!(
+        deps.iter().any(|d| d.path == "problem:solutions/local.hpp"),
+        "expected problem-relative header key, got {deps:#?}"
+    );
+    assert!(
+        deps.iter().any(|d| d.path == "testlib:testlib.h"),
+        "expected testlib key, got {deps:#?}"
+    );
+
+    // Freeze the contest (archives problem judge dir + workspace testlib.h into snapshot/).
+    ws.freeze_commit("c-freeze", &[], None).unwrap();
+
+    // Delete live problem header and mutate live workspace testlib.h.
+    fs::remove_file(ws.root().join("problems/freeze-hdr/solutions/local.hpp")).unwrap();
+    ws.write("testlib.h", b"// mutated live testlib\n").unwrap();
+
+    assert!(matches!(
+        xcpc_judge::check_package_freshness_in(&ws, "freeze-hdr", Some("c-freeze")).unwrap(),
+        PackageFreshness::VerifiedFresh { .. }
+    ));
+    let insp = xcpc_judge::inspect_package_in(&ws, "freeze-hdr", Some("c-freeze")).unwrap();
+    assert!(matches!(
+        insp.freshness,
+        PackageFreshness::VerifiedFresh { .. }
+    ));
+
+    // Move workspace to a new directory -> frozen contest must stay VerifiedFresh.
+    drop(ws);
+    fs::rename(&ws_a, &ws_b).unwrap();
+    let ws_moved = Workspace::open(&ws_b, false).unwrap();
+    assert!(matches!(
+        xcpc_judge::check_package_freshness_in(&ws_moved, "freeze-hdr", Some("c-freeze")).unwrap(),
+        PackageFreshness::VerifiedFresh { .. }
+    ));
+
+    // Legacy verified_report.json with raw absolute path must evaluate as Stale.
+    let verified_path = ws_b.join("build/contests/c-freeze/A/verified_report.json");
+    let mut json_val: serde_json::Value =
+        serde_json::from_slice(&fs::read(&verified_path).unwrap()).unwrap();
+    let abs_snap_hdr = ws_b
+        .join("contests/c-freeze/snapshot/A/solutions/local.hpp")
+        .to_string_lossy()
+        .into_owned();
+    json_val["compiled_deps"][0]["path"] = serde_json::Value::String(abs_snap_hdr);
+    fs::write(
+        &verified_path,
+        serde_json::to_vec_pretty(&json_val).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        xcpc_judge::check_package_freshness_in(&ws_moved, "freeze-hdr", Some("c-freeze")).unwrap(),
+        PackageFreshness::Stale { .. }
+    ));
+}
+
+#[test]
+fn external_runner_rejects_stale_tests_after_source_header_or_contest_override_edits() {
+    if detect_toolchain(None).active.is_none() {
+        return;
+    }
+    let (_dir, ws, cache_dir) = setup_workspace();
+    create_ab_problem(&ws, "ext-stale");
+    ws.write(
+        "problems/ext-stale/include/offset.hpp",
+        b"#pragma once\ninline int extra_offset() { return 0; }\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/ext-stale/solutions/std.cpp",
+        br#"#include <iostream>
+#include "../include/offset.hpp"
+int main() {
+    int a, b;
+    if (std::cin >> a >> b) std::cout << (a + b + extra_offset()) << "\n";
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    ws.write(
+        "contests/c-ext/contest.toml",
+        b"name = \"External Scope\"\n\n[[problem]]\nid = \"ext-stale\"\nlabel = \"A\"\n",
+    )
+    .unwrap();
+
+    // Build and verify standalone problem first.
+    let verify_opts = BuildOptions {
+        mode: BuildMode::Verify,
+        cache_dir: Some(cache_dir.path().to_path_buf()),
+        ..Default::default()
+    };
+    let rep = build_package(&ws, "ext-stale", &verify_opts, None, None).unwrap();
+    assert!(rep.verified, "gates: {:?}", rep.gates);
+
+    let ext_dir = tempfile::tempdir().unwrap();
+    let sol_plus_one = ext_dir.path().join("A.cpp");
+    fs::write(
+        &sol_plus_one,
+        "#include <iostream>\nint main(){int a,b; if(std::cin>>a>>b) std::cout<<(a+b+1)<<\"\\n\";}\n",
+    )
+    .unwrap();
+
+    // 1. Edit solutions/std.cpp (and sample answer) to output a + b + 1.
+    ws.write("problems/ext-stale/samples/01.ans", b"4\n")
+        .unwrap();
+    ws.write(
+        "problems/ext-stale/solutions/std.cpp",
+        br#"#include <iostream>
+#include "../include/offset.hpp"
+int main() {
+    int a, b;
+    if (std::cin >> a >> b) std::cout << (a + b + 1 + extra_offset()) << "\n";
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+
+    // With auto_build = false, stale tests must be rejected.
+    let no_auto = ExternalRunOptions {
+        auto_build: false,
+        cache_dir: Some(cache_dir.path().to_path_buf()),
+        jobs: Some(1),
+        ..Default::default()
+    };
+    let err = run_external_solutions_for_problem(
+        &ws,
+        "ext-stale",
+        std::slice::from_ref(&sol_plus_one),
+        &no_auto,
+        None,
+    )
+    .expect_err("stale tests after std.cpp edit must be rejected when auto_build=false");
+    assert!(matches!(err, JudgeError::InvalidConfig(_)), "{err:?}");
+
+    // With auto_build = true, tests rebuild automatically and sol_plus_one gets AC.
+    let with_auto = ExternalRunOptions {
+        auto_build: true,
+        cache_dir: Some(cache_dir.path().to_path_buf()),
+        jobs: Some(1),
+        ..Default::default()
+    };
+    let ext_ok = run_external_solutions_for_problem(
+        &ws,
+        "ext-stale",
+        std::slice::from_ref(&sol_plus_one),
+        &with_auto,
+        None,
+    )
+    .unwrap();
+    assert_eq!(ext_ok.submissions[0].verdict, Verdict::AC);
+
+    // 2. Edit local header -> auto_build = false rejects stale tests.
+    ws.write(
+        "problems/ext-stale/include/offset.hpp",
+        b"#pragma once\ninline int extra_offset() { return 5; }\n",
+    )
+    .unwrap();
+    let err_hdr = run_external_solutions_for_problem(
+        &ws,
+        "ext-stale",
+        std::slice::from_ref(&sol_plus_one),
+        &no_auto,
+        None,
+    )
+    .expect_err("stale tests after local header edit must be rejected when auto_build=false");
+    assert!(
+        matches!(err_hdr, JudgeError::InvalidConfig(_)),
+        "{err_hdr:?}"
+    );
+    ws.write(
+        "problems/ext-stale/include/offset.hpp",
+        b"#pragma once\ninline int extra_offset() { return 0; }\n",
+    )
+    .unwrap();
+
+    // 3. Contest scope: build contest tests, then edit contest time override -> auto_build=false rejects.
+    let contest_build_opts = BuildOptions {
+        mode: BuildMode::Debug,
+        cache_dir: Some(cache_dir.path().to_path_buf()),
+        contest: Some("c-ext".to_owned()),
+        ..Default::default()
+    };
+    build_package(&ws, "ext-stale", &contest_build_opts, None, None).unwrap();
+    let ok_before_override = xcpc_judge::run_external_solutions_for_contest(
+        &ws,
+        "c-ext",
+        ext_dir.path(),
+        &no_auto,
+        None,
+    )
+    .unwrap();
+    assert_eq!(ok_before_override.submissions[0].verdict, Verdict::AC);
+
+    ws.write(
+        "contests/c-ext/contest.toml",
+        b"name = \"External Scope\"\n\n[[problem]]\nid = \"ext-stale\"\nlabel = \"A\"\nlimits = { time = \"2s\" }\n",
+    )
+    .unwrap();
+    let err_override = xcpc_judge::run_external_solutions_for_contest(
+        &ws,
+        "c-ext",
+        ext_dir.path(),
+        &no_auto,
+        None,
+    )
+    .expect_err("stale contest tests after contest.toml override edit must be rejected");
+    assert!(
+        matches!(err_override, JudgeError::InvalidConfig(_)),
+        "{err_override:?}"
+    );
+}
