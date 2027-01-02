@@ -3,7 +3,7 @@
 // plain right-aligned countdowns (solid pill only for running contests), hover actions (open
 // page + pre-contest NSH Notifications reminder).
 
-import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
 import { Icon as NshIcon } from "nsh-icon";
 import { Bell, BellRing } from "nsh-icon-lucide";
@@ -15,7 +15,7 @@ import { EmptyState, FilterEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { preview } from "../store/bridge";
 import { pluginsRevision } from "../store/plugins";
-import { refresh, revision, workspaceVersion } from "../store/workspace";
+import { activeStampedEffect, refresh, revision, workspaceVersion } from "../store/workspace";
 import { MONO } from "../theme";
 import { showErrorToast, showToast } from "../Toast";
 import {
@@ -81,14 +81,12 @@ export function ScheduleView(props: {
     cleanup(() => clearInterval(timer));
   });
 
-  effect(() => {
-    void revision();
-    void workspaceVersion();
-    void pluginsRevision();
-    const plat = platform().trim() || null;
-    const finished = includeFinished();
-    if (!props.active) return;
-    untracked(() => {
+  activeStampedEffect(
+    () => props.active,
+    () => `${revision()}|${workspaceVersion()}|${pluginsRevision()}|${platform().trim()}|${includeFinished() ? 1 : 0}`,
+    () => {
+      const plat = platform().trim() || null;
+      const finished = includeFinished();
       const items = (props.fetchContests ?? loadContestCalendar)(plat, finished);
       contests.set(items);
       const prev = seenPlatforms();
@@ -108,8 +106,8 @@ export function ScheduleView(props: {
             .catch(() => {});
         }
       }
-    });
-  });
+    },
+  );
 
   const isEn = () => locale() === "en";
 

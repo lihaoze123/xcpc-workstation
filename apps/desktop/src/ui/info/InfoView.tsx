@@ -26,7 +26,7 @@ import {
 import { preview } from "../store/bridge";
 import { openGetMore } from "../store/navigation";
 import { pluginsRevision } from "../store/plugins";
-import { refresh } from "../store/workspace";
+import { activeStampedEffect, refresh } from "../store/workspace";
 import { vpInTraining } from "../training/trainingRouteStore";
 import { showErrorToast, showToast } from "../Toast";
 import { BoardView } from "./BoardView";
@@ -81,9 +81,10 @@ export function InfoView(props: { active: boolean }) {
     }
   }
 
-  function loadSources() {
+  function loadSources(): boolean {
     const res = preview.infoListSources(null, false);
     sources.set(res.ok ? res.sources : []);
+    return res.ok;
   }
 
   async function runSync(force: boolean, silent: boolean) {
@@ -125,12 +126,12 @@ export function InfoView(props: { active: boolean }) {
     infoSourceManagerOpen.set(true);
   }
 
-  // Reload source list whenever active or revision bumps.
-  effect(() => {
-    if (!props.active) return;
-    void infoRevision();
-    loadSources();
-  });
+  // Reload source list whenever active and revision changed.
+  activeStampedEffect(
+    () => props.active,
+    () => infoRevision(),
+    () => loadSources(),
+  );
 
   // Silent background refresh on first enter (zero flash, reads local cache immediately), and
   // again whenever plugins changed since (a newly trusted or enabled info source fills in by itself).

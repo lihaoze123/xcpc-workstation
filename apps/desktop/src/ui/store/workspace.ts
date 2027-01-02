@@ -1,7 +1,7 @@
 // Workspace snapshot, lifecycle transitions, quit guards, external watch loop,
 // and portable `.xcpc/` workspace profile reload.
 
-import { batch, computed, signal, untracked } from "nsh";
+import { batch, computed, effect, signal, untracked } from "nsh";
 import type { WorkspaceInfo } from "xcpc-workstation/native";
 import type { UiError } from "../errors";
 import { t } from "../i18n";
@@ -30,6 +30,66 @@ export function activeRevision(active: () => boolean): () => number {
     if (!active()) return prev ?? untracked(revision);
     return revision();
   });
+}
+
+const UNSET_STAMP = Symbol("unset-stamp");
+
+/**
+ * Runs `run()` inside `untracked` only when `active()` is true and `stamp()` differs from the
+ * last committed stamp. Returning `false` synchronously, throwing synchronously, or settling a
+ * returned Promise with `false` / rejection leaves the stamp uncommitted (unless superseded by a
+ * newer run) so retries and subsequent activations recover cleanly. Returns a `reset` handle for
+ * manual retries.
+ */
+export function activeStampedEffect<T = string | number>(
+  active: () => boolean,
+  stamp: () => T,
+  run: (stamp: T) => void | boolean | Promise<void | boolean>,
+): { reset: () => void } {
+  let lastStamp: T | typeof UNSET_STAMP = UNSET_STAMP;
+  let runSeq = 0;
+  const resetTick = signal(0);
+
+  effect(() => {
+    void resetTick();
+    if (!active()) return;
+    const next = stamp();
+    if (Object.is(next, lastStamp)) return;
+    const seq = ++runSeq;
+    lastStamp = next;
+    try {
+      const res = untracked(() => run(next));
+      if (res === false) {
+        if (seq === runSeq && Object.is(lastStamp, next)) lastStamp = UNSET_STAMP;
+        return;
+      }
+      if (res && typeof (res as PromiseLike<unknown>).then === "function") {
+        void Promise.resolve(res).then(
+          (val) => {
+            if (val === false && seq === runSeq && Object.is(lastStamp, next)) {
+              lastStamp = UNSET_STAMP;
+            }
+          },
+          () => {
+            if (seq === runSeq && Object.is(lastStamp, next)) {
+              lastStamp = UNSET_STAMP;
+            }
+          },
+        );
+      }
+    } catch (err) {
+      if (seq === runSeq && Object.is(lastStamp, next)) lastStamp = UNSET_STAMP;
+      throw err;
+    }
+  });
+
+  return {
+    reset() {
+      lastStamp = UNSET_STAMP;
+      runSeq += 1;
+      resetTick.set(untracked(resetTick) + 1);
+    },
+  };
 }
 /** Bumped whenever the open workspace switches to a different root, so views clear stale filters/errors. */
 export const workspaceVersion = signal(0);

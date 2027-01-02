@@ -42,7 +42,7 @@ import { preview } from "../store/bridge";
 import { openExtensions, openGetMore, spaceEnabled } from "../store/navigation";
 import { pluginsRevision } from "../store/plugins";
 import { setSidebarOpen, sidebarOpen as sidebarPref } from "../store/prefs";
-import { info } from "../store/workspace";
+import { activeStampedEffect, info } from "../store/workspace";
 import { dismissToast, showErrorToast, showToast } from "../Toast";
 import {
   colorTransition,
@@ -562,20 +562,26 @@ export function WikiView(props: { active: boolean }) {
     expandedKeys.set(initialExpanded);
   }
 
-  function loadWorkspaceContext() {
-    if (!info().root) return;
+  function loadWorkspaceContext(): boolean | Promise<boolean> {
+    if (!info().root) return false;
+    let ok = true;
     if (spaceEnabled("snippets")) {
       const res = preview.listSnippets();
       workspaceSnippets.set(res.ok ? (res.data?.snippets ?? []) : []);
+      if (!res.ok) ok = false;
     }
     if (spaceEnabled("training")) {
-      void fetchTrainingProgression().then((res) => {
-        if (!res) return;
-        const m = new Map<string, SkillNodeState>();
-        for (const n of res.nodes) m.set(n.id, n);
-        skillNodeMap.set(m);
-      });
+      return fetchTrainingProgression()
+        .then((res) => {
+          if (!res) return false;
+          const m = new Map<string, SkillNodeState>();
+          for (const n of res.nodes) m.set(n.id, n);
+          skillNodeMap.set(m);
+          return ok;
+        })
+        .catch(() => false);
     }
+    return ok;
   }
 
   function loadDocument(docUid: string, opts?: { anchor?: string | null; newTab?: boolean; restoreScrollY?: number }) {
@@ -832,11 +838,10 @@ export function WikiView(props: { active: boolean }) {
   }
 
   // Packs and workspace context when the wiki is shown; one quiet background sync per session.
-  effect(() => {
-    if (!props.active) return;
-    void infoRevision();
-    void pluginsRevision();
-    untracked(() => {
+  activeStampedEffect(
+    () => props.active,
+    () => `${infoRevision()}|${pluginsRevision()}`,
+    () => {
       loadPacks();
       if (!untracked(wikiFocusTarget)) openInitialDocIfNeeded();
       if (!backgroundSyncDone && untracked(packs).length > 0) {
@@ -852,14 +857,14 @@ export function WikiView(props: { active: boolean }) {
           }
         });
       }
-    });
-  });
+    },
+  );
 
-  effect(() => {
-    if (!props.active) return;
-    void snippetsRevision();
-    loadWorkspaceContext();
-  });
+  activeStampedEffect(
+    () => props.active,
+    () => `${info().root}|${snippetsRevision()}|${spaceEnabled("snippets") ? 1 : 0}|${spaceEnabled("training") ? 1 : 0}`,
+    () => loadWorkspaceContext(),
+  );
 
   // Search across every pack
   effect(() => {

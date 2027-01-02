@@ -8,9 +8,15 @@ import { batch, computed, signal } from "nsh";
 import { describe, expect, test } from "nsh/test";
 import { Preview } from "xcpc-workstation/native";
 import { afterNextPaint } from "./frame";
+import { BoardView } from "./info/BoardView";
+import { bumpInfoRevision } from "./info/infoStore";
+import { InfoView } from "./info/InfoView";
+import { NavView } from "./info/NavView";
+import { ScheduleView } from "./info/ScheduleView";
 import { adaptiveCompileDelayMs, neighborPagesToPrewarm } from "./logic";
 import { createTracedPreview, preview } from "./store/bridge";
-import { activeRevision, revision } from "./store/workspace";
+import { pluginsRevision } from "./store/plugins";
+import { activeRevision, activeStampedEffect, revision } from "./store/workspace";
 import { matrixCellKey, type MatrixCellData } from "./studio/buildLogic";
 import { createMatrixCellStore, stepMatrixSelection } from "./studio/matrixStore";
 import { SPRING, studioTransform } from "./tokens";
@@ -23,6 +29,7 @@ import {
   traceInteraction,
   traceSpan,
 } from "./trace";
+import { TrainingView } from "./TrainingView";
 
 function dampingRatio(s: { stiffness?: number; damping?: number; mass?: number }): number {
   const k = s.stiffness ?? 100;
@@ -308,6 +315,296 @@ describe("UI/UX quantitative gates (Phase 1)", () => {
     active.set(false);
     expect(derived()).toBe(revision());
     expect(runs).toBe(2);
+  });
+
+  test("activeStampedEffect skips unchanged active toggles, reloads once on revision bump, and supports reset()", () => {
+    const active = signal(false);
+    const rev = signal(0);
+    const untrackedDep = signal("a");
+    let runs = 0;
+    const seenStamps: number[] = [];
+
+    const handle = activeStampedEffect(
+      () => active(),
+      () => rev(),
+      (stamp) => {
+        runs += 1;
+        seenStamps.push(stamp);
+        // Reads inside run() must stay untracked.
+        void untrackedDep();
+      },
+    );
+
+    // Inactive: zero runs even when stamp bumps.
+    expect(runs).toBe(0);
+    rev.set(1);
+    rev.set(2);
+    expect(runs).toBe(0);
+
+    // First activation: runs once with latest stamp.
+    active.set(true);
+    expect(runs).toBe(1);
+    expect(seenStamps).toEqual([2]);
+
+    // Mutating a signal only read inside run() must not re-trigger.
+    untrackedDep.set("b");
+    expect(runs).toBe(1);
+
+    // Unchanged active toggle (true -> false -> true): zero redundant runs.
+    active.set(false);
+    active.set(true);
+    expect(runs).toBe(1);
+
+    // Multiple bumps while inactive coalesce to exactly one run on next activation.
+    active.set(false);
+    rev.set(3);
+    rev.set(4);
+    expect(runs).toBe(1);
+    active.set(true);
+    expect(runs).toBe(2);
+    expect(seenStamps).toEqual([2, 4]);
+
+    // Bumping while active runs immediately.
+    rev.set(5);
+    expect(runs).toBe(3);
+    expect(seenStamps).toEqual([2, 4, 5]);
+
+    // Manual reset while active re-runs immediately.
+    handle.reset();
+    expect(runs).toBe(4);
+    expect(seenStamps).toEqual([2, 4, 5, 5]);
+
+    // Manual reset while inactive defers until next activation.
+    active.set(false);
+    handle.reset();
+    expect(runs).toBe(4);
+    active.set(true);
+    expect(runs).toBe(5);
+  });
+
+  test("activeStampedEffect leaves stamp uncommitted on failed or superseded loads without clobbering newer runs", async () => {
+    const active = signal(true);
+    const rev = signal(1);
+    let syncFail = true;
+    let syncRuns = 0;
+
+    activeStampedEffect(
+      () => active(),
+      () => rev(),
+      () => {
+        syncRuns += 1;
+        return !syncFail;
+      },
+    );
+
+    expect(syncRuns).toBe(1);
+    // Sync failure did not commit the stamp, so next activation retries.
+    active.set(false);
+    syncFail = false;
+    active.set(true);
+    expect(syncRuns).toBe(2);
+    // Now committed; subsequent unchanged toggle skips.
+    active.set(false);
+    active.set(true);
+    expect(syncRuns).toBe(2);
+
+    // Async rejection clears stamp when still latest, but superseded failure must not clobber newer stamp.
+    const asyncActive = signal(true);
+    const asyncRev = signal(1);
+    const resolvers: Array<{ resolve: (v: boolean) => void; reject: (e: unknown) => void }> = [];
+    let asyncRuns = 0;
+
+    activeStampedEffect(
+      () => asyncActive(),
+      () => asyncRev(),
+      () => {
+        asyncRuns += 1;
+        return new Promise<boolean>((resolve, reject) => {
+          resolvers.push({ resolve, reject });
+        });
+      },
+    );
+
+    expect(asyncRuns).toBe(1);
+    // Supersede run #1 with run #2.
+    asyncRev.set(2);
+    expect(asyncRuns).toBe(2);
+    // Run #2 succeeds; then superseded run #1 fails later.
+    resolvers[1]!.resolve(true);
+    resolvers[0]!.reject(new Error("superseded"));
+    await new Promise<void>((r) => setTimeout(r, 10));
+
+    // Stamp for rev=2 must remain committed.
+    asyncActive.set(false);
+    asyncActive.set(true);
+    expect(asyncRuns).toBe(2);
+
+    // Now bump to rev=3 and fail it; next activation must retry.
+    asyncRev.set(3);
+    expect(asyncRuns).toBe(3);
+    resolvers[2]!.resolve(false);
+    await new Promise<void>((r) => setTimeout(r, 10));
+
+    asyncActive.set(false);
+    asyncActive.set(true);
+    expect(asyncRuns).toBe(4);
+    resolvers[3]!.resolve(true);
+  });
+
+  test("kept-mounted Info, Board, Nav, Schedule, and Training views skip redundant reloads on unchanged active toggles", () => {
+    const countIpc = (name: string, startIdx: number) =>
+      getJsTraceEvents()
+        .slice(startIdx)
+        .filter((e) => e.cat === "ipc" && e.name === name).length;
+
+    startTraceRecording();
+    try {
+      // BoardView: infoListBoards + infoListVpSessions
+      const boardActive = signal(true);
+      const boardStart = getJsTraceEvents().length;
+      BoardView({
+        get active() {
+          return boardActive();
+        },
+        onOpenSourceManager: () => {},
+        onBrowsePacks: () => {},
+      });
+      expect(countIpc("infoListBoards", boardStart)).toBe(1);
+      expect(countIpc("infoListVpSessions", boardStart)).toBe(1);
+
+      boardActive.set(false);
+      boardActive.set(true);
+      expect(countIpc("infoListBoards", boardStart)).toBe(1);
+      expect(countIpc("infoListVpSessions", boardStart)).toBe(1);
+
+      boardActive.set(false);
+      bumpInfoRevision();
+      expect(countIpc("infoListBoards", boardStart)).toBe(1);
+      boardActive.set(true);
+      expect(countIpc("infoListBoards", boardStart)).toBe(2);
+      expect(countIpc("infoListVpSessions", boardStart)).toBe(2);
+
+      // InfoView: infoListSources
+      const infoActive = signal(true);
+      const infoStart = getJsTraceEvents().length;
+      InfoView({
+        get active() {
+          return infoActive();
+        },
+      });
+      expect(countIpc("infoListSources", infoStart)).toBe(1);
+      infoActive.set(false);
+      infoActive.set(true);
+      expect(countIpc("infoListSources", infoStart)).toBe(1);
+      infoActive.set(false);
+      bumpInfoRevision();
+      infoActive.set(true);
+      expect(countIpc("infoListSources", infoStart)).toBe(2);
+
+      // NavView: infoListNav
+      const navActive = signal(true);
+      const navStart = getJsTraceEvents().length;
+      NavView({
+        get active() {
+          return navActive();
+        },
+        sources: [],
+        addLinkOpen: false,
+        onCloseAddLink: () => {},
+        onOpenAddLink: () => {},
+        onBrowsePacks: () => {},
+      });
+      expect(countIpc("infoListNav", navStart)).toBe(1);
+      navActive.set(false);
+      navActive.set(true);
+      expect(countIpc("infoListNav", navStart)).toBe(1);
+      navActive.set(false);
+      bumpInfoRevision();
+      navActive.set(true);
+      expect(countIpc("infoListNav", navStart)).toBe(2);
+    } finally {
+      stopTraceRecording();
+    }
+
+    // ScheduleView: fetchContests
+    const schedActive = signal(true);
+    let schedFetches = 0;
+    ScheduleView({
+      get active() {
+        return schedActive();
+      },
+      fetchContests: () => {
+        schedFetches += 1;
+        return [];
+      },
+      onSilentSync: () => {},
+    });
+    expect(schedFetches).toBe(1);
+    schedActive.set(false);
+    schedActive.set(true);
+    expect(schedFetches).toBe(1);
+    schedActive.set(false);
+    pluginsRevision.set(pluginsRevision() + 1);
+    expect(schedFetches).toBe(1);
+    schedActive.set(true);
+    expect(schedFetches).toBe(2);
+
+    // TrainingView nextContest: skips unchanged toggle, reloads on revision bump, and refreshes when cached contest expired.
+    const trainActive = signal(true);
+    let contestFetches = 0;
+    const origDateNow = Date.now;
+    let fakeNowMs = 1_700_000_000_000;
+    Date.now = () => fakeNowMs;
+    try {
+      const startSec = Math.floor(fakeNowMs / 1000) + 600;
+      TrainingView({
+        get active() {
+          return trainActive();
+        },
+        fetchContests: () => {
+          contestFetches += 1;
+          return [
+            {
+              platform: "codeforces",
+              contestId: "cf-1",
+              name: "CF Round",
+              startTime: startSec,
+              endTime: startSec + 7200,
+              durationSec: 7200,
+              status: "upcoming",
+              url: "https://codeforces.com/contests",
+              updatedAt: "2027-01-01T00:00:00Z",
+            },
+          ];
+        },
+      });
+      expect(contestFetches).toBe(1);
+
+      // Unchanged active toggle while cached contest is still upcoming -> 0 redundant fetches.
+      trainActive.set(false);
+      trainActive.set(true);
+      expect(contestFetches).toBe(1);
+
+      // Revision bump while inactive -> 1 fetch on next activation.
+      trainActive.set(false);
+      revision.set(revision() + 1);
+      expect(contestFetches).toBe(1);
+      trainActive.set(true);
+      expect(contestFetches).toBe(2);
+
+      // Advance clock past cached contest startTime -> refreshes on next activation even without revision bump.
+      trainActive.set(false);
+      fakeNowMs = (startSec + 10) * 1000;
+      trainActive.set(true);
+      expect(contestFetches).toBe(3);
+
+      // Now nextContest is undefined (no upcoming contests); unchanged toggle skips again.
+      trainActive.set(false);
+      trainActive.set(true);
+      expect(contestFetches).toBe(3);
+    } finally {
+      Date.now = origDateNow;
+    }
   });
 
   test("auto-traced preview Proxy records 0 events when disabled and captures sync + async ipc spans when enabled", async () => {

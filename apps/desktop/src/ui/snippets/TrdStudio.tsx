@@ -3,7 +3,7 @@
 // Properties drawer (`信息 | 版式` with `TemplateOptionsEditor`), Export PDF split button,
 // and Finalize / Reopen flow.
 
-import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { computed, keymap, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { PreviewRequest } from "xcpc-workstation/native";
 import { Icon } from "../Icon";
@@ -20,7 +20,7 @@ import { showErrorToast, showToast } from "../Toast";
 import { activeTrdStudio, bumpSnippetsRevision, closeTrdStudio, snippetsRevision } from "./snippetsStore";
 import { preview } from "../store/bridge";
 import { openGetMore } from "../store/navigation";
-import { info, revision } from "../store/workspace";
+import { activeStampedEffect, info, revision } from "../store/workspace";
 import { parsePluginTemplateRef, type TemplateInfo, type TemplateOptionMap, type TemplateOptionsByTemplate } from "../templates";
 import {
   collectMissingDeps,
@@ -61,8 +61,8 @@ export function TrdStudio(props: { active: boolean }) {
   const metaDate = signal("");
 
   let catalogRoot = "";
-  function loadAll(id: string) {
-    if (!id) return;
+  function loadAll(id: string): boolean {
+    if (!id) return false;
     const trdRes = preview.loadTrd(id);
     if (trdRes.ok && trdRes.data) {
       payload.set(trdRes.data);
@@ -82,22 +82,25 @@ export function TrdStudio(props: { active: boolean }) {
         // Keep default empty catalog.
       }
     }
+    return trdRes.ok && snipRes.ok;
   }
 
   let lastTrdId = "";
-  effect(() => {
-    if (!props.active) return;
-    const id = trdId();
-    void revision();
-    void snippetsRevision();
-    if (!id) return;
-    const changed = id !== lastTrdId;
-    lastTrdId = id;
-    loadAll(id);
-    if (!changed) {
-      canvasCtrl?.compile();
-    }
-  });
+  activeStampedEffect(
+    () => props.active && Boolean(trdId()),
+    () => `${trdId()}|${revision()}|${snippetsRevision()}`,
+    () => {
+      const id = trdId();
+      if (!id) return false;
+      const changed = id !== lastTrdId;
+      lastTrdId = id;
+      const ok = loadAll(id);
+      if (!changed) {
+        canvasCtrl?.compile();
+      }
+      return ok;
+    },
+  );
 
   const detail = () => payload()?.detail;
   const frozen = () => Boolean(detail()?.meta.frozen);

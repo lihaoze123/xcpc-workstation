@@ -22,6 +22,7 @@ import { Collapsible, EmptyState, FilterEmpty, SectionEmpty, SidebarRow, WithSid
 import { ConfirmDeleteModal, DialogHeader, Modal } from "../Modal";
 import { bumpInfoRevision, infoRevision } from "./infoStore";
 import { preview } from "../store/bridge";
+import { activeStampedEffect } from "../store/workspace";
 import { showErrorToast, showToast } from "../Toast";
 import {
   chevronTransition,
@@ -1028,19 +1029,19 @@ export function NavView(props: {
   const scrollY = signal(0);
   let scrollRef: ScrollRef | undefined;
 
-  function reloadNav() {
+  function reloadNav(): boolean {
     const res = preview.infoListNav(null, null, false);
     const full = res.ok && res.nav ? res.nav : EMPTY_NAV;
     allNav.set(full);
     requestSiteIcons([...full.pinned, ...full.categories.flatMap((c) => c.entries)].map(navIconKey));
+    return res.ok;
   }
 
-  effect(() => {
-    if (!props.active) return;
-    void infoRevision();
-    void props.sources.length;
-    reloadNav();
-  });
+  activeStampedEffect(
+    () => props.active,
+    () => `${infoRevision()}|${props.sources.length}`,
+    () => reloadNav(),
+  );
 
   const searching = computed(() => query().trim().length > 0);
   const sidebar = computed(() => buildNavSidebar(allNav().categories, locale(), t("info.nav.customCategory")));

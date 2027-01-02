@@ -27,6 +27,7 @@ import { EmptyState, FilterEmpty, SectionEmpty } from "../layout";
 import { AppMenu, type MenuEntry } from "../Menu";
 import { bumpInfoRevision, infoRevision, infoSourceManagerOpen } from "./infoStore";
 import { preview } from "../store/bridge";
+import { activeStampedEffect } from "../store/workspace";
 import { showErrorToast, showToast } from "../Toast";
 import {
   colorTransition,
@@ -180,11 +181,11 @@ export function FeedView(props: {
       .catch(() => {});
   }
 
-  function loadItems() {
+  function loadItems(): boolean {
     if (!hasEnabled()) {
       items.set([]);
       clearSelection();
-      return;
+      return true;
     }
     const srcId = sourceFilter() === "__all__" ? null : sourceFilter();
     const unreadOnly = statusFilter() === "unread";
@@ -204,6 +205,7 @@ export function FeedView(props: {
     } else {
       clearSelection();
     }
+    return res.ok;
   }
 
   function selectItem(item: InfoItemSummaryJs) {
@@ -265,15 +267,12 @@ export function FeedView(props: {
     bumpInfoRevision();
   }
 
-  effect(() => {
-    if (!props.active) return;
-    void infoRevision();
-    void props.sources.length;
-    void sourceFilter();
-    void statusFilter();
-    void query();
-    loadItems();
-  });
+  activeStampedEffect(
+    () => props.active,
+    () =>
+      `${infoRevision()}|${props.sources.length}|${hasEnabled() ? 1 : 0}|${sourceFilter()}|${statusFilter()}|${query()}`,
+    () => loadItems(),
+  );
 
   // Reset source filter if the filtered source was removed/disabled.
   effect(() => {
