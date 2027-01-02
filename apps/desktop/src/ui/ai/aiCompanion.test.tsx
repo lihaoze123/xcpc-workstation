@@ -588,4 +588,100 @@ describe("Phase 12C AiCompanionPanel headless UI", () => {
     await app.press("id:harness-toggle-enabled");
     await app.waitUntil(() => !app.shows("id:ai-companion-panel"));
   });
+
+  test("ignores out-of-order loadSession responses after faster session switch or New Session", async () => {
+    const app = await open("./aiCompanionRaceHarness.tsx", {
+      width: 900,
+      height: 760,
+      platform: "linux",
+      storage: { scenario: "session-race" },
+    });
+
+    await app.waitFor("id:ai-companion-panel");
+    // Initial auto-load starts loading sess-a (held open). Open history and switch to sess-b.
+    await app.press("id:ai-panel-history-btn");
+    await app.waitUntil(() => app.texts().includes("Session B"));
+    await app.press("Session B");
+
+    // Resolve sess-b first, then resolve stale sess-a: sess-a must NOT overwrite sess-b.
+    await app.press("id:race-resolve-b");
+    await app.waitUntil(() => app.texts().some((line) => line.includes("FRESH_FROM_B")));
+    await app.press("id:race-resolve-a");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(app.texts().some((line) => line.includes("FRESH_FROM_B"))).toBe(true);
+    expect(app.texts().some((line) => line.includes("STALE_FROM_A"))).toBe(false);
+
+    // Clicking New Session while a load is in flight also prevents stale overwrite.
+    await app.press("id:ai-panel-history-btn");
+    await app.waitUntil(() => app.texts().includes("Session A"));
+    await app.press("Session A");
+    await app.press("id:ai-panel-new-btn");
+    await app.press("id:race-resolve-a");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(app.texts().some((line) => line.includes("STALE_FROM_A"))).toBe(false);
+  });
+
+  test("discards stale workspace refresh and clears state synchronously on workspaceVersion change", async () => {
+    const app = await open("./aiCompanionRaceHarness.tsx", {
+      width: 900,
+      height: 760,
+      platform: "linux",
+      storage: { scenario: "workspace-race" },
+    });
+
+    await app.waitFor("id:ai-companion-panel");
+    await app.waitUntil(() => app.texts().includes("refreshes:1"));
+
+    // Switch workspace while initial refresh is still pending, then resolve stale refresh.
+    await app.press("id:race-bump-ws");
+    await app.waitUntil(() => app.texts().includes("refreshes:2"));
+    await app.press("id:race-resolve-stale-refresh");
+    await new Promise((r) => setTimeout(r, 40));
+
+    // New workspace session loaded; old workspace session must not leak into history.
+    expect(app.texts().some((line) => line.includes("Reply from sess-a"))).toBe(true);
+    expect(app.texts().some((line) => line.includes("OLD_WORKSPACE_SESSION"))).toBe(false);
+  });
+
+  test("surfaces refresh failure via ErrorDisplay and recovers via outline Retry button", async () => {
+    const app = await open("./aiCompanionRaceHarness.tsx", {
+      width: 900,
+      height: 760,
+      platform: "linux",
+      storage: { scenario: "refresh-error" },
+    });
+
+    await app.waitFor("id:ai-panel-refresh-error");
+    expect(app.shows("id:ai-panel-refresh-retry")).toBe(true);
+
+    // Heal backend and press Retry -> error clears and latest session loads.
+    await app.press("id:race-heal-refresh");
+    await app.press("id:ai-panel-refresh-retry");
+    await app.waitUntil(() => !app.shows("id:ai-panel-refresh-error"));
+    await app.waitUntil(() => app.texts().some((line) => line.includes("Reply from sess-a")));
+  });
+
+  test("debounces @ file completion queries by 100ms and ignores stale late responses", async () => {
+    const app = await open("./aiCompanionRaceHarness.tsx", {
+      width: 900,
+      height: 760,
+      platform: "linux",
+      storage: { scenario: "at-debounce" },
+    });
+
+    await app.waitFor("id:ai-composer-input");
+    // Rapid keystrokes within 100ms should debounce to only the final query ("slow", not "", "s", "sl", "slo").
+    await app.type("id:ai-composer-input", "@slow");
+    await new Promise((r) => setTimeout(r, 160));
+    expect(app.texts()).toContain("queries:slow");
+
+    // Change query while `slow` is still in flight, then resolve `slow` late.
+    await app.type("id:ai-composer-input", " @fast");
+    await new Promise((r) => setTimeout(r, 160));
+    await app.waitUntil(() => app.texts().includes("queries:slow,fast"));
+    await app.press("id:race-resolve-slow-files");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(app.texts().some((line) => line.includes("stale-slow"))).toBe(false);
+    expect(app.texts().some((line) => line.includes("problems/fast/"))).toBe(true);
+  });
 });

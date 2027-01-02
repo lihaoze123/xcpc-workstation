@@ -41,7 +41,7 @@ import {
 } from "../training/BindUrlModal";
 import { openProblemInPractice } from "../training/openInPractice";
 import type { PracticeBoardProblem } from "../training/types";
-import { runningVpRemaining, runningVpSession } from "../training/vpSessionStore";
+import { clearRunningVpIfMatch, runningVpRemaining, runningVpSession } from "../training/vpSessionStore";
 import {
   boardGroupPath,
   boardShortName,
@@ -435,6 +435,7 @@ export function BoardView(props: { active: boolean; onOpenSourceManager: () => v
       showErrorToast(res, { context: t("info.vp.deleteSession") });
       return;
     }
+    clearRunningVpIfMatch(id);
     loadDirectory();
   }
 

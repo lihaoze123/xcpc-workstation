@@ -1,4 +1,4 @@
-import { describe, expect, test } from "nsh/test";
+import { describe, expect, open, test } from "nsh/test";
 import { orderedTopSpaces, shortcutForSpace, visibleSpaces } from "./logic";
 import {
   collectMissingDeps,
@@ -210,5 +210,59 @@ describe("Phase 5 Snippet & TRD pure logic", () => {
     expect(SNIPPET_DETAIL_ACTIONS.order).toEqual(["verify", "copy", "edit", "more"]);
     expect(SNIPPET_DETAIL_ACTIONS.trdEditVariant).toBe("primary");
     expect(SNIPPET_DETAIL_ACTIONS.trdOrder).toEqual(["edit", "more"]);
+  });
+
+  test("SnippetStudio Escape dismisses info drawer before exiting and never exits while editing", async () => {
+    const app = await open("./snippets/studioEscapeHarness.tsx", {
+      width: 1120,
+      height: 760,
+      platform: "linux",
+      storage: { mode: "snippet" },
+    });
+
+    await app.waitFor("id:snippet-info-toggle");
+    expect(app.texts()).toContain("snippet:modint");
+
+    // Open info drawer -> first Escape closes drawer without leaving SnippetStudio.
+    await app.press("id:snippet-info-toggle");
+    await app.waitFor("id:snippet-info-drawer");
+
+    // Pressing Escape while an input inside info drawer has focus does not exit studio.
+    await app.type("id:snippet-meta-title", "x");
+    await app.keyboard.press("Escape");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(app.texts()).toContain("snippet:modint");
+    expect(app.shows("id:snippet-info-drawer")).toBe(true);
+
+    // Blur input, then Escape closes info drawer first.
+    await app.press("id:harness-blur");
+    await app.keyboard.press("Escape");
+    await app.waitUntil(() => !app.shows("id:snippet-info-drawer"));
+    expect(app.texts()).toContain("snippet:modint");
+
+    // Next Escape with drawer closed exits SnippetStudio.
+    await app.keyboard.press("Escape");
+    await app.waitUntil(() => app.texts().includes("snippet:closed"));
+  });
+
+  test("TrdStudio Escape dismisses properties drawer before exiting", async () => {
+    const app = await open("./snippets/studioEscapeHarness.tsx", {
+      width: 1120,
+      height: 760,
+      platform: "linux",
+      storage: { mode: "trd" },
+    });
+
+    await app.waitFor("id:trd-studio-back");
+    expect(app.texts()).toContain("trd:trd-2026");
+
+    // TrdStudio opens with propsOpen=true -> first Escape closes properties drawer, keeping studio open.
+    await app.keyboard.press("Escape");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(app.texts()).toContain("trd:trd-2026");
+
+    // Second Escape with inner layers closed exits TrdStudio.
+    await app.keyboard.press("Escape");
+    await app.waitUntil(() => app.texts().includes("trd:closed"));
   });
 });

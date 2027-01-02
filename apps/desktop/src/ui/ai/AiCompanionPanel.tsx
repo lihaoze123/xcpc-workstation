@@ -18,6 +18,8 @@ import {
 } from "nsh";
 import { Input, Popover, TextView, type TextViewStyles } from "nsh/base";
 import { formatRelativeTime } from "../format";
+import { ErrorDisplay } from "../ErrorDisplay";
+import type { UiError } from "../errors";
 import { locale, t, type MessageKey } from "../i18n";
 import { Icon } from "../Icon";
 import { COMPACT_TEXT_CLASSES, COMPACT_TEXT_STYLES, openSafeExternalUrl } from "../markdown";
@@ -926,7 +928,12 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   let scrollViewportH = 500;
   let lastScrollY = 0;
   let turnGen = 0;
+  let refreshSeq = 0;
+  let sessionSeq = 0;
+  let atFileSeq = 0;
+  let atFileTimer: ReturnType<typeof setTimeout> | undefined;
   let activeTurnIdSeed = "";
+  const refreshError = signal<UiError | undefined>(undefined);
 
   // 30Hz coalesced buffer for high-frequency streaming deltas.
   let pendingThinking = "";
@@ -946,6 +953,10 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   cleanup(() => {
     clearDeltaBuffer();
     if (confirmDeleteTimer !== undefined) clearTimeout(confirmDeleteTimer);
+    if (atFileTimer !== undefined) {
+      clearTimeout(atFileTimer);
+      atFileTimer = undefined;
+    }
   });
 
   let scrollRef: ScrollRef | undefined;
@@ -1047,12 +1058,26 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   }
 
   async function refreshConfigAndSessions(switchToLatest: boolean) {
+    const seq = ++refreshSeq;
+    const wsVer = workspaceVersion();
     try {
       const [cfgRes, sessRes, skillRes] = await Promise.all([
         bridge.getSettings(),
         bridge.listSessions(),
         bridge.listSkills(),
       ]);
+      if (seq !== refreshSeq || workspaceVersion() !== wsVer) return;
+
+      const failedRes = !cfgRes.ok ? cfgRes : !sessRes.ok ? sessRes : !skillRes.ok ? skillRes : undefined;
+      if (failedRes) {
+        refreshError.set({
+          code: failedRes.code ?? undefined,
+          error: failedRes.error ?? undefined,
+          context: t("ai.panel.title"),
+        });
+      } else {
+        refreshError.set(undefined);
+      }
 
       if (cfgRes.ok && cfgRes.snapshot) {
         const cfg = normalizeAiConfig(cfgRes.snapshot.config);
@@ -1080,22 +1105,30 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
           if (list.length > 0) {
             await selectSession(list[0]!.sessionId);
           } else {
+            sessionSeq += 1;
             activeSessionId.set(undefined);
             timeline.set([]);
             pausedAtStepLimit.set(false);
           }
         }
       }
-    } catch {
-      // Best-effort refresh.
+    } catch (err) {
+      if (seq !== refreshSeq || workspaceVersion() !== wsVer) return;
+      refreshError.set({
+        error: err instanceof Error ? err.message : String(err),
+        context: t("ai.panel.title"),
+      });
     }
   }
 
   async function selectSession(sessionId: string) {
+    const seq = ++sessionSeq;
+    const wsVer = workspaceVersion();
     if (aiRunning()) {
       stopActiveTurn();
     }
     const res = await bridge.loadSession(sessionId);
+    if (seq !== sessionSeq || workspaceVersion() !== wsVer) return;
     if (!res.ok || !res.data) {
       showErrorToast(res);
       return;
@@ -1111,6 +1144,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   }
 
   async function startNewSession() {
+    sessionSeq += 1;
     if (aiRunning()) {
       stopActiveTurn();
     }
@@ -1137,10 +1171,13 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
       clearTimeout(confirmDeleteTimer);
       confirmDeleteTimer = undefined;
     }
+    sessionSeq += 1;
+    const wsVer = workspaceVersion();
     if (activeSessionId() === sessionId && aiRunning()) {
       stopActiveTurn();
     }
     const res = await bridge.deleteSession(sessionId);
+    if (workspaceVersion() !== wsVer) return;
     if (!res.ok) {
       showErrorToast(res, { fallbackKey: "ai.panel.deleteSessionFailed" });
       return;
@@ -1173,6 +1210,21 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     }
     if (lastWsVer !== -1 && wsVer !== lastWsVer) {
       stopActiveTurn();
+      refreshSeq += 1;
+      sessionSeq += 1;
+      atFileSeq += 1;
+      if (atFileTimer !== undefined) {
+        clearTimeout(atFileTimer);
+        atFileTimer = undefined;
+      }
+      sessions.set([]);
+      activeSessionId.set(undefined);
+      timeline.set([]);
+      pausedAtStepLimit.set(false);
+      editingUserMsgId.set(undefined);
+      pendingImages.set([]);
+      atFiles.set([]);
+      refreshError.set(undefined);
       lastWsVer = wsVer;
       lastConfigRev = cfgRev;
       lastOpen = open;
@@ -1205,27 +1257,49 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     }
   });
 
-  // `@` file completion query effect.
+  // `@` file completion query effect (debounced 100ms with staleness guards).
   effect(() => {
     const tok = atToken();
-    if (!tok || !isOpen() || !isEnabled()) {
+    const open = isOpen();
+    const enabled = isEnabled();
+    const wsVer = workspaceVersion();
+    if (atFileTimer !== undefined) {
+      clearTimeout(atFileTimer);
+      atFileTimer = undefined;
+    }
+    atFileSeq += 1;
+    if (!tok || !open || !enabled) {
       atFiles.set([]);
       return;
     }
+    const seq = atFileSeq;
     const q = tok.query;
-    queueMicrotask(() => {
-      void bridge.listFiles(q).then((res) => {
-        if (res.ok) atFiles.set(res.files ?? []);
-      });
-    });
+    atFileTimer = setTimeout(() => {
+      atFileTimer = undefined;
+      if (seq !== atFileSeq || workspaceVersion() !== wsVer || !isOpen() || !isEnabled()) return;
+      const latestTok = atToken();
+      if (!latestTok || latestTok.query !== q) return;
+      void bridge
+        .listFiles(q)
+        .then((res) => {
+          if (seq !== atFileSeq || workspaceVersion() !== wsVer || !isOpen() || !isEnabled()) return;
+          const curTok = atToken();
+          if (!curTok || curTok.query !== q) return;
+          if (res.ok) atFiles.set(res.files ?? []);
+        })
+        .catch(() => {
+          // Ignore transient file completion errors.
+        });
+    }, 100);
   });
 
-  async function ensureActiveSession(): Promise<string | undefined> {
+  async function ensureActiveSession(expectedSessionSeq: number, expectedWsVer: number): Promise<string | undefined> {
     const existing = activeSessionId();
     if (existing) return existing;
     const p = activeProviderConfig();
     const m = activeModelConfig();
     const res = await bridge.createSession(p?.id, m?.id);
+    if (sessionSeq !== expectedSessionSeq || workspaceVersion() !== expectedWsVer) return undefined;
     if (!res.ok || !res.session) {
       showErrorToast(res);
       return undefined;
@@ -1367,6 +1441,8 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
   async function runCompact() {
     const sid = activeSessionId();
     if (!sid || compacting() || aiRunning()) return;
+    const expectedSessionSeq = sessionSeq;
+    const expectedWsVer = workspaceVersion();
     compacting.set(true);
     queueMicrotask(() => scrollToBottom(false));
     try {
@@ -1375,6 +1451,7 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
         providerId: activeProviderConfig()?.id,
         modelId: activeModelConfig()?.id,
       });
+      if (sessionSeq !== expectedSessionSeq || workspaceVersion() !== expectedWsVer) return;
       if (!res.ok || !res.summary) {
         timeline.set([
           ...timeline(),
@@ -1404,10 +1481,12 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     editMessageId?: string;
   }) {
     if (aiRunning() || compacting()) return;
+    const expectedSessionSeq = sessionSeq;
+    const expectedWsVer = workspaceVersion();
     bridge.flushEditors?.();
 
-    const sid = await ensureActiveSession();
-    if (!sid) return;
+    const sid = await ensureActiveSession(expectedSessionSeq, expectedWsVer);
+    if (!sid || sessionSeq !== expectedSessionSeq || workspaceVersion() !== expectedWsVer) return;
 
     pausedAtStepLimit.set(false);
 
@@ -1454,6 +1533,10 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
     };
 
     const res = await bridge.startTurn(payload);
+    if (sessionSeq !== expectedSessionSeq || workspaceVersion() !== expectedWsVer) {
+      if (res.ok) bridge.cancelTurn();
+      return;
+    }
     if (!res.ok) {
       timeline.set([
         ...timeline(),
@@ -1899,6 +1982,28 @@ export function AiCompanionPanel(props: AiCompanionPanelProps) {
               onPress={closePanel}
             />
           </Toolbar>
+
+          <If when={refreshError()}>
+            <View
+              testID="ai-panel-refresh-error"
+              class="border-b border-border bg-muted/40"
+              style={{ paddingHorizontal: SPACE[12], paddingVertical: SPACE[8], flexShrink: 0 }}
+            >
+              <ErrorDisplay
+                error={refreshError()}
+                action={
+                  <Btn
+                    testID="ai-panel-refresh-retry"
+                    size="sm"
+                    variant="outline"
+                    label={t("ai.panel.retry")}
+                    onPress={() => void refreshConfigAndSessions(true)}
+                  />
+                }
+                onDismiss={() => refreshError.set(undefined)}
+              />
+            </View>
+          </If>
 
           {/* 2. Conversation Message Stream */}
           <View style={{ flex: 1, minHeight: 0, position: "relative" }}>

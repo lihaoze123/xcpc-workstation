@@ -5,6 +5,7 @@
 import { computed, signal } from "nsh";
 import type { VpSessionJs } from "xcpc-workstation/native";
 import { preview } from "../store/bridge";
+import { onWorkspaceReset } from "../store/workspace";
 import { isVpFinished, vpRemainingSeconds } from "../info/infoLogic";
 
 const PERSIST_EVERY_TICKS = 15;
@@ -180,6 +181,14 @@ export function clearRunningVp(): void {
   lastPersistedElapsed = 0;
   ticksSinceSync = 0;
 }
+
+export function clearRunningVpIfMatch(sessionId: string): void {
+  if (runningVpSession()?.id === sessionId) {
+    clearRunningVp();
+  }
+}
+
+onWorkspaceReset(clearRunningVp);
 
 export function subscribeVpTick(cb: () => void): () => void {
   tickListeners.add(cb);

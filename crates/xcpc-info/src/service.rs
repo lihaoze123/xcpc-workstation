@@ -1497,8 +1497,9 @@ impl InfoService {
         elapsed_seconds: Option<u64>,
         data: &BoardContestData,
     ) -> VpFinishSummary {
-        let final_elapsed =
-            elapsed_seconds.unwrap_or(session.elapsed_seconds.max(data.meta.duration_seconds));
+        let final_elapsed = elapsed_seconds
+            .map(|v| v.max(session.elapsed_seconds))
+            .unwrap_or(session.elapsed_seconds.max(data.meta.duration_seconds));
         let opts = StandingsOptions {
             cutoff_seconds: None,
             apply_freeze: false,
@@ -1718,4 +1719,86 @@ fn resolve_manifest_icon(manifest_loc: Option<&str>, icon: &str) -> Option<Strin
     crate::favicon::load_bundled_icon(dir, icon)
         .ok()
         .map(|d| d.to_data_uri())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board_model::{BoardContestMeta, BoardRuleSet};
+    use std::collections::BTreeMap;
+
+    fn sample_contest_data(duration_seconds: u64) -> BoardContestData {
+        BoardContestData {
+            meta: BoardContestMeta {
+                id: "icpc-test".to_string(),
+                source_id: "src-1".to_string(),
+                title: "ICPC Test".to_string(),
+                year: Some(2026),
+                group: Vec::new(),
+                short_title: None,
+                index_order: None,
+                start_time: None,
+                duration_seconds,
+                frozen_seconds: 3600,
+                problem_count: 1,
+                problem_labels: vec!["A".to_string()],
+                penalty_minutes: 20,
+                medals: None,
+                groups: BTreeMap::new(),
+                data_url: None,
+                extra: BTreeMap::new(),
+            },
+            teams: Vec::new(),
+            runs: Vec::new(),
+        }
+    }
+
+    fn sample_vp_session(elapsed_seconds: u64) -> VpSession {
+        VpSession {
+            id: "vp-1".to_string(),
+            contest_id: "icpc-test".to_string(),
+            contest_title: "ICPC Test".to_string(),
+            team_name: "My Team".to_string(),
+            started_at: 1_700_000_000,
+            ended_at: None,
+            elapsed_seconds,
+            apply_freeze: true,
+            rule_set: BoardRuleSet::Icpc,
+            final_rank: None,
+            final_medal: None,
+            solved_count: 0,
+            penalty_minutes: 0,
+        }
+    }
+
+    #[test]
+    fn compute_vp_finish_never_regresses_elapsed_seconds() {
+        let data = sample_contest_data(18_000);
+        let session = sample_vp_session(3_600);
+
+        let with_zero =
+            InfoService::compute_vp_finish_from_session_with_data(&session, &[], Some(0), &data);
+        assert_eq!(with_zero.session.elapsed_seconds, 3_600);
+        assert!(with_zero.session.ended_at.is_some());
+
+        let with_lower = InfoService::compute_vp_finish_from_session_with_data(
+            &session,
+            &[],
+            Some(1_200),
+            &data,
+        );
+        assert_eq!(with_lower.session.elapsed_seconds, 3_600);
+
+        let with_higher = InfoService::compute_vp_finish_from_session_with_data(
+            &session,
+            &[],
+            Some(5_400),
+            &data,
+        );
+        assert_eq!(with_higher.session.elapsed_seconds, 5_400);
+
+        let with_none =
+            InfoService::compute_vp_finish_from_session_with_data(&session, &[], None, &data);
+        assert_eq!(with_none.session.elapsed_seconds, 18_000);
+    }
 }
