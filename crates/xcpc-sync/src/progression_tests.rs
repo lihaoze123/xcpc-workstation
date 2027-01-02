@@ -1914,3 +1914,80 @@ fn compute_progression_preloads_sheet_metadata_with_constant_query_count() {
     assert_eq!(items[1].rating, Some(1500));
     assert_eq!(items[2].rating, Some(2100));
 }
+
+#[test]
+fn compute_progression_with_index_matches_fallback_including_editorials() {
+    use crate::compute_progression_with_index;
+    use xcpc_storage::WorkspaceIndex;
+
+    let tmp = TempDir::new().unwrap();
+    let ws_dir = tmp.path().join("ws");
+    init_workspace(&ws_dir).unwrap();
+    let ws = Workspace::open(&ws_dir, false).unwrap();
+
+    ws.create_problem("p-with-ed", "Problem With Editorial")
+        .unwrap();
+    ws.write(
+        "problems/p-with-ed/problem.toml",
+        b"title = \"Problem With Editorial\"\ndifficulty = 3\ntags = [\"dp\", \"trees\"]\n\n[[source]]\nplatform = \"codeforces\"\nid = \"1800C\"\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/p-with-ed/editorial.md",
+        b"# Solution\nUse tree DP.\n",
+    )
+    .unwrap();
+
+    ws.create_problem("p-empty-ed", "Problem With Empty Editorial")
+        .unwrap();
+    ws.write("problems/p-empty-ed/editorial.md", b"").unwrap();
+
+    ws.append_training_log(&TrainingLogEntry::for_problem(
+        "2026-06-05T10:00:00Z",
+        Some("p-with-ed".into()),
+        None,
+        TrainingLogStatus::Ac,
+    ))
+    .unwrap();
+
+    let mut db = SyncDb::open(tmp.path()).unwrap();
+    db.upsert_submissions(
+        "codeforces",
+        &[OjSubmission {
+            submission_id: "ed-1".into(),
+            handle: "alice".into(),
+            contest_id: Some("1800".into()),
+            problem_index: Some("C".into()),
+            problem_key: "1800C".into(),
+            problem_title: "Tree DP".into(),
+            problem_url: None,
+            raw_rating: Some(1600.0),
+            normalized_rating: Some(1600),
+            tags: vec!["dp".into(), "trees".into()],
+            verdict: "AC".into(),
+            language: Some("C++20".into()),
+            submitted_at: 1_780_650_000,
+        }],
+        "2026-06-05T12:00:00Z",
+    )
+    .unwrap();
+
+    let index = WorkspaceIndex::scan(&ws).unwrap();
+    assert!(index.problem_editorial_updated_at("p-with-ed").is_some());
+    assert!(index.problem_editorial_updated_at("p-empty-ed").is_none());
+    assert_eq!(index.editorial_summaries().len(), 1);
+    assert_eq!(index.editorial_summaries()[0].problem_id, "p-with-ed");
+
+    let opts = ProgressionOptions {
+        workspace_key: Some("test-ws".into()),
+        now_unix: Some(1_780_700_000),
+        tz_offset_secs: Some(0),
+        ..Default::default()
+    };
+    let prog_fallback = compute_progression_with_index(&db, Some(&ws), None, &opts).unwrap();
+    let prog_indexed = compute_progression_with_index(&db, Some(&ws), Some(&index), &opts).unwrap();
+    assert_eq!(
+        serde_json::to_value(&prog_indexed).unwrap(),
+        serde_json::to_value(&prog_fallback).unwrap()
+    );
+}

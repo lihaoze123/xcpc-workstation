@@ -294,7 +294,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_problem(&ws, &effective_id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -320,7 +320,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_problem(&ws, new_id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -350,7 +350,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_problem(&ws, id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -371,7 +371,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_problem(&ws, id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -394,7 +394,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_path(&ws, WORKSPACE_FILE);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -411,7 +411,7 @@ impl State {
         match ws.rename_group(old_name, new_name) {
             Ok(_) => {
                 if let Ok(idx) = WorkspaceIndex::scan(&ws) {
-                    self.session.core.lock().unwrap().index = idx;
+                    self.session.core.lock().unwrap().index = std::sync::Arc::new(idx);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -428,7 +428,7 @@ impl State {
         match ws.delete_group(name) {
             Ok(_) => {
                 if let Ok(idx) = WorkspaceIndex::scan(&ws) {
-                    self.session.core.lock().unwrap().index = idx;
+                    self.session.core.lock().unwrap().index = std::sync::Arc::new(idx);
                 }
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -449,7 +449,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_path(&ws, WORKSPACE_FILE);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -467,10 +467,10 @@ impl State {
             Ok(report) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_path(&ws, WORKSPACE_FILE);
+                    let _ = core.index_mut().refresh_path(&ws, WORKSPACE_FILE);
                     for item in &report.items {
                         if item.status == BatchItemStatus::Ok {
-                            let _ = core.index.refresh_problem(&ws, &item.id);
+                            let _ = core.index_mut().refresh_problem(&ws, &item.id);
                         }
                     }
                 }
@@ -500,7 +500,7 @@ impl State {
                         let mut core = self.session.core.lock().unwrap();
                         for item in &report.items {
                             if item.status == BatchItemStatus::Ok {
-                                let _ = core.index.refresh_problem(&ws, &item.id);
+                                let _ = core.index_mut().refresh_problem(&ws, &item.id);
                             }
                         }
                     }
@@ -532,7 +532,7 @@ impl State {
                         let mut core = self.session.core.lock().unwrap();
                         for item in &report.items {
                             if item.status == BatchItemStatus::Ok {
-                                let _ = core.index.refresh_problem(&ws, &item.id);
+                                let _ = core.index_mut().refresh_problem(&ws, &item.id);
                             }
                         }
                     }
@@ -562,7 +562,7 @@ impl State {
                         .core
                         .lock()
                         .unwrap()
-                        .index
+                        .index_mut()
                         .refresh_path(&ws, &rel);
                     self.invalidate_cache();
                 }
@@ -584,7 +584,7 @@ impl State {
                         let mut core = self.session.core.lock().unwrap();
                         for item in &report.items {
                             if item.status == BatchItemStatus::Ok {
-                                let _ = core.index.refresh_problem(&ws, &item.id);
+                                let _ = core.index_mut().refresh_problem(&ws, &item.id);
                             }
                         }
                     }
@@ -610,7 +610,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_problem(&ws, id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -832,7 +832,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_contest(&ws, id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -853,7 +853,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_contest(&ws, id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -874,7 +874,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_contest(&ws, contest_id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -899,7 +899,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_contest(&ws, id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -920,7 +920,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_contest(&ws, id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -950,7 +950,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_contest(&ws, contest_id);
                 self.invalidate_cache();
                 ActionResult::ok()
@@ -991,7 +991,7 @@ impl State {
                         .core
                         .lock()
                         .unwrap()
-                        .index
+                        .index_mut()
                         .refresh_contest(&ws, id);
                     self.invalidate_cache();
                 }
@@ -1065,7 +1065,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_contest(&ws, id);
                 self.invalidate_cache();
                 ActionResult::ok()

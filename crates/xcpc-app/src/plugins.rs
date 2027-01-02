@@ -24,12 +24,12 @@ use xcpc_storage::{CreateProblemOptions, Workspace};
 
 use crate::types::difficulty_from_js;
 use xcpc_sync::{
-    ContestsQuery, DifficultyResolver, ManualLogRequest, ProgressionOptions, SubmissionsQuery,
-    SyncConfig, SyncDb, SyncEngine, SyncOptions, TimeWindow, ToggleSheetItemAcRequest,
-    TrainingDashboardQuery, add_workspace_sheet_item, compute_progression,
-    compute_training_dashboard_with_resolver, create_workspace_sheet, current_unix_secs,
+    ContestsQuery, ManualLogRequest, ProgressionOptions, SubmissionsQuery, SyncConfig, SyncDb,
+    SyncEngine, SyncOptions, TimeWindow, ToggleSheetItemAcRequest, TrainingDashboardQuery,
+    add_workspace_sheet_item, compute_progression_with_index,
+    compute_training_dashboard_with_index, create_workspace_sheet, current_unix_secs,
     load_plugin_progression_packs, local_tz_offset_secs, log_training_record,
-    progression_workspace_key, query_contests, query_submissions_with_resolver,
+    progression_workspace_key, query_contests, query_submissions_with_index,
     read_progression_config, resolve_progression_definitions, save_workspace_sheet,
     set_domain_skill_status, set_skill_node_manual_status, toggle_sheet_item_ac,
     upsert_workspace_sheet_section,
@@ -266,7 +266,7 @@ impl State {
                     .core
                     .lock()
                     .unwrap()
-                    .index
+                    .index_mut()
                     .refresh_problem(&ws, pid);
                 self.invalidate_cache();
                 CreateProblemFromUrlResultJs {
@@ -1065,15 +1065,8 @@ impl State {
             },
             None => TimeWindow::All,
         };
-        let db = match SyncDb::open(&dir) {
-            Ok(db) => db,
-            Err(err) => return TrainingDashboardResultJs::from_sync_error(&err),
-        };
         let config = SyncConfig::load(&dir).unwrap_or_default();
-        let ws = {
-            let core = self.session.core.lock().unwrap();
-            core.workspace.clone()
-        };
+        let (ws, index) = self.workspace_and_index();
         let query = TrainingDashboardQuery {
             window: parsed_window,
             heatmap_year,
@@ -1081,9 +1074,21 @@ impl State {
             platform: None,
             now_unix: None,
         };
-        let resolver = DifficultyResolver::from_data_dir(&dir);
-        match compute_training_dashboard_with_resolver(&db, &config, ws.as_ref(), &query, &resolver)
-        {
+        let resolver = self.difficulty_resolver(&dir);
+        match self.with_sync_db(
+            &dir,
+            |err| err,
+            |db| {
+                compute_training_dashboard_with_index(
+                    db,
+                    &config,
+                    ws.as_ref(),
+                    index.as_deref(),
+                    &query,
+                    &resolver,
+                )
+            },
+        ) {
             Ok(dashboard) => TrainingDashboardResultJs::ok(TrainingDashboardJs::from(dashboard)),
             Err(err) => TrainingDashboardResultJs::from_sync_error(&err),
         }
@@ -1099,6 +1104,9 @@ impl State {
         let Some(ws) = ws else {
             return std::collections::HashSet::new();
         };
+        if !ws.root().join("training").join("vp").is_dir() {
+            return std::collections::HashSet::new();
+        }
         let Ok((_, svc)) = self.open_info_service() else {
             return std::collections::HashSet::new();
         };
@@ -1130,32 +1138,33 @@ impl State {
         let dir = self
             .effective_data_dir()
             .map_err(|err| Box::new(TrainingProgressionResultJs::err("data_dir", err)))?;
-        let db = SyncDb::open(&dir)
-            .map_err(|err| Box::new(TrainingProgressionResultJs::from_sync_error(&err)))?;
-        let ws = {
-            let core = self.session.core.lock().unwrap();
-            core.workspace.clone()
-        };
+        let (ws, index) = self.workspace_and_index();
         let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
         let preset_override = preset
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
-        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
-        let vp_post_contest_ac_keys = self.vp_upsolve_keys(ws.as_ref(), &db);
-        let opts = ProgressionOptions {
-            preset_override,
-            workspace_key: Some(progression_workspace_key(ws.as_ref())),
-            plugin_presets,
-            plugin_overlays,
-            plugin_sheets,
-            tz_offset_secs: Some(local_tz_offset_secs()),
-            now_unix: Some(current_unix_secs()),
-            verified_snippets_override: None,
-            difficulty_resolver,
-            vp_post_contest_ac_keys,
-        };
-        compute_progression(&db, ws.as_ref(), &opts)
-            .map_err(|err| Box::new(TrainingProgressionResultJs::from_sync_error(&err)))
+        let difficulty_resolver = Some((*self.difficulty_resolver(&dir)).clone());
+        self.with_sync_db(
+            &dir,
+            |err| Box::new(TrainingProgressionResultJs::from_sync_error(&err)),
+            |db| {
+                let vp_post_contest_ac_keys = self.vp_upsolve_keys(ws.as_ref(), db);
+                let opts = ProgressionOptions {
+                    preset_override,
+                    workspace_key: Some(progression_workspace_key(ws.as_ref())),
+                    plugin_presets,
+                    plugin_overlays,
+                    plugin_sheets,
+                    tz_offset_secs: Some(local_tz_offset_secs()),
+                    now_unix: Some(current_unix_secs()),
+                    verified_snippets_override: None,
+                    difficulty_resolver,
+                    vp_post_contest_ac_keys,
+                };
+                compute_progression_with_index(db, ws.as_ref(), index.as_deref(), &opts)
+                    .map_err(|err| Box::new(TrainingProgressionResultJs::from_sync_error(&err)))
+            },
+        )
     }
 
     pub(crate) fn resolve_skill_node_names(
@@ -1209,10 +1218,7 @@ impl State {
             Ok(s) => s,
             Err(err) => return TrainingProgressionResultJs::err("invalid", err),
         };
-        let ws = {
-            let core = self.session.core.lock().unwrap();
-            core.workspace.clone()
-        };
+        let (ws, index) = self.workspace_and_index();
         let Some(ws) = ws else {
             return TrainingProgressionResultJs::err("no_workspace", "no workspace is open");
         };
@@ -1255,24 +1261,26 @@ impl State {
         }
         self.session.revision.fetch_add(1, Ordering::AcqRel);
 
-        let db = match SyncDb::open(&dir) {
-            Ok(db) => db,
-            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
-        };
-        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
-        let opts = ProgressionOptions {
-            preset_override: None,
-            workspace_key: Some(progression_workspace_key(Some(&ws))),
-            plugin_presets,
-            plugin_overlays,
-            plugin_sheets,
-            tz_offset_secs: Some(local_tz_offset_secs()),
-            now_unix: Some(current_unix_secs()),
-            verified_snippets_override: None,
-            difficulty_resolver,
-            vp_post_contest_ac_keys: self.vp_upsolve_keys(Some(&ws), &db),
-        };
-        match compute_progression(&db, Some(&ws), &opts) {
+        let difficulty_resolver = Some((*self.difficulty_resolver(&dir)).clone());
+        match self.with_sync_db(
+            &dir,
+            |err| err,
+            |db| {
+                let opts = ProgressionOptions {
+                    preset_override: None,
+                    workspace_key: Some(progression_workspace_key(Some(&ws))),
+                    plugin_presets,
+                    plugin_overlays,
+                    plugin_sheets,
+                    tz_offset_secs: Some(local_tz_offset_secs()),
+                    now_unix: Some(current_unix_secs()),
+                    verified_snippets_override: None,
+                    difficulty_resolver,
+                    vp_post_contest_ac_keys: self.vp_upsolve_keys(Some(&ws), db),
+                };
+                compute_progression_with_index(db, Some(&ws), index.as_deref(), &opts)
+            },
+        ) {
             Ok(progression) => {
                 TrainingProgressionResultJs::ok(TrainingProgressionJs::from(progression))
             }
@@ -1294,10 +1302,7 @@ impl State {
             Ok(s) => s,
             Err(err) => return TrainingProgressionResultJs::err("invalid", err),
         };
-        let ws = {
-            let core = self.session.core.lock().unwrap();
-            core.workspace.clone()
-        };
+        let (ws, index) = self.workspace_and_index();
         let Some(ws) = ws else {
             return TrainingProgressionResultJs::err("no_workspace", "no workspace is open");
         };
@@ -1332,44 +1337,53 @@ impl State {
             );
         }
 
-        let db = match SyncDb::open(&dir) {
-            Ok(db) => db,
-            Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
-        };
-        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
-        let opts = ProgressionOptions {
-            preset_override: None,
-            workspace_key: Some(progression_workspace_key(Some(&ws))),
-            plugin_presets,
-            plugin_overlays,
-            plugin_sheets,
-            tz_offset_secs: Some(local_tz_offset_secs()),
-            now_unix: Some(current_unix_secs()),
-            verified_snippets_override: None,
-            difficulty_resolver,
-            vp_post_contest_ac_keys: self.vp_upsolve_keys(Some(&ws), &db),
-        };
-        let current_nodes = if parsed_status == SkillManualStatus::Proficient {
-            match compute_progression(&db, Some(&ws), &opts) {
-                Ok(p) => Some(p.nodes),
-                Err(err) => return TrainingProgressionResultJs::from_sync_error(&err),
-            }
-        } else {
-            None
-        };
+        let difficulty_resolver = Some((*self.difficulty_resolver(&dir)).clone());
+        match self.with_sync_db(
+            &dir,
+            |err| err,
+            |db| {
+                let opts = ProgressionOptions {
+                    preset_override: None,
+                    workspace_key: Some(progression_workspace_key(Some(&ws))),
+                    plugin_presets,
+                    plugin_overlays,
+                    plugin_sheets,
+                    tz_offset_secs: Some(local_tz_offset_secs()),
+                    now_unix: Some(current_unix_secs()),
+                    verified_snippets_override: None,
+                    difficulty_resolver,
+                    vp_post_contest_ac_keys: self.vp_upsolve_keys(Some(&ws), db),
+                };
+                let initial_progression = if parsed_status == SkillManualStatus::Proficient {
+                    Some(compute_progression_with_index(
+                        db,
+                        Some(&ws),
+                        index.as_deref(),
+                        &opts,
+                    )?)
+                } else {
+                    None
+                };
+                let current_nodes = initial_progression.as_ref().map(|p| p.nodes.as_slice());
 
-        if let Err(err) = set_domain_skill_status(
-            &ws,
-            &resolved.tree,
-            current_nodes.as_deref(),
-            domain_id,
-            parsed_status,
+                let (_, affected) = set_domain_skill_status(
+                    &ws,
+                    &resolved.tree,
+                    current_nodes,
+                    domain_id,
+                    parsed_status,
+                )?;
+                self.session.revision.fetch_add(1, Ordering::AcqRel);
+
+                if affected.is_empty()
+                    && let Some(progression) = initial_progression
+                {
+                    return Ok(progression);
+                }
+
+                compute_progression_with_index(db, Some(&ws), index.as_deref(), &opts)
+            },
         ) {
-            return TrainingProgressionResultJs::from_sync_error(&err);
-        }
-        self.session.revision.fetch_add(1, Ordering::AcqRel);
-
-        match compute_progression(&db, Some(&ws), &opts) {
             Ok(progression) => {
                 TrainingProgressionResultJs::ok(TrainingProgressionJs::from(progression))
             }
@@ -1382,42 +1396,41 @@ impl State {
             Ok(d) => d,
             Err(err) => return ActionResult::err("data_dir", err),
         };
-        let db = match SyncDb::open(&dir) {
-            Ok(db) => db,
-            Err(err) => return ActionResult::err("sync_error", err.to_string()),
-        };
-        let ws = {
-            let core = self.session.core.lock().unwrap();
-            core.workspace.clone()
-        };
+        let (ws, index) = self.workspace_and_index();
         let workspace_key = progression_workspace_key(ws.as_ref());
         let now_unix = current_unix_secs();
         let (plugin_presets, plugin_overlays, plugin_sheets) = load_plugin_progression_packs(&dir);
-        let difficulty_resolver = Some(DifficultyResolver::from_data_dir(&dir));
-        let opts = ProgressionOptions {
-            preset_override: None,
-            workspace_key: Some(workspace_key.clone()),
-            plugin_presets,
-            plugin_overlays,
-            plugin_sheets,
-            tz_offset_secs: Some(local_tz_offset_secs()),
-            now_unix: Some(now_unix),
-            verified_snippets_override: None,
-            difficulty_resolver,
-            vp_post_contest_ac_keys: self.vp_upsolve_keys(ws.as_ref(), &db),
-        };
-        let progression = match compute_progression(&db, ws.as_ref(), &opts) {
-            Ok(p) => p,
-            Err(err) => return ActionResult::err("sync_error", err.to_string()),
-        };
-        let current_tiers: Vec<(String, u8)> = progression
-            .achievements
-            .iter()
-            .map(|a| (a.id.clone(), a.current_tier))
-            .collect();
-        match db.mark_achievements_seen(&workspace_key, &current_tiers, now_unix) {
-            Ok(_) => ActionResult::ok(),
-            Err(err) => ActionResult::err("sync_error", err.to_string()),
+        let difficulty_resolver = Some((*self.difficulty_resolver(&dir)).clone());
+        match self.with_sync_db(
+            &dir,
+            |err| ActionResult::err("sync_error", err.to_string()),
+            |db| {
+                let opts = ProgressionOptions {
+                    preset_override: None,
+                    workspace_key: Some(workspace_key.clone()),
+                    plugin_presets,
+                    plugin_overlays,
+                    plugin_sheets,
+                    tz_offset_secs: Some(local_tz_offset_secs()),
+                    now_unix: Some(now_unix),
+                    verified_snippets_override: None,
+                    difficulty_resolver,
+                    vp_post_contest_ac_keys: self.vp_upsolve_keys(ws.as_ref(), db),
+                };
+                let progression =
+                    compute_progression_with_index(db, ws.as_ref(), index.as_deref(), &opts)
+                        .map_err(|err| ActionResult::err("sync_error", err.to_string()))?;
+                let current_tiers: Vec<(String, u8)> = progression
+                    .achievements
+                    .iter()
+                    .map(|a| (a.id.clone(), a.current_tier))
+                    .collect();
+                db.mark_achievements_seen(&workspace_key, &current_tiers, now_unix)
+                    .map(|_| ActionResult::ok())
+                    .map_err(|err| ActionResult::err("sync_error", err.to_string()))
+            },
+        ) {
+            Ok(res) | Err(res) => res,
         }
     }
 
@@ -1663,15 +1676,8 @@ impl State {
             Ok(d) => d,
             Err(err) => return TrainingSubmissionsResultJs::err("data_dir", err),
         };
-        let db = match SyncDb::open(&dir) {
-            Ok(db) => db,
-            Err(err) => return TrainingSubmissionsResultJs::err("sync_error", err.to_string()),
-        };
-        let ws = {
-            let core = self.session.core.lock().unwrap();
-            core.workspace.clone()
-        };
-        let resolver = DifficultyResolver::from_data_dir(&dir);
+        let (ws, index) = self.workspace_and_index();
+        let resolver = self.difficulty_resolver(&dir);
         let core_query = SubmissionsQuery {
             by_problem: query.by_problem,
             platform: query.platform,
@@ -1685,14 +1691,27 @@ impl State {
             limit: query.limit.map(|v| v as usize),
             offset: query.offset.map(|v| v as usize),
         };
-        match query_submissions_with_resolver(&db, ws.as_ref(), &core_query, &resolver) {
+        match self.with_sync_db(
+            &dir,
+            |err| TrainingSubmissionsResultJs::err("sync_error", err.to_string()),
+            |db| {
+                query_submissions_with_index(
+                    db,
+                    ws.as_ref(),
+                    index.as_deref(),
+                    &core_query,
+                    &resolver,
+                )
+                .map_err(|err| TrainingSubmissionsResultJs::err("sync_error", err.to_string()))
+            },
+        ) {
             Ok(page) => TrainingSubmissionsResultJs {
                 ok: true,
                 page: Some(SubmissionsPageJs::from(page)),
                 error: None,
                 code: None,
             },
-            Err(err) => TrainingSubmissionsResultJs::err("sync_error", err.to_string()),
+            Err(err_res) => err_res,
         }
     }
 
@@ -1886,7 +1905,7 @@ impl State {
                 .as_ref()
                 .is_some_and(|cur| cur.root() == ws.root())
             {
-                core.index = rebuilt;
+                core.index = Arc::new(rebuilt);
             }
         }
         self.invalidate_cache();
@@ -2605,7 +2624,7 @@ impl State {
                         .as_ref()
                         .is_some_and(|cur| cur.root() == ws.root())
                     {
-                        core.index = rebuilt;
+                        core.index = Arc::new(rebuilt);
                     }
                 }
                 self.invalidate_cache();

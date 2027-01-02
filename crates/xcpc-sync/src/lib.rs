@@ -13,18 +13,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use analytics::{
     ContestCalendarItem, ContestsQuery, HeatmapCell, PlatformAccountMetric, PlatformRatingSeries,
-    PracticeLogItem, PracticeSyncSnapshot, RatingPoint, RecentContestProblem,
+    PracticeLogItem, PracticeLogsPass, PracticeSyncSnapshot, RatingPoint, RecentContestProblem,
     RecentOfficialContest, SubmissionViewRow, SubmissionsPage, SubmissionsQuery, TagStat,
     TimeWindow, TrainingDashboard, TrainingDashboardQuery, TrainingKpi, WorkspaceBacklogItem,
-    compute_training_dashboard, compute_training_dashboard_with_resolver,
-    list_recent_official_contests, parse_rfc3339_to_unix_secs, practice_log_items,
-    practice_log_items_with_snapshot, query_contests, query_submissions,
+    WorkspaceProblemInfo, WorkspaceProblemMaps, build_practice_logs_single_pass,
+    compute_training_dashboard, compute_training_dashboard_with_index,
+    compute_training_dashboard_with_resolver, list_recent_official_contests,
+    parse_rfc3339_to_unix_secs, practice_log_items, practice_log_items_with_snapshot,
+    query_contests, query_submissions, query_submissions_with_index,
     query_submissions_with_resolver, set_practice_status,
 };
 pub use config::{CONFIG_FILENAME, SyncConfig};
 pub use db::{
-    CachedAccount, CachedContest, CachedProblemMeta, CachedRatingChange, CachedSubmission,
-    CachedSummary, DB_FILENAME, SeenAchievementRow, SyncDb, SyncStatusSnapshot,
+    AggregatedProblemSubmission, CachedAccount, CachedContest, CachedProblemMeta,
+    CachedRatingChange, CachedSubmission, CachedSummary, DB_FILENAME, SeenAchievementRow, SyncDb,
+    SyncStatusSnapshot,
 };
 pub use difficulty::{DifficultyBook, DifficultyResolver, NativeDifficultyDisplay};
 pub use error::{ConfigFileIssue, Result, SyncError};
@@ -37,10 +40,10 @@ pub use progression::{
     MatchedSnippetRef, NewlyUnlockedAchievement, NextLevelGap, PluginProgressionOverlay,
     PluginSkillTreePreset, ProgressionOptions, ProgressionPresetOption, ResolvedProgressionDefs,
     SkillDomainState, SkillNodeState, SkillTreeSummary, TrainingProgression, VerifiedSnippetRecord,
-    compute_progression, load_plugin_progression_packs, normalize_programming_language,
-    progression_workspace_key, read_progression_config, read_skill_states,
-    resolve_progression_definitions, set_domain_skill_status, set_skill_node_manual_status,
-    write_skill_states,
+    compute_progression, compute_progression_with_index, load_plugin_progression_packs,
+    normalize_programming_language, progression_workspace_key, read_progression_config,
+    read_skill_states, resolve_progression_definitions, set_domain_skill_status,
+    set_skill_node_manual_status, write_skill_states,
 };
 pub use scheduler::{
     PlatformSyncReport, ResolvedProblemUrl, SyncEngine, SyncOptions, SyncReport,

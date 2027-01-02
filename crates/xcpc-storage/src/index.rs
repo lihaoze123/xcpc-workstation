@@ -10,11 +10,12 @@ use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xcpc_domain::{
-    ContestMeta, ContestStats, DifficultyDistribution, FuzzyHit, FuzzyMatchKind, GroupFilter,
-    GroupSummary, Language, ProblemSummary, SearchQuery, check_id, normalize_group_name,
+    ContestMeta, ContestStats, DifficultyDistribution, EditorialSummary, FuzzyHit, FuzzyMatchKind,
+    GroupFilter, GroupSummary, Language, ProblemMeta, ProblemSummary, SearchQuery, check_id,
+    normalize_group_name,
 };
 
-use crate::{Error, Result, Workspace, read_confined_problem_body};
+use crate::{Error, FileStamp, Result, Workspace, read_confined_problem_body};
 
 /// Half-life for Frecency decay (7 days in seconds).
 const FRECENCY_HALF_LIFE_SECS: f64 = 7.0 * 24.0 * 3600.0;
@@ -32,6 +33,7 @@ pub struct IndexedFrozenItem {
 #[derive(Debug, Clone)]
 struct IndexedProblem {
     summary: ProblemSummary,
+    editorial_updated_at: Option<String>,
     statements: Vec<(Option<Language>, String)>,
     has_package: bool,
     normalized_id: String,
@@ -104,15 +106,18 @@ impl WorkspaceIndex {
             .unwrap_or(1);
         if workers > 1 && problem_ids.len() >= 32 {
             let chunk_size = problem_ids.len().div_ceil(workers);
-            let loaded: Vec<Vec<(String, IndexedProblem)>> = std::thread::scope(|s| {
+            #[allow(clippy::type_complexity)]
+            let loaded: Vec<
+                Vec<(String, IndexedProblem, Option<(FileStamp, ProblemMeta)>)>,
+            > = std::thread::scope(|s| {
                 let handles: Vec<_> = problem_ids
                     .chunks(chunk_size)
                     .map(|chunk| {
                         s.spawn(move || {
                             let mut out = Vec::with_capacity(chunk.len());
                             for id in chunk {
-                                if let Ok(entry) = load_indexed_problem(ws, id) {
-                                    out.push((id.clone(), entry));
+                                if let Ok((entry, cache_entry)) = load_indexed_problem(ws, id) {
+                                    out.push((id.clone(), entry, cache_entry));
                                 }
                             }
                             out
@@ -121,17 +126,27 @@ impl WorkspaceIndex {
                     .collect();
                 handles.into_iter().filter_map(|h| h.join().ok()).collect()
             });
+            let mut cache_entries = Vec::with_capacity(problem_ids.len());
             for batch in loaded {
-                for (id, entry) in batch {
+                for (id, entry, cache_entry) in batch {
+                    if let Some((stamp, meta)) = cache_entry {
+                        cache_entries.push((id.clone(), stamp, meta));
+                    }
                     index.problems.insert(id, entry);
                 }
             }
+            ws.cache_problem_meta_batch(cache_entries);
         } else {
+            let mut cache_entries = Vec::with_capacity(problem_ids.len());
             for id in problem_ids {
-                if let Ok(entry) = load_indexed_problem(ws, &id) {
+                if let Ok((entry, cache_entry)) = load_indexed_problem(ws, &id) {
+                    if let Some((stamp, meta)) = cache_entry {
+                        cache_entries.push((id.clone(), stamp, meta));
+                    }
                     index.problems.insert(id, entry);
                 }
             }
+            ws.cache_problem_meta_batch(cache_entries);
         }
         let contest_ids = ws.list_contests()?;
         if workers > 1 && contest_ids.len() >= 32 {
@@ -221,12 +236,18 @@ impl WorkspaceIndex {
         check_id(id)?;
         self.root.get_or_insert_with(|| ws.root().to_path_buf());
         match load_indexed_problem(ws, id) {
-            Ok(entry) => {
+            Ok((entry, cache_entry)) => {
                 self.problems.insert(id.to_owned(), entry);
+                if let Some((stamp, meta)) = cache_entry {
+                    ws.cache_problem_meta_batch([(id.to_owned(), stamp, meta)]);
+                } else {
+                    ws.evict_problem_meta(id);
+                }
                 Ok(())
             }
             Err(Error::NotFound(_)) => {
                 self.problems.remove(id);
+                ws.evict_problem_meta(id);
                 Ok(())
             }
             Err(e) => Err(e),
@@ -287,6 +308,40 @@ impl WorkspaceIndex {
     /// Looks up one indexed problem summary by ID.
     pub fn problem(&self, id: &str) -> Option<&ProblemSummary> {
         self.problems.get(id).map(|p| &p.summary)
+    }
+
+    /// Returns the RFC 3339 UTC mtime of `problems/<id>/editorial.md` if it is a non-empty file.
+    pub fn problem_editorial_updated_at(&self, id: &str) -> Option<&str> {
+        self.problems
+            .get(id)
+            .and_then(|p| p.editorial_updated_at.as_deref())
+    }
+
+    /// Builds editorial summaries directly from the in-memory index with zero filesystem I/O,
+    /// matching [`Workspace::list_editorial_summaries_fast`] sort order and fields.
+    pub fn editorial_summaries(&self) -> Vec<EditorialSummary> {
+        let mut out: Vec<EditorialSummary> = self
+            .problems
+            .values()
+            .filter_map(|p| {
+                let updated_at = p.editorial_updated_at.as_ref()?;
+                Some(EditorialSummary {
+                    problem_id: p.summary.id.clone(),
+                    title: p.summary.title.clone(),
+                    difficulty: p.summary.difficulty,
+                    tags: p.summary.tags.clone(),
+                    sources: p.summary.sources.clone(),
+                    excerpt: String::new(),
+                    updated_at: updated_at.clone(),
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.problem_id.cmp(&b.problem_id))
+        });
+        out
     }
 
     /// Resolves the statement file path for `id` in `language` from the in-memory index,
@@ -629,7 +684,11 @@ fn default_language_for_statements(statements: &[(Option<Language>, String)]) ->
         .unwrap_or_default()
 }
 
-fn load_indexed_problem(ws: &Workspace, id: &str) -> Result<IndexedProblem> {
+#[allow(clippy::type_complexity)]
+fn load_indexed_problem(
+    ws: &Workspace,
+    id: &str,
+) -> Result<(IndexedProblem, Option<(FileStamp, ProblemMeta)>)> {
     check_id(id)?;
     let dir = format!("problems/{id}");
     let scanned = ws.scan_problem_dir_meta(&dir, true)?;
@@ -673,25 +732,31 @@ fn load_indexed_problem(ws: &Workspace, id: &str) -> Result<IndexedProblem> {
 
     let summary = ProblemSummary {
         id: id.to_owned(),
-        title: scanned.meta.title,
+        title: scanned.meta.title.clone(),
         group,
         difficulty: scanned.meta.difficulty,
-        tags: scanned.meta.tags,
-        sources: scanned.meta.sources,
+        tags: scanned.meta.tags.clone(),
+        sources: scanned.meta.sources.clone(),
         has_editorial: scanned.has_editorial,
         has_solutions: scanned.has_solutions,
         statement_path,
     };
 
-    Ok(IndexedProblem {
-        normalized_id: normalize_text(&summary.id),
-        normalized_title: normalize_text(&summary.title),
-        normalized_meta: normalize_text(&meta_corpus),
-        normalized_body: OnceLock::new(),
-        statements: scanned.statements,
-        has_package: scanned.has_package,
-        summary,
-    })
+    let cache_entry = scanned.meta_stamp.map(|stamp| (stamp, scanned.meta));
+
+    Ok((
+        IndexedProblem {
+            normalized_id: normalize_text(&summary.id),
+            normalized_title: normalize_text(&summary.title),
+            normalized_meta: normalize_text(&meta_corpus),
+            normalized_body: OnceLock::new(),
+            editorial_updated_at: scanned.editorial_updated_at,
+            statements: scanned.statements,
+            has_package: scanned.has_package,
+            summary,
+        },
+        cache_entry,
+    ))
 }
 
 fn load_indexed_contest(ws: &Workspace, id: &str) -> Result<IndexedContest> {

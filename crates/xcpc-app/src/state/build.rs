@@ -865,7 +865,7 @@ impl State {
             Ok(res) => {
                 {
                     let mut core = self.session.core.lock().unwrap();
-                    let _ = core.index.refresh_problem(&ws, slug);
+                    let _ = core.index_mut().refresh_problem(&ws, slug);
                 }
                 self.invalidate_cache();
                 AdoptSolutionResultJs {
@@ -1219,7 +1219,7 @@ fn run_batch_build_worker(
                 .as_ref()
                 .is_some_and(|cur| cur.root() == ws.root())
         {
-            core.index = idx;
+            core.index = Arc::new(idx);
         }
         state.invalidate_cache();
     } else {

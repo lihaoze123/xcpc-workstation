@@ -11,10 +11,11 @@
 //!
 //! Errors carry a stable [`Error::code`] for `--json` and MCP.
 
+use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -957,8 +958,10 @@ pub fn resolve_confined_path(canonical_root: &Path, rel: &str) -> Result<PathBuf
 
 pub(crate) struct ScannedProblemDir {
     pub(crate) meta: ProblemMeta,
+    pub(crate) meta_stamp: Option<FileStamp>,
     pub(crate) statements: Vec<(Option<Language>, String)>,
     pub(crate) has_editorial: bool,
+    pub(crate) editorial_updated_at: Option<String>,
     pub(crate) has_solutions: bool,
     pub(crate) has_package: bool,
 }
@@ -1079,11 +1082,12 @@ pub(crate) fn read_confined_problem_body(
     body
 }
 
-type FileStamp = (Option<SystemTime>, u64);
-type TrainingLogsCache = Arc<Mutex<Option<(FileStamp, Arc<[TrainingLogEntry]>)>>>;
+pub(crate) type FileStamp = (Option<SystemTime>, u64);
+type TrainingLogsCache = Arc<Mutex<Option<(FileStamp, Arc<Vec<TrainingLogEntry>>)>>>;
+type TrainingLogRollupCache = Arc<Mutex<Option<(FileStamp, Arc<dyn Any + Send + Sync>)>>>;
 type ProblemMetaCache = Arc<Mutex<HashMap<String, (FileStamp, ProblemMeta)>>>;
 
-fn file_stamp(path: &Path) -> Option<FileStamp> {
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
     let meta = fs::metadata(path).ok()?;
     Some((meta.modified().ok(), meta.len()))
 }
@@ -1096,6 +1100,7 @@ pub struct Workspace {
     self_writes: Option<SelfWriteTracker>,
     notes_cache: Arc<Mutex<notes::NotesCache>>,
     training_logs_cache: TrainingLogsCache,
+    training_log_rollup_cache: TrainingLogRollupCache,
     problem_meta_cache: ProblemMetaCache,
 }
 
@@ -1113,6 +1118,7 @@ impl Workspace {
             self_writes: None,
             notes_cache: Arc::new(Mutex::new(notes::NotesCache::default())),
             training_logs_cache: Arc::new(Mutex::new(None)),
+            training_log_rollup_cache: Arc::new(Mutex::new(None)),
             problem_meta_cache: Arc::new(Mutex::new(HashMap::new())),
         })
     }
@@ -1171,15 +1177,46 @@ impl Workspace {
         if let Ok(mut guard) = self.training_logs_cache.lock() {
             *guard = None;
         }
+        if let Ok(mut guard) = self.training_log_rollup_cache.lock() {
+            *guard = None;
+        }
         if let Ok(mut guard) = self.problem_meta_cache.lock() {
             guard.clear();
             guard.shrink_to_fit();
         }
     }
 
-    /// Reads all manual status events from `training/logs.jsonl` as a shared slice
+    /// Returns a cached `FileStamp`-keyed derived rollup of `training/logs.jsonl`,
+    /// computing and caching it on miss.
+    pub fn cached_training_log_rollup<T, F>(&self, build: F) -> Result<Arc<T>>
+    where
+        T: Send + Sync + 'static,
+        F: FnOnce(&[TrainingLogEntry]) -> T,
+    {
+        let abs = self.resolve(TRAINING_LOGS_REL_PATH)?;
+        let stamp = file_stamp(&abs);
+        if let Some(st) = stamp
+            && let Ok(guard) = self.training_log_rollup_cache.lock()
+            && let Some((cached_stamp, cached_val)) = guard.as_ref()
+            && *cached_stamp == st
+            && let Ok(typed) = Arc::clone(cached_val).downcast::<T>()
+        {
+            return Ok(typed);
+        }
+        let logs = self.read_training_logs_arc()?;
+        let computed = Arc::new(build(&logs));
+        if let Some(st) = file_stamp(&abs)
+            && let Ok(mut guard) = self.training_log_rollup_cache.lock()
+        {
+            let erased: Arc<dyn Any + Send + Sync> = computed.clone();
+            *guard = Some((st, erased));
+        }
+        Ok(computed)
+    }
+
+    /// Reads all manual status events from `training/logs.jsonl` as a shared vector
     /// without deep-cloning on cache hits.
-    pub fn read_training_logs_arc(&self) -> Result<Arc<[TrainingLogEntry]>> {
+    pub fn read_training_logs_arc(&self) -> Result<Arc<Vec<TrainingLogEntry>>> {
         let abs = self.resolve(TRAINING_LOGS_REL_PATH)?;
         let stamp = file_stamp(&abs);
         if let Some(st) = stamp
@@ -1195,7 +1232,10 @@ impl Workspace {
                 if let Ok(mut guard) = self.training_logs_cache.lock() {
                     *guard = None;
                 }
-                return Ok(Arc::from([]));
+                if let Ok(mut guard) = self.training_log_rollup_cache.lock() {
+                    *guard = None;
+                }
+                return Ok(Arc::new(Vec::new()));
             }
             Err(e) => return Err(e),
         };
@@ -1212,7 +1252,7 @@ impl Workspace {
                 })?;
             entries.push(entry);
         }
-        let arc: Arc<[TrainingLogEntry]> = entries.into();
+        let arc = Arc::new(entries);
         if let Some(st) = file_stamp(&abs)
             && let Ok(mut guard) = self.training_logs_cache.lock()
         {
@@ -1268,11 +1308,12 @@ impl Workspace {
         out
     }
 
-    /// Atomically appends one status event line to `training/logs.jsonl`.
+    /// Appends one status event line to `training/logs.jsonl` in O(1) under an exclusive
+    /// advisory lock, updating the in-memory `training_logs_cache` write-through when warm.
     ///
     /// Enforces read-only mode and workspace path boundaries, validates `problem_id`
     /// (when present) and ensures at least one of `problem_id`, `source`, or `title`
-    /// is non-empty, creates `training/` if needed, and writes via read-modify-[`write_atomic`].
+    /// is non-empty, creates `training/` if needed, and syncs data before updating caches.
     pub fn append_training_log(&self, entry: &TrainingLogEntry) -> Result<()> {
         self.check_writable(TRAINING_LOGS_REL_PATH)?;
         if let Some(ref id) = entry.problem_id {
@@ -1287,17 +1328,86 @@ impl Workspace {
             message: msg,
         })?;
         let _lock = self.lock_scope("training-logs")?;
-        let mut updated = match self.read_text(TRAINING_LOGS_REL_PATH) {
-            Ok(existing) => existing,
-            Err(Error::NotFound(_)) => String::new(),
-            Err(e) => return Err(e),
-        };
-        if !updated.is_empty() && !updated.ends_with('\n') {
-            updated.push('\n');
+        let abs = self.resolve(TRAINING_LOGS_REL_PATH)?;
+        if let Some(parent) = abs.parent() {
+            fs::create_dir_all(parent).map_err(|e| io(TRAINING_LOGS_REL_PATH, e))?;
         }
-        updated.push_str(&line);
-        updated.push('\n');
-        self.write(TRAINING_LOGS_REL_PATH, updated.as_bytes())
+        // Re-verify confinement after creating `training/`.
+        let abs = self.resolve(TRAINING_LOGS_REL_PATH)?;
+        let pre_stamp = file_stamp(&abs);
+
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&abs)
+            .map_err(|e| io(TRAINING_LOGS_REL_PATH, e))?;
+
+        let existing_len = file
+            .metadata()
+            .map_err(|e| io(TRAINING_LOGS_REL_PATH, e))?
+            .len();
+        let needs_leading_newline = if existing_len > 0 {
+            file.seek(SeekFrom::End(-1))
+                .map_err(|e| io(TRAINING_LOGS_REL_PATH, e))?;
+            let mut last = [0u8; 1];
+            file.read_exact(&mut last)
+                .map_err(|e| io(TRAINING_LOGS_REL_PATH, e))?;
+            last[0] != b'\n'
+        } else {
+            false
+        };
+
+        let mut payload = Vec::with_capacity(line.len() + 2);
+        if needs_leading_newline {
+            payload.push(b'\n');
+        }
+        payload.extend_from_slice(line.as_bytes());
+        payload.push(b'\n');
+
+        file.seek(SeekFrom::End(0))
+            .map_err(|e| io(TRAINING_LOGS_REL_PATH, e))?;
+        if let Err(e) = file.write_all(&payload).and_then(|()| file.sync_data()) {
+            if let Ok(mut guard) = self.training_logs_cache.lock() {
+                *guard = None;
+            }
+            if let Ok(mut guard) = self.training_log_rollup_cache.lock() {
+                *guard = None;
+            }
+            return Err(io(TRAINING_LOGS_REL_PATH, e));
+        }
+
+        let post_stamp = file
+            .metadata()
+            .ok()
+            .map(|m| (m.modified().ok(), m.len()))
+            .or_else(|| file_stamp(&abs));
+
+        if let (Some(tracker), Some(stamp)) = (&self.self_writes, post_stamp) {
+            tracker.record_stamp(TRAINING_LOGS_REL_PATH, stamp);
+        }
+
+        if let Ok(mut guard) = self.training_logs_cache.lock() {
+            match (post_stamp, pre_stamp, guard.as_mut()) {
+                (Some(post), Some(pre), Some((cached_stamp, cached_entries)))
+                    if *cached_stamp == pre =>
+                {
+                    Arc::make_mut(cached_entries).push(entry.clone());
+                    *cached_stamp = post;
+                }
+                (Some(post), None, None) => {
+                    *guard = Some((post, Arc::new(vec![entry.clone()])));
+                }
+                _ => {
+                    *guard = None;
+                }
+            }
+        }
+        if let Ok(mut guard) = self.training_log_rollup_cache.lock() {
+            *guard = None;
+        }
+        Ok(())
     }
 
     /// Reads `training/bindings.json` (empty when absent).
@@ -2274,6 +2384,7 @@ impl Workspace {
             self_writes: Some(tracker),
             notes_cache: Arc::clone(&self.notes_cache),
             training_logs_cache: Arc::clone(&self.training_logs_cache),
+            training_log_rollup_cache: Arc::clone(&self.training_log_rollup_cache),
             problem_meta_cache: Arc::clone(&self.problem_meta_cache),
         }
     }
@@ -2282,6 +2393,15 @@ impl Workspace {
     /// Writes through `tracked_ws` are automatically filtered out as self-writes.
     pub fn watch(&self) -> Result<(Self, WorkspaceWatcher, mpsc::Receiver<WatchEvent>)> {
         let (watcher, rx) = WorkspaceWatcher::start(&self.root)?;
+        let tracked = self.with_write_tracker(watcher.tracker());
+        Ok((tracked, watcher, rx))
+    }
+
+    /// Starts watching this workspace with OS watch registration deferred to the background
+    /// `xcpc-watcher` thread so workspace open returns immediately with an active
+    /// [`SelfWriteTracker`] and [`WatchEvent`] channel.
+    pub fn watch_deferred(&self) -> Result<(Self, WorkspaceWatcher, mpsc::Receiver<WatchEvent>)> {
+        let (watcher, rx) = WorkspaceWatcher::start_deferred(&self.root)?;
         let tracked = self.with_write_tracker(watcher.tracker());
         Ok((tracked, watcher, rx))
     }
@@ -2460,6 +2580,26 @@ impl Workspace {
         Ok(meta)
     }
 
+    /// Bulk-inserts parsed `ProblemMeta` entries into `problem_meta_cache` under a single
+    /// mutex acquisition (used after `WorkspaceIndex::scan` and `refresh_problem`).
+    pub(crate) fn cache_problem_meta_batch(
+        &self,
+        entries: impl IntoIterator<Item = (String, FileStamp, ProblemMeta)>,
+    ) {
+        if let Ok(mut guard) = self.problem_meta_cache.lock() {
+            for (id, stamp, meta) in entries {
+                guard.insert(id, (stamp, meta));
+            }
+        }
+    }
+
+    /// Evicts one problem's cached metadata entry (e.g. when deleted during `refresh_problem`).
+    pub(crate) fn evict_problem_meta(&self, id: &str) {
+        if let Ok(mut guard) = self.problem_meta_cache.lock() {
+            guard.remove(id);
+        }
+    }
+
     /// Single-pass confined metadata scan for a problem or frozen snapshot directory.
     ///
     /// Resolves `dir_rel` once with [`resolve_confined_path`], inspects directory entries
@@ -2485,6 +2625,7 @@ impl Workspace {
         let mut has_stmt_zh = false;
         let mut has_stmt_en = false;
         let mut has_editorial = false;
+        let mut editorial_abs: Option<PathBuf> = None;
         let mut has_interactor = false;
         let mut solutions_dir_abs: Option<PathBuf> = None;
 
@@ -2523,10 +2664,10 @@ impl Workspace {
                 }
                 "editorial.md" => {
                     let child_rel = format!("{dir_rel}/editorial.md");
-                    has_editorial = resolve_confined_dir_entry(
+                    editorial_abs = resolve_confined_dir_entry(
                         &self.root, &dir_abs, &entry, &child_rel, false,
-                    )?
-                    .is_some();
+                    )?;
+                    has_editorial = editorial_abs.is_some();
                 }
                 "interactor.cpp" if include_solutions_and_package => {
                     let child_rel = format!("{dir_rel}/interactor.cpp");
@@ -2553,6 +2694,22 @@ impl Workspace {
             _ => io(&meta_rel, e),
         })?;
         let meta: ProblemMeta = parse_toml(&meta_rel, &raw)?;
+        let meta_stamp = file_stamp(&meta_abs);
+        let editorial_updated_at = if include_solutions_and_package {
+            editorial_abs.as_deref().and_then(|ed_abs| {
+                let md = fs::metadata(ed_abs).ok()?;
+                if !md.is_file() || md.len() == 0 {
+                    return None;
+                }
+                Some(
+                    md.modified()
+                        .map(system_time_to_rfc3339_utc)
+                        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_owned()),
+                )
+            })
+        } else {
+            None
+        };
 
         let mut statements = Vec::with_capacity(
             usize::from(has_stmt_default) + usize::from(has_stmt_zh) + usize::from(has_stmt_en),
@@ -2618,8 +2775,10 @@ impl Workspace {
 
         Ok(ScannedProblemDir {
             meta,
+            meta_stamp,
             statements,
             has_editorial,
+            editorial_updated_at,
             has_solutions,
             has_package,
         })

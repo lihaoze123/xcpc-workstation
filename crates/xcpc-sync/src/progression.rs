@@ -12,15 +12,16 @@ use serde::{Deserialize, Serialize};
 use xcpc_domain::{
     AchievementDef, AchievementKind, AchievementMetric, AchievementRule, BUILTIN_DEFAULT_PRESET_ID,
     DEFAULT_FAMILIAR_PROFICIENCY, DEFAULT_PROFICIENT_PROFICIENCY, Difficulty, LocalizedText,
-    MasteryLevel, NodeMasteryThresholds, PROGRESSION_CONFIG_REL_PATH, ProblemMeta,
-    ProficiencySource, ProgressionConfig, SKILL_STATES_REL_PATH, SheetSourceKind, SkillDomainDef,
-    SkillManualStatus, SkillNodeDef, SkillStatesFile, SkillTreeDef, SnippetVerifyReport,
-    SnippetVerifyStatus, TrainingLogEntry, TrainingLogStatus, builtin_default_achievements,
-    builtin_default_skill_tree, normalize_progression_tag, validate_achievements,
-    validate_progression_config, validate_skill_tree,
+    MasteryLevel, NodeMasteryThresholds, PROGRESSION_CONFIG_REL_PATH, ProficiencySource,
+    ProgressionConfig, SKILL_STATES_REL_PATH, SheetSourceKind, SkillDomainDef, SkillManualStatus,
+    SkillNodeDef, SkillStatesFile, SkillTreeDef, SnippetVerifyReport, SnippetVerifyStatus,
+    TrainingLogEntry, TrainingLogStatus, builtin_default_achievements, builtin_default_skill_tree,
+    normalize_progression_tag, validate_achievements, validate_progression_config,
+    validate_skill_tree,
 };
-use xcpc_storage::Workspace;
+use xcpc_storage::{Workspace, WorkspaceIndex};
 
+use crate::analytics::{WorkspaceProblemInfo, WorkspaceProblemMaps};
 use crate::db::{CachedContest, CachedProblemMeta, CachedRatingChange, CachedSubmission, SyncDb};
 use crate::difficulty::{DifficultyBook, DifficultyResolver};
 use crate::error::{ConfigFileIssue, Result, SyncError};
@@ -659,6 +660,17 @@ pub fn compute_progression(
     workspace: Option<&Workspace>,
     opts: &ProgressionOptions,
 ) -> Result<TrainingProgression> {
+    compute_progression_with_index(db, workspace, None, opts)
+}
+
+/// Computes full-history progression, reusing an in-memory [`WorkspaceIndex`] when provided
+/// to avoid per-problem `problem.toml` and `editorial.md` filesystem stats.
+pub fn compute_progression_with_index(
+    db: &SyncDb,
+    workspace: Option<&Workspace>,
+    index: Option<&WorkspaceIndex>,
+    opts: &ProgressionOptions,
+) -> Result<TrainingProgression> {
     let now_unix = opts.now_unix.unwrap_or_else(crate::current_unix_secs);
     let tz_offset = i64::from(opts.tz_offset_secs.unwrap_or(0));
 
@@ -690,20 +702,23 @@ pub fn compute_progression(
 
     let (problems_by_id, source_map, manual_logs, editorials, verified_snippets) =
         if let Some(ws) = workspace {
-            let (p_map, s_map) = load_workspace_problem_maps(ws)?;
+            let maps = WorkspaceProblemMaps::load(ws, index)?;
             let logs = ws.read_training_logs_arc()?;
-            let eds = ws.list_editorial_summaries_fast(&p_map);
+            let eds = match index {
+                Some(idx) => idx.editorial_summaries(),
+                None => list_editorial_summaries_from_maps(ws, &maps.problems_by_id),
+            };
             let snips = match &opts.verified_snippets_override {
                 Some(override_snips) => override_snips.clone(),
                 None => scan_verified_snippets(ws),
             };
-            (p_map, s_map, logs, eds, snips)
+            (maps.problems_by_id, maps.source_map, logs, eds, snips)
         } else {
             let snips = opts.verified_snippets_override.clone().unwrap_or_default();
             (
                 HashMap::new(),
                 HashMap::new(),
-                std::sync::Arc::from([]),
+                std::sync::Arc::new(Vec::new()),
                 Vec::new(),
                 snips,
             )
@@ -759,8 +774,11 @@ pub fn compute_progression(
         .is_none()
         .then(DifficultyResolver::from_builtin);
     let book = match workspace {
-        Some(ws) => DifficultyBook::new(ws.read_training_difficulties()?)
-            .with_library(problems_by_id.iter().map(|(id, m)| (id.as_str(), m))),
+        Some(ws) => DifficultyBook::new(ws.read_training_difficulties()?).with_library_entries(
+            problems_by_id
+                .iter()
+                .map(|(id, m)| (id.as_str(), m.difficulty, m.sources.as_slice())),
+        ),
         None => DifficultyBook::default(),
     };
     let difficulty_resolver = opts
@@ -995,7 +1013,7 @@ fn build_contest_window_map(
 fn build_full_history(
     submissions: &[CachedSubmission],
     manual_logs: &[TrainingLogEntry],
-    problems_by_id: &HashMap<String, ProblemMeta>,
+    problems_by_id: &HashMap<String, WorkspaceProblemInfo>,
     source_map: &HashMap<(String, String), String>,
     editorial_problem_ids: &HashSet<String>,
     contest_windows: &HashMap<(String, String), (i64, i64)>,
@@ -1240,7 +1258,7 @@ fn build_full_history(
 #[allow(clippy::too_many_arguments)]
 fn merge_manual_logs_into_history(
     logs: &[TrainingLogEntry],
-    problems_by_id: &HashMap<String, ProblemMeta>,
+    problems_by_id: &HashMap<String, WorkspaceProblemInfo>,
     source_map: &HashMap<(String, String), String>,
     oj_known_keys: &HashSet<(String, String)>,
     oj_url_to_key: &HashMap<String, (String, String)>,
@@ -1461,7 +1479,7 @@ fn evaluate_problem_sheets(
     loaded: &[LoadedProblemSheet],
     tree: &SkillTreeDef,
     solved_problems: &[SolvedProblem],
-    problems_by_id: &HashMap<String, ProblemMeta>,
+    problems_by_id: &HashMap<String, WorkspaceProblemInfo>,
     source_map: &HashMap<(String, String), String>,
     editorial_problem_ids: &HashSet<String>,
     problem_meta: &HashMap<(String, String), CachedProblemMeta>,
@@ -3653,29 +3671,42 @@ fn is_ac_verdict(verdict: &str) -> bool {
     )
 }
 
-type WorkspaceProblemMaps = (
-    HashMap<String, ProblemMeta>,
-    HashMap<(String, String), String>,
-);
-
-fn load_workspace_problem_maps(workspace: &Workspace) -> Result<WorkspaceProblemMaps> {
-    let ids = workspace.list_problems()?;
-    let mut problems_by_id = HashMap::with_capacity(ids.len());
-    let mut source_map = HashMap::new();
-    for id in ids {
-        let Ok(meta) = workspace.load_problem_meta(&id) else {
+fn list_editorial_summaries_from_maps(
+    workspace: &Workspace,
+    problems_by_id: &HashMap<String, WorkspaceProblemInfo>,
+) -> Vec<xcpc_storage::EditorialSummary> {
+    let problems_dir = workspace.root().join("problems");
+    let mut out = Vec::new();
+    for (id, meta) in problems_by_id {
+        let ed_path = problems_dir.join(id).join("editorial.md");
+        let Ok(md) = fs::metadata(&ed_path) else {
             continue;
         };
-        for src in &meta.sources {
-            let p = src.platform.trim().to_ascii_lowercase();
-            let k = src.id.trim().to_ascii_lowercase();
-            if !p.is_empty() && !k.is_empty() {
-                source_map.entry((p, k)).or_insert_with(|| id.clone());
-            }
+        if !md.is_file() || md.len() == 0 {
+            continue;
         }
-        problems_by_id.insert(id, meta);
+        let updated_at = md
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| crate::unix_secs_to_rfc3339_utc(d.as_secs() as i64))
+            .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_owned());
+        out.push(xcpc_storage::EditorialSummary {
+            problem_id: id.clone(),
+            title: meta.title.clone(),
+            difficulty: meta.difficulty,
+            tags: meta.tags.clone(),
+            sources: meta.sources.clone(),
+            excerpt: String::new(),
+            updated_at,
+        });
     }
-    Ok((problems_by_id, source_map))
+    out.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.problem_id.cmp(&b.problem_id))
+    });
+    out
 }
 
 fn scan_verified_snippets(workspace: &Workspace) -> Vec<VerifiedSnippetRecord> {

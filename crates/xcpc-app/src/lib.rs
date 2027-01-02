@@ -1593,6 +1593,7 @@ impl AppController {
 
     /// Re-scans `<dataDir>/plugins/` and returns the refreshed plugins overview.
     pub fn reload_plugins(&self) -> PluginsOverviewJs {
+        self.state.invalidate_difficulty_resolver();
         self.state.get_plugins_overview()
     }
 

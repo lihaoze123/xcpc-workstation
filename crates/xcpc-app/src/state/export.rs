@@ -224,7 +224,7 @@ impl State {
                 .as_ref()
                 .is_some_and(|w| w.root() == ws.root())
             {
-                core.index = new_index;
+                core.index = std::sync::Arc::new(new_index);
             }
         }
         self.invalidate_cache();

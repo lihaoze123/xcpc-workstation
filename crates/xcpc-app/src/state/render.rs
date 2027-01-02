@@ -61,6 +61,7 @@ impl State {
     /// Synchronizes enabled template plugin mounts (`/plugins/<plugin_id>/...`) into both
     /// `compiler.engine` and `math_engine`, invalidating template & preview caches.
     pub fn sync_engine_plugin_mounts(&self) {
+        self.invalidate_difficulty_resolver();
         let mounts = self.list_plugin_template_mounts();
         if let Ok(mut compiler) = self.render.compiler.lock() {
             compiler.engine.set_plugin_mounts(mounts.clone());
