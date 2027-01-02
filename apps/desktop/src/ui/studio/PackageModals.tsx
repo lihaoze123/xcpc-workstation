@@ -15,7 +15,6 @@ import { MONO } from "../theme";
 import {
   EXPECT_PRESETS,
   formatScoreExpect,
-  logicalSolutionName,
   parseScoreExpectInput,
   type ScoreExpectData,
   type SubtaskScoringKind,
@@ -157,7 +156,7 @@ export function AddGeneratorBatchModal(props: {
   onClose: () => void;
   onAdded: () => void;
 }) {
-  const genStems = () => props.generators.map(logicalSolutionName).filter(Boolean);
+  const genStems = () => props.generators.filter(Boolean);
   const selectedGen = signal("");
   const args = signal("-n 100 {i}");
   const repeat = signal("5");

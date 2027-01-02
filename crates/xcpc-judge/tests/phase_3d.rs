@@ -1136,6 +1136,7 @@ fn audit_config_overrides_thresholds_and_policy_in_workspace_and_contest() {
                 repro_cmd: None,
                 score_ratio: Some(1.0),
                 transcript: None,
+                is_anomalous: false,
             },
             MatrixCell {
                 test_index: 2,
@@ -1153,6 +1154,7 @@ fn audit_config_overrides_thresholds_and_policy_in_workspace_and_contest() {
                 repro_cmd: None,
                 score_ratio: Some(1.0),
                 transcript: None,
+                is_anomalous: false,
             },
             MatrixCell {
                 test_index: 3,
@@ -1170,6 +1172,7 @@ fn audit_config_overrides_thresholds_and_policy_in_workspace_and_contest() {
                 repro_cmd: None,
                 score_ratio: Some(1.0),
                 transcript: None,
+                is_anomalous: false,
             },
         ],
         gates: Vec::new(),

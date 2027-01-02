@@ -23,7 +23,8 @@ export function matrixCellsEqual(a: MatrixCellData | undefined, b: MatrixCellDat
     a.stderr === b.stderr &&
     a.output_preview === b.output_preview &&
     a.repro_cmd === b.repro_cmd &&
-    a.transcript === b.transcript
+    a.transcript === b.transcript &&
+    a.is_anomalous === b.is_anomalous
   );
 }
 

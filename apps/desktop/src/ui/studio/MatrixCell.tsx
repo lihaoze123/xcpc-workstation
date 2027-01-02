@@ -9,7 +9,6 @@ import {
   cellTimeMs,
   cellVisualStyle,
   formatScoreRatioPercent,
-  isMatrixCellAnomaly,
   type MatrixCellData,
   type SolutionHeaderSpec,
 } from "./buildLogic";
@@ -19,20 +18,14 @@ import { CONTROL, FONT_SIZE, FONT_WEIGHT, RADIUS, SPACE } from "../tokens";
 export function MatrixCellView(props: {
   store: MatrixCellStore;
   testIndex: () => number;
-  subtask: () => string | null | undefined;
   spec: () => SolutionHeaderSpec;
-  matched: () => boolean | undefined;
   isPicked: () => boolean;
   onPick: (cell: MatrixCellData) => void;
 }) {
   const cell = () => props.store.cell(props.testIndex(), props.spec().name)();
   const isFresh = () => props.store.fresh(props.testIndex(), props.spec().name)();
 
-  const isAnom = () => {
-    const c = cell();
-    if (!c) return false;
-    return isMatrixCellAnomaly(c.verdict, props.spec(), props.subtask(), props.matched());
-  };
+  const isAnom = () => Boolean(cell()?.is_anomalous);
 
   return (
     <View

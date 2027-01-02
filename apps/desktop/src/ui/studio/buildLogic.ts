@@ -82,7 +82,10 @@ export interface MatrixCellData {
   stale?: boolean;
   repro_cmd?: string | null;
   score_ratio?: number | null;
+  /** Bounded interactive transcript (`→` / `←`) for interactive problems. */
   transcript?: InteractionTranscriptData | null;
+  /** Precomputed expectation anomaly flag from Rust Core (`xcpc-judge`). */
+  is_anomalous?: boolean;
 }
 
 export interface SolutionSummaryData {
@@ -111,6 +114,8 @@ export interface TestSummaryData {
   gen_cmd?: string | null;
   validator_ok?: boolean | null;
   validator_message?: string | null;
+  /** Precomputed row anomaly flag from Rust Core (`xcpc-judge`). */
+  is_anomalous?: boolean;
 }
 
 export interface CompileDiagnosticData {
@@ -190,16 +195,35 @@ export interface PackageFilesData {
   self_test_files?: string[];
 }
 
+export type SolutionRoleKind = "main" | "alt" | "wrong";
+
 export interface PackageSolutionSpecData {
   name: string;
   source_rel?: string;
   is_main?: boolean;
-  main?: boolean;
   expected?: string[];
-  expect?: string | string[];
+  role?: SolutionRoleKind;
   tags?: string[] | null;
   score?: ScoreExpectData | null;
   subtasks?: Record<string, string | string[]>;
+}
+
+export interface PackageGeneratorInfoData {
+  name: string;
+  file_name: string;
+  source_rel: string;
+}
+
+/** Raw `[[test]]` rule entry from `problem.toml` (matches `xcpc_domain::TestSpec`). */
+export interface TestSpecData {
+  file?: string | null;
+  gen?: string | null;
+  args?: string | null;
+  repeat?: number | null;
+  tag?: string | null;
+  name?: string | null;
+  sample?: boolean | null;
+  subtask?: string | null;
 }
 
 export interface ExpandedTestData {
@@ -230,6 +254,7 @@ export interface PackageInspectionData {
   package_hash: string;
   freshness: { status: string; summary?: string };
   checker: string;
+  builtin_checkers?: string[];
   interactive?: boolean;
   grader?: string | null;
   sample_grader?: string | null;
@@ -238,8 +263,10 @@ export interface PackageInspectionData {
   subtasks?: SubtaskSummaryData[];
   total_score?: number | null;
   files: PackageFilesData;
+  generators?: PackageGeneratorInfoData[];
   attachments?: PackageAttachmentData[];
   solutions?: PackageSolutionSpecData[];
+  test_rules?: TestSpecData[];
   expanded_tests: ExpandedTestData[];
   dirty_inputs?: DirtyInputIssueData[];
   last_report?: BuildReportData | null;
@@ -350,27 +377,6 @@ export function formatAcVsTleMargin(margin: SafetyMarginData | undefined): strin
   const acStr = ac < 100 ? `${Math.round(ac)} ms` : formatSecondsFromMs(ac);
   const tleStr = tle < 100 ? `${Math.round(tle)} ms` : formatSecondsFromMs(tle);
   return `${acStr} vs ${tleStr} (${ratio})`;
-}
-
-/**
- * Returns `true` when a single matrix cell's verdict violates the solution's configured `expect`
- * (e.g. `std` / `AC`-expected solution getting non-`AC`, a wrong solution getting an unexpected
- * failure verdict like `RE` when expecting `WA`, or a wrong solution unexpectedly passing all tests).
- */
-export function isCellVerdictAnomaly(
-  verdict: string,
-  expected: readonly string[],
-  isMain: boolean,
-  solutionMatched?: boolean,
-): boolean {
-  const v = verdict.toUpperCase();
-  if (!v) return false;
-  if (isMain) return v !== "AC";
-  const exp = expected.map((e) => e.toUpperCase());
-  if (exp.length === 0) return v !== "AC";
-  if (exp.length === 1 && exp[0] === "AC") return v !== "AC";
-  if (v === "AC") return solutionMatched === false;
-  return !exp.includes(v);
 }
 
 /** Returns `true` when a build error string indicates no C++ compiler was found. */
@@ -486,32 +492,19 @@ export function hasInvalidCxxOverride(status: Pick<ToolchainStatusJs, "overrideP
   return Boolean(status.overridePath && !status.active);
 }
 
-/** Strips `.cpp` / `.17.cpp` / `.20.cpp` / `.23.cpp` suffix from a solution filename. */
-export function logicalSolutionName(filename: string): string {
-  return filename
-    .replace(/\.(17|20|23)\.(cpp|cc|cxx)$/i, "")
-    .replace(/\.(cpp|cc|cxx)$/i, "");
-}
-
 export interface SolutionHeaderSpec {
   name: string;
   source_rel?: string;
   is_main: boolean;
   expected: string[];
+  role: SolutionRoleKind;
   tags?: string[] | null;
   score?: ScoreExpectData | null;
   subtasks?: Record<string, string | string[]>;
 }
 
-function normalizeExpected(spec: PackageSolutionSpecData): string[] {
-  if (Array.isArray(spec.expected) && spec.expected.length > 0) return spec.expected;
-  if (Array.isArray(spec.expect) && spec.expect.length > 0) return spec.expect;
-  if (typeof spec.expect === "string" && spec.expect.trim().length > 0) return [spec.expect.trim()];
-  return ["AC"];
-}
-
 /**
- * Resolves solution column headers with accurate `is_main`, `expected`, `source_rel`, and `tags`.
+ * Resolves solution column headers directly from canonical Rust Core `PackageSolutionInfo` DTOs.
  *
  * P0-2 / Fix A-2: Structure ALWAYS comes from live disk `inspection` so adding/removing
  * solutions or editing `expect` updates immediately without waiting for a rebuild.
@@ -520,58 +513,28 @@ export function resolveSolutionHeaderSpecs(
   inspection: PackageInspectionData | undefined,
   report: BuildReportData | undefined,
 ): SolutionHeaderSpec[] {
-  const sourceByName = new Map<string, string>();
-  for (const s of inspection?.solutions ?? []) {
-    if (s.source_rel) sourceByName.set(s.name, s.source_rel);
-  }
-  for (const file of inspection?.files?.solutions ?? []) {
-    const stem = logicalSolutionName(file);
-    if (stem && !sourceByName.has(stem)) sourceByName.set(stem, `solutions/${file}`);
-  }
-
   if (inspection?.solutions && inspection.solutions.length > 0) {
     return inspection.solutions.map((s) => ({
       name: s.name,
-      source_rel: s.source_rel ?? sourceByName.get(s.name),
-      is_main: Boolean(s.is_main ?? s.main),
-      expected: normalizeExpected(s),
+      source_rel: s.source_rel,
+      is_main: Boolean(s.is_main),
+      expected: s.expected ?? ["AC"],
+      role: s.role ?? (s.is_main ? "main" : "alt"),
       tags: s.tags ?? null,
       ...(s.score != null ? { score: s.score } : {}),
       ...(s.subtasks ? { subtasks: s.subtasks } : {}),
     }));
   }
-  if (inspection?.files?.solutions && inspection.files.solutions.length > 0) {
-    const names: string[] = [];
-    for (const file of inspection.files.solutions) {
-      const stem = logicalSolutionName(file);
-      if (stem && !names.includes(stem)) names.push(stem);
-    }
-    return names.map((name) => ({
-      name,
-      source_rel: sourceByName.get(name),
-      is_main: name === "std",
-      expected: ["AC"],
-      tags: null,
-    }));
-  }
   if (report?.solutions && report.solutions.length > 0) {
     return report.solutions.map((s) => ({
       name: s.name,
-      source_rel: sourceByName.get(s.name),
       is_main: s.is_main,
-      expected: s.expected.length > 0 ? s.expected : ["AC"],
+      expected: s.expected,
+      role: s.is_main ? "main" : "alt",
       tags: s.tags ?? null,
     }));
   }
   return [];
-}
-
-/** Classifies a solution's role for badge display (`main` | `alt` | `wrong`). */
-export function solutionRole(spec: Pick<SolutionHeaderSpec, "is_main" | "expected">): "main" | "alt" | "wrong" {
-  if (spec.is_main) return "main";
-  const exp = spec.expected.map((e) => e.toUpperCase());
-  if (exp.length === 1 && exp[0] === "AC") return "alt";
-  return "wrong";
 }
 
 /** Splits gates into `failed`, `warn`, and `passed` buckets, with `attention` strictly ordered Failed → Warn. */
@@ -688,12 +651,8 @@ export function nextActionForCheck(
     return { kind: "open_file", relPath: "solutions" };
   }
   if (id.includes("solution") || id.includes("std")) {
-    if (report?.matrix && report.solutions) {
-      const solMap = new Map(report.solutions.map((s) => [s.name, s]));
-      const anomalous = report.matrix.find((c) => {
-        const s = solMap.get(c.solution);
-        return s ? isCellVerdictAnomaly(c.verdict, s.expected, s.is_main, s.matched) : false;
-      });
+    if (report?.matrix) {
+      const anomalous = report.matrix.find((c) => c.is_anomalous === true);
       if (anomalous) {
         return { kind: "select_cell", testIndex: anomalous.test_index, solution: anomalous.solution };
       }
@@ -702,18 +661,6 @@ export function nextActionForCheck(
   }
   return undefined;
 }
-
-export const BUILTIN_CHECKERS = [
-  "wcmp",
-  "ncmp",
-  "fcmp",
-  "lcmp",
-  "rcmp4",
-  "rcmp6",
-  "rcmp9",
-  "yesno",
-  "nyesno",
-] as const;
 
 export const EXPECT_PRESETS: readonly (readonly string[])[] = [
   ["AC"],
@@ -726,46 +673,6 @@ export const EXPECT_PRESETS: readonly (readonly string[])[] = [
 ];
 
 export const MAX_INLINE_TEST_EDIT_BYTES = 64 * 1024;
-
-/**
- * Whether one matrix cell breaks its solution's expectation (§5.3). A partial-score solution
- * (`score` / per-subtask expectations) asserts per subtask, not per test: its cells only
- * mismatch against that subtask's expected verdicts; otherwise the column header says it.
- */
-export function isMatrixCellAnomaly(
-  verdict: string,
-  col: Pick<SolutionHeaderSpec, "expected" | "is_main" | "score" | "subtasks">,
-  subtaskId: string | null | undefined,
-  solutionMatched?: boolean,
-): boolean {
-  const subtaskExpect = col.subtasks && subtaskId ? col.subtasks[subtaskId] : undefined;
-  if (subtaskExpect != null) {
-    const exp = (Array.isArray(subtaskExpect) ? subtaskExpect : [subtaskExpect]).map((e) => e.toUpperCase());
-    return !exp.includes(verdict.toUpperCase());
-  }
-  const partial = col.score != null || (col.subtasks != null && Object.keys(col.subtasks).length > 0);
-  if (partial && !col.is_main) return false;
-  return isCellVerdictAnomaly(verdict, col.expected, col.is_main, solutionMatched);
-}
-
-/** True when a test row has a validator failure or at least one expectation-violating cell. */
-export function isRowAnomalous(
-  row: Pick<TestSummaryData, "index" | "validator_ok" | "subtask">,
-  cols: readonly SolutionHeaderSpec[],
-  matrixLookup: ReadonlyMap<string, MatrixCellData>,
-  summaryByName: ReadonlyMap<string, SolutionSummaryData>,
-): boolean {
-  if (row.validator_ok === false) return true;
-  for (const col of cols) {
-    const cell = matrixLookup.get(matrixCellKey(row.index, col.name));
-    if (!cell) continue;
-    const sum = summaryByName.get(col.name);
-    if (isMatrixCellAnomaly(cell.verdict, col, row.subtask, sum?.matched)) {
-      return true;
-    }
-  }
-  return false;
-}
 
 /** True when a test case is a small hand-written/sample file safe for inline editing (<= 64 KiB). */
 export function canInlineEditTest(preview: {
@@ -1050,6 +957,7 @@ export interface LogicalTestGroup {
   id: string;
   kind: "samples" | "rule";
   ruleIndex: number | null;
+  ruleSpec: TestSpecData | null;
   label: string;
   genCmd?: string | null;
   tag?: string | null;
@@ -1066,6 +974,7 @@ export interface LogicalTestGroup {
 export function groupTestRows(
   expandedTests: readonly ExpandedTestData[] | undefined,
   testRows: readonly TestSummaryData[],
+  testRules?: readonly TestSpecData[],
 ): LogicalTestGroup[] {
   const rowByIdx = new Map<number, TestSummaryData>();
   for (const r of testRows) rowByIdx.set(r.index, r);
@@ -1116,6 +1025,7 @@ export function groupTestRows(
       id: "samples",
       kind: "samples",
       ruleIndex: null,
+      ruleSpec: null,
       label: `samples`,
       subtask: null,
       tests: samples,
@@ -1139,6 +1049,7 @@ export function groupTestRows(
       id: `rule:${rIdx}`,
       kind: "rule",
       ruleIndex: rIdx,
+      ruleSpec: testRules?.[rIdx] ?? null,
       label,
       genCmd: bucket.genCmd ?? null,
       tag: batchTag,

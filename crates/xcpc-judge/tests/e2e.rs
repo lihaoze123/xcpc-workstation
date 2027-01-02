@@ -2050,3 +2050,138 @@ fn attachments_crud_and_package_hash_invariance() {
             .is_empty()
     );
 }
+
+#[test]
+fn inspect_package_exposes_raw_test_rules_and_update_preserves_custom_name() {
+    let extra = r#"
+[solutions.std]
+main = true
+
+[[test]]
+gen = "gen_rand"
+args = "-n 100 \"hello   world\" {i}"
+repeat = 3
+tag = "random"
+name = "custom-batch"
+
+[[test]]
+gen = "gen_rand"
+repeat = 2
+tag = "no-args"
+"#;
+    let (_dir, ws) = setup_workspace_with_problem("rule-preserve", extra);
+    ws.write(
+        "problems/rule-preserve/solutions/std.20.cpp",
+        b"#include <iostream>\nint main(){int a,b;std::cin>>a>>b;std::cout<<a+b<<'\\n';}\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/rule-preserve/generators/gen_rand.20.cpp",
+        b"#include <iostream>\nint main(){std::cout<<\"1 2\\n\";}\n",
+    )
+    .unwrap();
+
+    let insp = inspect_package(&ws, "rule-preserve").unwrap();
+    assert_eq!(insp.test_rules.len(), 2);
+    assert_eq!(insp.test_rules[0].generator.as_deref(), Some("gen_rand"));
+    assert_eq!(
+        insp.test_rules[0].args.as_deref(),
+        Some("-n 100 \"hello   world\" {i}")
+    );
+    assert_eq!(insp.test_rules[0].repeat, Some(3));
+    assert_eq!(insp.test_rules[0].tag.as_deref(), Some("random"));
+    assert_eq!(insp.test_rules[0].name.as_deref(), Some("custom-batch"));
+
+    // Omitted `args` with `repeat > 1` remains `None` in raw `test_rules`.
+    assert_eq!(insp.test_rules[1].args, None);
+    assert_eq!(insp.test_rules[1].repeat, Some(2));
+
+    // Generators expose canonical logical stem via `SourceLanguage::logical_stem`.
+    assert_eq!(insp.generators.len(), 1);
+    assert_eq!(insp.generators[0].name, "gen_rand");
+    assert_eq!(insp.generators[0].file_name, "gen_rand.20.cpp");
+    assert_eq!(insp.generators[0].source_rel, "generators/gen_rand.20.cpp");
+
+    // Updating rule 0 passing its existing name preserves `{i}`, quoted whitespace, and `name`.
+    update_generator_test(
+        &ws,
+        "rule-preserve",
+        0,
+        "gen_rand",
+        insp.test_rules[0].args.as_deref().unwrap_or(""),
+        4,
+        Some("random"),
+        insp.test_rules[0].name.as_deref(),
+    )
+    .unwrap();
+    let after = inspect_package(&ws, "rule-preserve").unwrap();
+    assert_eq!(
+        after.test_rules[0].args.as_deref(),
+        Some("-n 100 \"hello   world\" {i}")
+    );
+    assert_eq!(after.test_rules[0].repeat, Some(4));
+    assert_eq!(after.test_rules[0].name.as_deref(), Some("custom-batch"));
+}
+
+#[test]
+fn inspect_package_exposes_builtin_checkers_and_canonical_solution_metadata_with_fallback() {
+    let extra = r#"
+[solutions.std]
+main = true
+
+[solutions.alt_fast]
+expect = "AC"
+
+[solutions.partial_oi]
+score = 40
+
+[solutions.missing_decl]
+expect = "WA"
+"#;
+    let (_dir, ws) = setup_workspace_with_problem("dto-meta", extra);
+    ws.write(
+        "problems/dto-meta/solutions/std.20.cpp",
+        b"int main(){return 0;}\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/dto-meta/solutions/alt_fast.cpp",
+        b"int main(){return 0;}\n",
+    )
+    .unwrap();
+    ws.write(
+        "problems/dto-meta/solutions/partial_oi.cpp",
+        b"int main(){return 0;}\n",
+    )
+    .unwrap();
+
+    // `missing_decl` is missing on disk -> triggers fallback path in `inspect_package_in`.
+    let insp = inspect_package(&ws, "dto-meta").unwrap();
+    let expected_checkers: Vec<String> = xcpc_judge::STANDARD_CHECKERS
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    assert_eq!(insp.builtin_checkers, expected_checkers);
+
+    let by_name: std::collections::HashMap<&str, &xcpc_judge::PackageSolutionInfo> = insp
+        .solutions
+        .iter()
+        .map(|s| (s.name.as_str(), s))
+        .collect();
+    assert_eq!(by_name["std"].source_rel, "solutions/std.20.cpp");
+    assert!(by_name["std"].is_main);
+    assert_eq!(by_name["std"].role, xcpc_judge::SolutionRole::Main);
+
+    assert_eq!(by_name["alt_fast"].expected, vec!["AC"]);
+    assert_eq!(by_name["alt_fast"].role, xcpc_judge::SolutionRole::Alt);
+
+    // Partial-score OI solution defaults to `ANY` and role `wrong` even in fallback path.
+    assert_eq!(by_name["partial_oi"].expected, vec!["ANY"]);
+    assert_eq!(by_name["partial_oi"].role, xcpc_judge::SolutionRole::Wrong);
+
+    assert_eq!(by_name["missing_decl"].expected, vec!["WA"]);
+    assert_eq!(
+        by_name["missing_decl"].role,
+        xcpc_judge::SolutionRole::Wrong
+    );
+}

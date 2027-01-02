@@ -158,6 +158,9 @@ pub struct MatrixCell {
     /// Bounded interactive transcript (`→` / `←`) for interactive problems.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<InteractionTranscript>,
+    /// Precomputed expectation anomaly flag (consistent with build gates and OI subtask rules).
+    #[serde(default)]
+    pub is_anomalous: bool,
 }
 
 /// Aggregated result for one solution across the tests it ran on.
@@ -202,6 +205,9 @@ pub struct TestSummary {
     pub validator_ok: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validator_message: Option<String>,
+    /// Precomputed row anomaly flag (`validator_ok == Some(false)` or any anomalous matrix cell).
+    #[serde(default)]
+    pub is_anomalous: bool,
 }
 
 /// Outcome of one validator or checker self-test case.

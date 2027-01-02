@@ -1001,6 +1001,7 @@ pub fn build_package(
             gen_cmd: mt.spec.gen_cmd.clone(),
             validator_ok: val_ok,
             validator_message: val_msg,
+            is_anomalous: val_ok == Some(false),
         });
     }
 
@@ -1236,6 +1237,12 @@ pub fn build_package(
             repro_cmd: repro,
             score_ratio: Some(cell_ratio),
             transcript,
+            is_anomalous: compute_cell_anomaly(
+                cell_verdict,
+                &main_sol,
+                mt.spec.subtask.as_deref(),
+                None,
+            ),
         };
 
         let completed = done_runs.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1372,6 +1379,12 @@ pub fn build_package(
                     )),
                     score_ratio: Some(0.0),
                     transcript: None,
+                    is_anomalous: compute_cell_anomaly(
+                        Verdict::JE,
+                        sol,
+                        mt.spec.subtask.as_deref(),
+                        None,
+                    ),
                 };
                 let completed = done_runs.fetch_add(1, Ordering::Relaxed) + 1;
                 emit(ProgressEvent::Running {
@@ -1454,6 +1467,12 @@ pub fn build_package(
             repro_cmd: None,
             score_ratio: cached.score_ratio,
             transcript: cached.transcript,
+            is_anomalous: compute_cell_anomaly(
+                cached.verdict,
+                sol,
+                mt.spec.subtask.as_deref(),
+                None,
+            ),
         };
 
         let completed = done_runs.fetch_add(1, Ordering::Relaxed) + 1;
@@ -1498,6 +1517,10 @@ pub fn build_package(
         .iter()
         .filter(|t| t.validator_ok == Some(false))
         .map(|t| t.index)
+        .collect();
+    let test_subtask_by_index: HashMap<usize, Option<String>> = test_summaries
+        .iter()
+        .map(|t| (t.index, t.subtask.clone()))
         .collect();
 
     let mut solution_summaries = Vec::new();
@@ -1604,6 +1627,14 @@ pub fn build_package(
                 }
             }
         }
+        // Refresh per-cell anomaly flags now that whole-solution `matched` status is known.
+        for c in matrix_cells.iter_mut().filter(|c| c.solution == sol.name) {
+            let sub = test_subtask_by_index
+                .get(&c.test_index)
+                .and_then(|s| s.as_deref());
+            c.is_anomalous = compute_cell_anomaly(c.verdict, sol, sub, Some(matched));
+        }
+
         solution_summaries.push(SolutionSummary {
             name: sol.name.clone(),
             is_main: sol.is_main,
@@ -1619,6 +1650,16 @@ pub fn build_package(
             max_score,
             subtask_scores,
         });
+    }
+
+    let anomalous_test_indices: HashSet<usize> = matrix_cells
+        .iter()
+        .filter(|c| c.is_anomalous)
+        .map(|c| c.test_index)
+        .collect();
+    for ts in &mut test_summaries {
+        ts.is_anomalous =
+            ts.validator_ok == Some(false) || anomalous_test_indices.contains(&ts.index);
     }
 
     // Compute safety margins.
@@ -2782,6 +2823,35 @@ fn interactive_run_cache_key(
     format!("{:x}", h.finalize())
 }
 
+/// Computes whether a single matrix cell breaks its solution's expectation,
+/// matching the build gate and OI subtask rules.
+pub(crate) fn compute_cell_anomaly(
+    verdict: Verdict,
+    sol: &DiscoveredSolution,
+    subtask_id: Option<&str>,
+    solution_matched: Option<bool>,
+) -> bool {
+    if let Some(sid) = subtask_id
+        && let Some(sub_expect) = sol.subtasks.get(sid)
+    {
+        return !sub_expect.matches(verdict.as_str());
+    }
+    if !sol.is_main && (sol.score.is_some() || !sol.subtasks.is_empty()) {
+        return false;
+    }
+    if sol.is_main {
+        return verdict != Verdict::AC;
+    }
+    let exp = sol.expect.normalized();
+    if exp.is_empty() || (exp.len() == 1 && exp[0].eq_ignore_ascii_case("AC")) {
+        return verdict != Verdict::AC;
+    }
+    if verdict == Verdict::AC {
+        return solution_matched == Some(false);
+    }
+    !sol.expect.matches(verdict.as_str())
+}
+
 pub(crate) fn now_epoch_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2791,3 +2861,127 @@ pub(crate) fn now_epoch_secs() -> u64 {
 
 #[allow(dead_code)]
 fn _unused_btreemap_marker(_: BTreeMap<String, String>) {}
+
+#[cfg(test)]
+mod anomaly_tests {
+    use super::*;
+    use xcpc_domain::{ExpectVerdict, ScoreExpect};
+
+    fn make_sol(
+        name: &str,
+        is_main: bool,
+        expect: ExpectVerdict,
+        score: Option<ScoreExpect>,
+        subtasks: BTreeMap<String, ExpectVerdict>,
+    ) -> DiscoveredSolution {
+        DiscoveredSolution {
+            name: name.to_owned(),
+            source_path: PathBuf::from(format!("solutions/{name}.cpp")),
+            source_rel: format!("solutions/{name}.cpp"),
+            language: crate::toolchain::SourceLanguage::Cpp {
+                std: crate::toolchain::CppStd::Cpp17,
+            },
+            is_main,
+            expect: expect.clone(),
+            explicit_expect: Some(expect),
+            tags: None,
+            score,
+            subtasks,
+        }
+    }
+
+    #[test]
+    fn compute_cell_anomaly_handles_icpc_roles_and_streaming_refresh() {
+        let std_sol = make_sol(
+            "std",
+            true,
+            ExpectVerdict::Single("AC".to_owned()),
+            None,
+            BTreeMap::new(),
+        );
+        assert!(!compute_cell_anomaly(Verdict::AC, &std_sol, None, None));
+        assert!(compute_cell_anomaly(Verdict::WA, &std_sol, None, None));
+
+        let wrong_sol = make_sol(
+            "wa",
+            false,
+            ExpectVerdict::Single("WA".to_owned()),
+            None,
+            BTreeMap::new(),
+        );
+        // Streaming (solution_matched = None): AC on a sample is not yet anomalous; RE is anomalous.
+        assert!(!compute_cell_anomaly(Verdict::AC, &wrong_sol, None, None));
+        assert!(!compute_cell_anomaly(Verdict::WA, &wrong_sol, None, None));
+        assert!(compute_cell_anomaly(Verdict::RE, &wrong_sol, None, None));
+        // Final refresh: if wrong solution matched overall (failed elsewhere), AC is not anomalous.
+        assert!(!compute_cell_anomaly(
+            Verdict::AC,
+            &wrong_sol,
+            None,
+            Some(true)
+        ));
+        // If wrong solution unexpectedly passed all tests (matched = false), AC becomes anomalous.
+        assert!(compute_cell_anomaly(
+            Verdict::AC,
+            &wrong_sol,
+            None,
+            Some(false)
+        ));
+    }
+
+    #[test]
+    fn compute_cell_anomaly_respects_oi_subtask_overrides_and_partial_score() {
+        let mut subtasks = BTreeMap::new();
+        subtasks.insert("s1".to_owned(), ExpectVerdict::Single("AC".to_owned()));
+        subtasks.insert(
+            "s2".to_owned(),
+            ExpectVerdict::Multiple(vec!["TLE".to_owned(), "WA".to_owned()]),
+        );
+        let partial = make_sol(
+            "brute",
+            false,
+            ExpectVerdict::Single("ANY".to_owned()),
+            Some(ScoreExpect::Exact(40)),
+            subtasks,
+        );
+        // Subtask s1 override: expects AC.
+        assert!(!compute_cell_anomaly(
+            Verdict::AC,
+            &partial,
+            Some("s1"),
+            Some(true)
+        ));
+        assert!(compute_cell_anomaly(
+            Verdict::WA,
+            &partial,
+            Some("s1"),
+            Some(false)
+        ));
+        // Subtask s2 override: expects TLE or WA.
+        assert!(!compute_cell_anomaly(
+            Verdict::TLE,
+            &partial,
+            Some("s2"),
+            Some(true)
+        ));
+        assert!(compute_cell_anomaly(
+            Verdict::AC,
+            &partial,
+            Some("s2"),
+            Some(false)
+        ));
+        // Subtask s3 (no per-subtask override): suppressed for partial-score solution.
+        assert!(!compute_cell_anomaly(
+            Verdict::WA,
+            &partial,
+            Some("s3"),
+            Some(true)
+        ));
+        assert!(!compute_cell_anomaly(
+            Verdict::AC,
+            &partial,
+            None,
+            Some(false)
+        ));
+    }
+}
