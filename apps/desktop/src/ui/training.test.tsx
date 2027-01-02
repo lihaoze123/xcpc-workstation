@@ -2,8 +2,6 @@ import { describe, expect, open, test } from "nsh/test";
 import type { ManualLogRequestJs } from "xcpc-workstation/native";
 import { en, resolveLocalized, zhCN } from "./i18n";
 import { resolveOverviewNextProblem } from "./training/OverviewTab";
-import { dedupeAndNormalizePracticeEntries } from "./training/PracticeTab";
-import type { PracticeEntry } from "./training/practiceGroups";
 import { openProblemInPractice, resolveOpenInPracticeTarget } from "./training/openInPractice";
 import {
   attachVpSession,
@@ -19,15 +17,12 @@ import { spaceName, windowTitle } from "./logic";
 import { goSpace, setSpaceHidden, space } from "./store/navigation";
 import { info } from "./store/workspace";
 import {
-  applyOptimisticDomainSkillStatus,
-  applyOptimisticSkillStatus,
   computeChainHighlight,
   computeFitTransform,
   countDagCrossings,
   drilldownFromSkillNode,
   filterAchievements,
   filterSheetSections,
-  findInferredSourceNode,
   formatNewlyUnlockedToastText,
   groupSheetSections,
   isValidSheetSlug,
@@ -697,58 +692,6 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     expect(subFilter.tag).toBe("data structures");
 
     // Optimistic manual status update (self-assessed vs learning vs auto)
-    const baseProg: TrainingProgression = {
-      activePresetId: "builtin:xcpc-default",
-      activePresetName: "Default",
-      availablePresets: [],
-      treeSummary: {
-        totalNodes: 4,
-        litNodes: 2,
-        proficientNodes: 1,
-        familiarNodes: 1,
-        noviceNodes: 0,
-        learningNodes: 0,
-        inferredNodes: 0,
-        untouchedNodes: 2,
-        verifiedSnippetsTotal: 0,
-      },
-      domains: [
-        {
-          id: "ds",
-          name: "DS",
-          order: 1,
-          totalNodes: 4,
-          litNodes: 2,
-          proficientNodes: 1,
-          verifiedSnippets: 0,
-          hasRecommendedNext: true,
-          uniqueSolves: 20,
-        },
-      ],
-      nodes,
-      recommendedNextIds: ["hjt"],
-      recommendedProblems: [],
-      sheets: [],
-      achievementSummary: {
-        totalCount: 0,
-        unlockedCount: 0,
-        earnedTiers: 0,
-        totalTiers: 0,
-        unreadCount: 0,
-      },
-      achievements: [],
-      newlyUnlocked: [],
-    };
-    const asProficient = applyOptimisticSkillStatus(baseProg, "hjt", "proficient");
-    const hjtP = asProficient.nodes.find((n) => n.id === "hjt")!;
-    expect(hjtP.level).toBe("proficient");
-    expect(hjtP.selfAssessed).toBe(true);
-    expect(asProficient.treeSummary.litNodes).toBe(3);
-
-    const asLearning = applyOptimisticSkillStatus(asProficient, "hjt", "learning");
-    expect(asLearning.nodes.find((n) => n.id === "hjt")!.level).toBe("learning");
-    expect(asLearning.treeSummary.learningNodes).toBe(1);
-
     // Sheet filtering & ID slug validation (Phase 8C)
     expect(isValidSheetSlug("my-dp-sheet")).toBe(true);
     expect(isValidSheetSlug("Bad Sheet!")).toBe(false);
@@ -758,8 +701,8 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
         name: { zh: "树状数组", en: "Fenwick" },
         skillNodes: ["bit"],
         items: [
-          { platform: "luogu", problemKey: "P3374", title: "树状数组 1", required: true, solved: false, solvedByOj: false, hasEditorial: false },
-          { platform: "luogu", problemKey: "P3368", title: "P3368 树状数组 2", required: false, solved: true, solvedByOj: true, hasEditorial: false },
+          { key: "luogu:P3374", platform: "luogu", problemKey: "P3374", title: "树状数组 1", required: true, solved: false, solvedByOj: false, hasEditorial: false },
+          { key: "luogu:P3368", platform: "luogu", problemKey: "P3368", title: "P3368 树状数组 2", required: false, solved: true, solvedByOj: true, hasEditorial: false },
         ],
         totalItems: 2,
         solvedItems: 1,
@@ -1149,93 +1092,6 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
     ]);
     expect(resolveSourceDifficulty({ difficulty: "入门", platform: "luogu", metadataByPlatform: luoguMap, isEn: false })?.color).toBe("#fe4c61");
     expect(resolveSourceDifficulty({ difficulty: "1900", platform: "codeforces", metadataByPlatform: luoguMap, isEn: false })?.text).toBe("1900");
-
-    const sampleNodes: SkillNodeState[] = [
-      {
-        id: "base",
-        domain: "ds",
-        name: { zh: "基础", en: "Base" },
-        layer: 0,
-        prereqs: [],
-        tags: [],
-        level: "proficient",
-        provenLevel: "untouched",
-        manualStatus: "auto",
-        selfAssessed: false,
-        inferred: true,
-        recommendedNext: false,
-        proficiency: 0,
-        proficiencySource: "none",
-        solves: 0,
-        maxDifficulty: null,
-        boundSections: [],
-        verifiedSnippets: [],
-        recentProblems: [],
-        nextLevelGap: null,
-      },
-      {
-        id: "adv",
-        domain: "ds",
-        name: { zh: "线段树", en: "Segtree" },
-        layer: 1,
-        prereqs: ["base"],
-        tags: [],
-        level: "familiar",
-        provenLevel: "familiar",
-        manualStatus: "auto",
-        selfAssessed: false,
-        inferred: false,
-        recommendedNext: false,
-        proficiency: 65,
-        proficiencySource: "tags",
-        solves: 5,
-        maxDifficulty: 4,
-        boundSections: [],
-        verifiedSnippets: [],
-        recentProblems: [],
-        nextLevelGap: null,
-      },
-    ];
-    expect(findInferredSourceNode(sampleNodes, "base")?.id).toBe("adv");
-    const domProg: TrainingProgression = {
-      activePresetId: "p",
-      activePresetName: "P",
-      availablePresets: [],
-      treeSummary: {
-        totalNodes: 2,
-        litNodes: 2,
-        proficientNodes: 1,
-        familiarNodes: 1,
-        noviceNodes: 0,
-        learningNodes: 0,
-        inferredNodes: 1,
-        untouchedNodes: 0,
-        verifiedSnippetsTotal: 0,
-      },
-      domains: [
-        {
-          id: "ds",
-          name: "DS",
-          order: 0,
-          totalNodes: 2,
-          litNodes: 2,
-          proficientNodes: 1,
-          verifiedSnippets: 0,
-          hasRecommendedNext: false,
-          uniqueSolves: 5,
-        },
-      ],
-      nodes: sampleNodes,
-      recommendedNextIds: [],
-      recommendedProblems: [],
-      sheets: [],
-      achievementSummary: { totalCount: 0, unlockedCount: 0, earnedTiers: 0, totalTiers: 0, unreadCount: 0 },
-      achievements: [],
-      newlyUnlocked: [],
-    };
-    const domProficient = applyOptimisticDomainSkillStatus(domProg, "ds", "proficient");
-    expect(domProficient.treeSummary.proficientNodes).toBe(2);
-    expect(domProficient.nodes.find((n) => n.id === "adv")?.manualStatus).toBe("proficient");
 
     const app = await open("./training/testHarness.tsx", {
       width: 1120,
@@ -1642,77 +1498,6 @@ describe("Training UI headless layout & interaction tests (960x980)", () => {
       expect(gap).toBeGreaterThanOrEqual(20);
       expect(gap).toBeLessThanOrEqual(28);
     }
-  });
-
-  test("B37: dedupeAndNormalizePracticeEntries splits embedded title from code and deduplicates shadow 2025D rows", () => {
-    const manualShadow: PracticeEntry = {
-      key: "custom:cf-2025d",
-      status: "attempted",
-      title: "2025D Attribute Checks",
-      url: null,
-      platform: null,
-      problemKey: null,
-      difficulty: null,
-      libraryProblemId: null,
-      activity: 100,
-      code: "",
-      bareCode: "",
-      index: "",
-      isManual: true,
-      slug: "cf-2025d",
-      upsolve: false,
-      openTarget: "local:2025D Attribute Checks",
-    };
-    const ojMalformed: PracticeEntry = {
-      key: "codeforces:2025d attribute checks",
-      status: "todo",
-      title: null,
-      url: "https://codeforces.com/problemset/problem/2025/D",
-      platform: "codeforces",
-      problemKey: "2025D Attribute Checks",
-      difficulty: 3,
-      libraryProblemId: null,
-      activity: 200,
-      code: "CF 2025D Attribute Checks",
-      bareCode: "2025D Attribute Checks",
-      index: "2025D Attribute Checks",
-      isManual: false,
-      slug: "2025D Attribute Checks",
-      upsolve: false,
-      openTarget: "https://codeforces.com/problemset/problem/2025/D",
-    };
-    const atcoderOk: PracticeEntry = {
-      key: "atcoder:abc350_f",
-      status: "todo",
-      title: "Transpose",
-      url: "https://atcoder.jp/contests/abc350/tasks/abc350_f",
-      platform: "atcoder",
-      problemKey: "abc350_f",
-      difficulty: null,
-      libraryProblemId: null,
-      activity: 150,
-      code: "AtCoder ABC350 F",
-      bareCode: "ABC350 F",
-      index: "F",
-      isManual: false,
-      slug: "abc350_f",
-      upsolve: false,
-      openTarget: "atcoder:abc350_f",
-    };
-
-    const res = dedupeAndNormalizePracticeEntries([manualShadow, ojMalformed, atcoderOk]);
-    expect(res.length).toBe(2);
-    const cf = res.find((e) => e.platform === "codeforces")!;
-    expect(cf).toBeDefined();
-    expect(cf.code).toBe("CF 2025D");
-    expect(cf.bareCode).toBe("2025D");
-    expect(cf.title).toBe("Attribute Checks");
-    expect(cf.status).toBe("attempted");
-    // AtCoder `ABC350 F` must not be mis-split.
-    const atc = res.find((e) => e.platform === "atcoder")!;
-    expect(atc.code).toBe("AtCoder ABC350 F");
-    expect(atc.bareCode).toBe("ABC350 F");
-    expect(atc.title).toBe("Transpose");
   });
 
   test("B41: PracticeDetailPane empty-state hint uses balanced semantic line break without orphan word", () => {

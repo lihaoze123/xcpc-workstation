@@ -2522,6 +2522,29 @@ impl AppController {
         )
     }
 
+    /// Lists indexed board contests pre-paired with warmups and grouped into canonical taxonomy tabs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn info_list_board_directory(
+        &self,
+        source_id: Option<String>,
+        query: Option<String>,
+        year: Option<i32>,
+        group: Option<String>,
+        cached_only: bool,
+        limit: Option<u32>,
+        offset: Option<u32>,
+    ) -> BoardDirectoryResultJs {
+        self.state.info_list_board_directory(
+            source_id.as_deref(),
+            query.as_deref(),
+            year,
+            group.as_deref(),
+            cached_only,
+            limit,
+            offset,
+        )
+    }
+
     /// Recomputes standings for a contest, lazily fetching contest data on demand if uncached.
     #[allow(clippy::too_many_arguments)]
     pub fn info_get_board_standings(

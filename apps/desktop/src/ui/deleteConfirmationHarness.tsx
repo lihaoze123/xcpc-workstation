@@ -260,6 +260,25 @@ function flattenMenuItems(items: readonly MenuItem[]): CapturedItem[] {
 
 const p = preview as unknown as Record<string, (...args: unknown[]) => unknown>;
 p.infoListBoards = () => ({ ok: true, contests: [BOARD_CONTEST], error: null, code: null });
+p.infoListBoardDirectory = () => ({
+  ok: true,
+  tabs: [
+    {
+      key: "ICPC",
+      count: 1,
+      sections: [
+        {
+          key: "ICPC::2025",
+          boardType: "ICPC",
+          label: "2025",
+          entries: [{ contest: BOARD_CONTEST, warmup: null }],
+        },
+      ],
+    },
+  ],
+  error: null,
+  code: null,
+});
 p.infoListVpSessions = () => ({ ok: true, sessions: boardSessions(), error: null, code: null });
 p.infoDeleteVpSession = (id: unknown) => {
   const sid = String(id);

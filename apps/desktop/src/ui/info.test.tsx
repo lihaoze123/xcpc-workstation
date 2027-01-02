@@ -48,19 +48,14 @@ import {
   NAV_PINNED,
   navTableRequiredWidth,
   boardDisplayTitle,
-  boardGroupPath,
   boardRowDate,
   boardShortName,
   boardTypeDisplay,
-  BOARD_TYPE_ORDER,
-  buildBoardTree,
   formatContestMonthDay,
   formatScheduleCountdown,
   formatScheduleDateTime,
   formatScheduleRunningRemaining,
   formatVpRemainingHm,
-  isWarmupContest,
-  pairBoardWarmups,
   schedulePlatformBadge,
   computeVpProgress,
   extractBoardYears,
@@ -645,87 +640,20 @@ describe("Phase 9B Boards & Local VP logic", () => {
     ).toBe(true);
   });
 
-  test("folds warmups under their contest and builds the browse tree from the sources' groups", () => {
+  test("formats board display title, short name, and row dates", () => {
     expect(boardDisplayTitle("第 12 届 CCPC 中国大学生程序设计竞赛厦门站 - 正式赛")).toBe("第 12 届 CCPC 中国大学生程序设计竞赛厦门站");
     expect(boardDisplayTitle("第十八届四川省大学生程序设计竞赛")).toBe("第十八届四川省大学生程序设计竞赛");
-    expect(isWarmupContest({ id: "x::ccpc/12th/xiamen-warmup", title: "厦门站 - 热身赛" })).toBe(true);
-    expect(isWarmupContest({ id: "x::ccpc/12th/xiamen", title: "厦门站 - 正式赛" })).toBe(false);
 
-    const withWarmups = [
-      makeBoardContest({ id: "s::ccpc/12th/xiamen", title: "CCPC 厦门站 - 正式赛", year: 2026, startTime: 300 }),
-      makeBoardContest({ id: "s::ccpc/12th/xiamen-warmup", title: "CCPC 厦门站 - 热身赛", year: 2026, startTime: 200 }),
-      makeBoardContest({ id: "s::prov/2026/shanghai", title: "2026 上海市赛", year: 2026, startTime: 500 }),
-      makeBoardContest({ id: "s::prov/2026/shanghai-warmup", title: "2026 上海市赛 热身赛", year: 2026, startTime: 400 }),
-      makeBoardContest({ id: "s::lonely-warmup", title: "孤立热身赛", year: 2025, startTime: 100 }),
-      makeBoardContest({ id: "s::undated", title: "Undated Cup", year: null }),
-    ];
-    const paired = pairBoardWarmups(withWarmups);
-    expect(paired.map((e) => [e.contest.id, e.warmup?.id ?? null])).toEqual([
-      ["s::ccpc/12th/xiamen", "s::ccpc/12th/xiamen-warmup"],
-      ["s::prov/2026/shanghai", "s::prov/2026/shanghai-warmup"],
-      ["s::lonely-warmup", null],
-      ["s::undated", null],
-    ]);
-    // No group: 「其他 › 开赛年份」, newest year first, the undated one last; newest contest first.
-    const fallback = buildBoardTree(paired, "其他", "未注明年份");
-    expect(fallback.map((tab) => tab.key)).toEqual(["其他"]);
-    expect(fallback[0].sections.map((sec) => sec.label)).toEqual(["2026", "2025", "未注明年份"]);
-    expect(fallback[0].sections[0].entries.map((e) => e.contest.id)).toEqual(["s::prov/2026/shanghai", "s::ccpc/12th/xiamen"]);
-    expect(boardGroupPath({ year: null, meta: paired[0].contest.meta }, "Other", "Undated")).toEqual({ type: "Other", section: "Undated", fallback: true });
-
-    // Groups from the sources: fixed type order first, then by the sources' order; sections in
-    // the sources' order; same-named types and sections from two sources merge, nothing deduplicated.
-    const grouped = (id: string, group: string[], order: number, extra: Partial<BoardContestSummaryJs> = {}, short?: string) => {
-      const c = makeBoardContest({ id, title: `${id} 正式赛`, sourceId: id.slice(0, 1), ...extra });
-      c.meta = { ...c.meta, group, indexOrder: order, shortTitle: short };
-      return c;
-    };
-    const tree = buildBoardTree(
-      pairBoardWarmups([
-        grouped("a::ucup", ["Universal Cup", "Season 3"], 0, { startTime: 10 }),
-        grouped("a::bj", ["省赛", "北京市赛"], 1, { startTime: 10 }),
-        grouped("a::hb", ["省赛", "河北省赛"], 2, { startTime: 10 }),
-        grouped("a::icpc-xa", ["ICPC", "ICPC 2026 (51st)"], 3, { startTime: 30 }, "西安站"),
-        grouped("a::icpc-old", ["ICPC", "ICPC 2025 (50th)"], 4, { startTime: 5 }),
-        grouped("b::icpc-nj", ["ICPC", "ICPC 2026 (51st)"], 0, { startTime: 40 }, "南京站"),
-        grouped("b::icpc-xa", ["ICPC", "ICPC 2026 (51st)"], 1, { startTime: 30 }, "西安站"),
-        grouped("a::ccpc", ["CCPC"], 5, { startTime: 10 }),
-        makeBoardContest({ id: "a::loose", title: "Loose Cup", year: 2024 }),
-      ]),
-      "其他",
-      "未注明年份",
-    );
-    expect(BOARD_TYPE_ORDER.slice(0, 2)).toEqual(["ICPC", "CCPC"]);
-    expect(tree.map((tab) => tab.key)).toEqual(["ICPC", "CCPC", "省赛", "Universal Cup", "其他"]);
-    const icpc = tree[0];
-    expect(icpc.count).toBe(4);
-    expect(icpc.sections.map((sec) => sec.label)).toEqual(["ICPC 2026 (51st)", "ICPC 2025 (50th)"]);
-    expect(icpc.sections[0].entries.map((e) => e.contest.id)).toEqual(["b::icpc-nj", "a::icpc-xa", "b::icpc-xa"]);
-    expect(tree[1].sections.map((sec) => sec.label)).toEqual([null]);
-    expect(tree[2].sections.map((sec) => sec.label)).toEqual(["北京市赛", "河北省赛"]);
-
-    // Two sources' lists interleave by each one's own order (not one source wholly first).
-    const merged = buildBoardTree(
-      pairBoardWarmups([
-        grouped("a::bj", ["省赛", "北京市赛"], 300),
-        grouped("a::ln", ["省赛", "辽宁省赛"], 301),
-        grouped("a::sh", ["省赛", "上海市赛"], 302),
-        grouped("b::ln", ["省赛", "辽宁省赛"], 2),
-        grouped("b::sh", ["省赛", "上海市赛"], 3),
-      ]),
-      "其他",
-      "未注明年份",
-    );
-    expect(merged[0].sections.map((sec) => sec.label)).toEqual(["北京市赛", "辽宁省赛", "上海市赛"]);
-    expect(tree[4].sections.map((sec) => sec.label)).toEqual(["2024"]);
-
-    expect(boardShortName(icpc.sections[0].entries[0].contest)).toBe("南京站");
+    const withShort = makeBoardContest({ id: "b::icpc-nj", title: "b::icpc-nj 正式赛", sourceId: "b", startTime: 40 });
+    withShort.meta = { ...withShort.meta, shortTitle: "南京站" };
+    const withoutShort = makeBoardContest({ id: "a::icpc-old", title: "a::icpc-old 正式赛", sourceId: "a", startTime: 5 });
+    expect(boardShortName(withShort)).toBe("南京站");
+    expect(boardShortName(withoutShort)).toBe("a::icpc-old");
 
     // Row dates: `MM-DD` under a section named by its year, the full date under a province.
     expect(boardRowDate({ startTime: 1795838400, year: 2026 }, "ICPC 2026 (51st)")).toMatch(/^\d{2}-\d{2}$/);
     expect(boardRowDate({ startTime: 1795838400, year: 2026 }, "北京市赛")).toMatch(/^2026-\d{2}-\d{2}$/);
     expect(boardRowDate({ startTime: null, year: 2016 }, "北京市赛")).toBe("2016");
-    expect(boardShortName(icpc.sections[1].entries[0].contest)).toBe("a::icpc-old");
     expect(formatContestMonthDay(null)).toBe("");
     expect(formatContestMonthDay(1795838400)).toMatch(/^\d{2}-\d{2}$/);
   });

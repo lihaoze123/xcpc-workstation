@@ -528,16 +528,6 @@ pub fn parse_practice_target(input: &str) -> ParsedPracticeTarget {
     }
 }
 
-fn canonical_platform_alias(raw: &str) -> String {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "cf" | "codeforces" => "codeforces".to_owned(),
-        "atc" | "at" | "atcoder" => "atcoder".to_owned(),
-        "lg" | "luogu" => "luogu".to_owned(),
-        "nc" | "nowcoder" => "nowcoder".to_owned(),
-        other => other.to_owned(),
-    }
-}
-
 fn parse_vp_target(rest: &str) -> ParsedPracticeTarget {
     let rest = rest.trim();
     if let Some((contest_raw, index_raw)) = rest.rsplit_once('/') {
@@ -568,7 +558,7 @@ fn parse_vp_target(rest: &str) -> ParsedPracticeTarget {
 }
 
 fn parse_prefixed_key(raw_platform: &str, rest: &str) -> ParsedPracticeTarget {
-    let platform = canonical_platform_alias(raw_platform);
+    let platform = xcpc_domain::normalize_platform_id(raw_platform);
     let rest = rest.trim();
     match platform.as_str() {
         "codeforces" => {
@@ -2079,6 +2069,35 @@ mod tests {
         assert_eq!(custom.platform, "custom");
         assert_eq!(custom.id, "tree-dp-demo");
         assert_eq!(custom.problem_key, "custom:tree-dp-demo");
+
+        // All 17 platform aliases from xcpc_domain::normalize_platform_id normalize identically.
+        let ac = parse_practice_target("ac:abc350_a");
+        assert_eq!(ac.platform, "atcoder");
+        assert_eq!(ac.problem_key, "atcoder:abc350_a");
+
+        let atc = parse_practice_target("atc:abc350_a");
+        assert_eq!(atc.platform, "atcoder");
+        assert_eq!(atc.problem_key, "atcoder:abc350_a");
+
+        let vj = parse_practice_target("vj:1234");
+        assert_eq!(vj.platform, "vjudge");
+        assert_eq!(vj.problem_key, "vjudge:1234");
+
+        let lc = parse_practice_target("lc:two-sum");
+        assert_eq!(lc.platform, "leetcode");
+        assert_eq!(lc.problem_key, "leetcode:two-sum");
+
+        let cc = parse_practice_target("cc:TEST");
+        assert_eq!(cc.platform, "codechef");
+        assert_eq!(cc.problem_key, "codechef:TEST");
+
+        let pta = parse_practice_target("pintia:1001");
+        assert_eq!(pta.platform, "pta");
+        assert_eq!(pta.problem_key, "pta:1001");
+
+        let gym = parse_practice_target("cfgym:104000A");
+        assert_eq!(gym.platform, "gym");
+        assert_eq!(gym.problem_key, "gym:104000A");
     }
 
     #[test]

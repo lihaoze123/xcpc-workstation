@@ -21,8 +21,8 @@ use xcpc_info::{
     InfoError, InfoService, InfoSource, LocalizedText as InfoLocalizedText, MAX_BOARD_BYTES,
     MAX_SYNC_CONCURRENCY, NavCategoryInput, NavColumnLabels as InfoNavColumnLabels, NavEntryInput,
     NavLayout, NavPayloadInput, NavQuery, SourceKind, StandingsOptions, SyncResult, SyncStatus,
-    WikiPackKind, WikiSearchQuery, compute_standings, fetch_clics_contest_remote,
-    fetch_xcpcio_contest_remote, parse_srk_bytes, team_timeline,
+    WikiPackKind, WikiSearchQuery, build_board_tree, compute_standings, fetch_clics_contest_remote,
+    fetch_xcpcio_contest_remote, pair_board_warmups, parse_srk_bytes, team_timeline,
 };
 use xcpc_plugin::{
     CredentialStore, DeclarativeFeedMode as PluginDeclarativeMode, HttpClient,
@@ -36,20 +36,20 @@ use xcpc_storage::Workspace;
 
 use crate::info_types::{
     BoardCacheClearResultJs, BoardContestSummaryJs, BoardContestSummaryResultJs,
-    BoardContestsResultJs, BoardStandingsJs, BoardStandingsResultJs, BoardTeamTimelineResultJs,
-    CustomNavEntryJs, CustomNavEntryResultJs, CustomNavInputJs, CustomNavPatchJs,
-    InfoIconsResultJs, InfoItemJs, InfoItemSummaryJs, InfoItemsResultJs, InfoMarkAllReadResultJs,
-    InfoNavListResultJs, InfoOpmlExportResultJs, InfoOpmlImportResultJs, InfoRenderedItemResultJs,
-    InfoSourceJs, InfoSourceResultJs, InfoSourcesResultJs, InfoSyncResultJs, InfoSyncResultsJs,
-    NavListJs, OpmlImportReportJs, SkillWikiLinkJs, TeamTimelineEntryJs, VpAddRunInputJs,
-    VpFinishSummaryJs, VpFinishSummaryResultJs, VpRunJs, VpRunResultJs, VpRunsResultJs,
-    VpSessionJs, VpSessionResultJs, VpSessionsResultJs, VpSettingsPatchJs, VpStartInputJs,
-    VpUpdateRunPatchJs, WikiAssetPayloadJs, WikiAssetResultJs, WikiDocJs, WikiDocResultJs,
-    WikiDocTocJs, WikiNavNodeJs, WikiNavResultJs, WikiPackActionResultJs, WikiPackJs,
-    WikiPacksResultJs, WikiProgressJs, WikiResolvePathResultJs, WikiSearchHitJs,
-    WikiSearchResultJs, WikiSkillLinkResultJs, WikiSkillLinksResultJs, WikiSkillResolutionJs,
-    WikiSkillResolutionResultJs, WikiSkillSnippetJs, WikiSyncReportJs, WikiSyncResultJs,
-    WikiUnlinkSkillResultJs,
+    BoardContestsResultJs, BoardDirectoryResultJs, BoardStandingsJs, BoardStandingsResultJs,
+    BoardTeamTimelineResultJs, BoardTypeTabJs, CustomNavEntryJs, CustomNavEntryResultJs,
+    CustomNavInputJs, CustomNavPatchJs, InfoIconsResultJs, InfoItemJs, InfoItemSummaryJs,
+    InfoItemsResultJs, InfoMarkAllReadResultJs, InfoNavListResultJs, InfoOpmlExportResultJs,
+    InfoOpmlImportResultJs, InfoRenderedItemResultJs, InfoSourceJs, InfoSourceResultJs,
+    InfoSourcesResultJs, InfoSyncResultJs, InfoSyncResultsJs, NavListJs, OpmlImportReportJs,
+    SkillWikiLinkJs, TeamTimelineEntryJs, VpAddRunInputJs, VpFinishSummaryJs,
+    VpFinishSummaryResultJs, VpRunJs, VpRunResultJs, VpRunsResultJs, VpSessionJs,
+    VpSessionResultJs, VpSessionsResultJs, VpSettingsPatchJs, VpStartInputJs, VpUpdateRunPatchJs,
+    WikiAssetPayloadJs, WikiAssetResultJs, WikiDocJs, WikiDocResultJs, WikiDocTocJs, WikiNavNodeJs,
+    WikiNavResultJs, WikiPackActionResultJs, WikiPackJs, WikiPacksResultJs, WikiProgressJs,
+    WikiResolvePathResultJs, WikiSearchHitJs, WikiSearchResultJs, WikiSkillLinkResultJs,
+    WikiSkillLinksResultJs, WikiSkillResolutionJs, WikiSkillResolutionResultJs, WikiSkillSnippetJs,
+    WikiSyncReportJs, WikiSyncResultJs, WikiUnlinkSkillResultJs,
 };
 use crate::render_doc_types::FeedRenderDocJs;
 use crate::state::State;
@@ -1703,6 +1703,58 @@ impl State {
                     .collect(),
             ),
             Err(e) => BoardContestsResultJs::err(info_err_code(&e), e.to_string()),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn info_list_board_directory(
+        &self,
+        source_id: Option<&str>,
+        query: Option<&str>,
+        year: Option<i32>,
+        group: Option<&str>,
+        cached_only: bool,
+        limit: Option<u32>,
+        offset: Option<u32>,
+    ) -> BoardDirectoryResultJs {
+        let (dir, mut svc) = match self.open_info_service() {
+            Ok(pair) => pair,
+            Err((code, msg)) => return BoardDirectoryResultJs::err(code, msg),
+        };
+        let pm = PluginManager::new(dir);
+        let _ = sync_plugins_into_info_service(&pm, &mut svc);
+        let q = BoardContestQuery {
+            source_id: source_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
+            query: query
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
+            year,
+            group: group
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned),
+            cached_only,
+            limit: limit.map(|v| v as usize),
+            offset: offset.map(|v| v as usize),
+        };
+        match svc.list_board_contests(&q) {
+            Ok(contests) => {
+                let contests_js: Vec<BoardContestSummaryJs> = contests
+                    .iter()
+                    .cloned()
+                    .map(BoardContestSummaryJs::from)
+                    .collect();
+                let tabs_js: Vec<BoardTypeTabJs> = build_board_tree(pair_board_warmups(contests))
+                    .into_iter()
+                    .map(BoardTypeTabJs::from)
+                    .collect();
+                BoardDirectoryResultJs::ok(contests_js, tabs_js)
+            }
+            Err(e) => BoardDirectoryResultJs::err(info_err_code(&e), e.to_string()),
         }
     }
 

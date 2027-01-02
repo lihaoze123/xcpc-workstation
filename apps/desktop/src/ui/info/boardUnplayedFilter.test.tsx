@@ -3,7 +3,7 @@
 import { describe, expect, test } from "nsh/test";
 import type { BoardContestSummaryJs } from "xcpc-workstation/native";
 import { filterBoardEntriesByPlayed, filterBoardSectionsByPlayed } from "./BoardView";
-import { buildBoardTree, filterBoardContests, pairBoardWarmups } from "./infoLogic";
+import { filterBoardContests, type BoardListEntry, type BoardSection } from "./infoLogic";
 
 function makeContest(
   id: string,
@@ -50,7 +50,22 @@ describe("BoardView unplayed filter", () => {
     group: ["CCPC", "2024"],
   });
   const contests = [cShanghai, cShanghaiWarmup, cNanjing, cHarbin];
-  const entries = pairBoardWarmups(contests);
+  const entries: BoardListEntry[] = [
+    { contest: cShanghai, warmup: cShanghaiWarmup },
+    { contest: cNanjing, warmup: null },
+    { contest: cHarbin, warmup: null },
+  ];
+  const icpcSections: BoardSection[] = [
+    {
+      key: "ICPC::2025",
+      boardType: "ICPC",
+      label: "2025",
+      entries: [
+        { contest: cShanghai, warmup: cShanghaiWarmup },
+        { contest: cNanjing, warmup: null },
+      ],
+    },
+  ];
 
   test("returns all entries when filter is 'all' or when there are no VP sessions", () => {
     expect(filterBoardEntriesByPlayed(entries, [{ contestId: cNanjing.id }], "all").length).toBe(entries.length);
@@ -71,16 +86,12 @@ describe("BoardView unplayed filter", () => {
   });
 
   test("drops empty sections and composes orthogonally with type tabs and search", () => {
-    const tree = buildBoardTree(entries, "Other", "Undated");
-    const icpcTab = tree.find((tab) => tab.key === "ICPC");
-    expect(icpcTab).toBeTruthy();
-
     // Mark both ICPC 2025 contests played -> ICPC tab becomes empty under unplayed filter.
     const allIcpcPlayed = [
       { contestId: cShanghai.id },
       { contestId: cNanjing.id },
     ];
-    expect(filterBoardSectionsByPlayed(icpcTab!.sections, allIcpcPlayed, "unplayed")).toEqual([]);
+    expect(filterBoardSectionsByPlayed(icpcSections, allIcpcPlayed, "unplayed")).toEqual([]);
 
     // Search for "2025" across all types + unplayed filter with only Nanjing played -> only Shanghai remains.
     const hits = new Set(filterBoardContests(contests, { query: "2025" }).map((c) => c.id));

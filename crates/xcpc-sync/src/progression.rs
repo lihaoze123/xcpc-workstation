@@ -204,6 +204,9 @@ pub struct SkillNodeState {
     pub self_assessed: bool,
     /// Untouched, but a downstream skill is already `familiar`+ (display/recommendation only).
     pub inferred: bool,
+    /// Nearest downstream proven (`familiar`+) skill node ID that triggered inference, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inferred_from_node_id: Option<String>,
     /// The single per-domain "next step" node (untouched, prerequisites lit).
     pub recommended_next: bool,
     /// Unified 0–100 proficiency score (`max(sheet_proficiency, tag_proficiency)`).
@@ -1658,7 +1661,31 @@ fn evaluate_problem_sheets(
                     .as_deref()
                     .and_then(|p| resolver.resolve_display(p, item_rating));
 
+                let canonical_key = {
+                    let plat = norm_platform
+                        .as_deref()
+                        .map(xcpc_domain::normalize_platform_id)
+                        .filter(|s| !s.is_empty());
+                    let pk = clean_key
+                        .as_deref()
+                        .or(clean_pid.as_deref())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if let (Some(p), Some(k)) = (plat, pk) {
+                        format!("{p}:{k}")
+                    } else if let Some(lib_id) = library_problem_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        format!("local:{lib_id}")
+                    } else {
+                        format!("local:title:{}", title.trim().to_lowercase())
+                    }
+                };
+
                 items.push(ProblemSheetItemState {
+                    key: canonical_key,
                     platform: norm_platform,
                     problem_key: clean_key,
                     problem_id: clean_pid,
@@ -2202,6 +2229,7 @@ fn evaluate_skill_tree(
             manual_status,
             self_assessed,
             inferred: false,
+            inferred_from_node_id: None,
             recommended_next: false,
             proficiency,
             proficiency_source,
@@ -2230,9 +2258,10 @@ fn evaluate_skill_tree(
     for node in &mut preliminary_nodes {
         if node.level == MasteryLevel::Untouched
             && node.manual_status == SkillManualStatus::Auto
-            && inferred_timestamps.contains_key(&node.id)
+            && let Some(info) = inferred_timestamps.get(&node.id)
         {
             node.inferred = true;
+            node.inferred_from_node_id = Some(info.from_node_id.clone());
             node.level = MasteryLevel::Proficient;
         }
     }
@@ -2288,7 +2317,7 @@ fn evaluate_skill_tree(
             .flatten();
         let inferred_ts = node
             .inferred
-            .then(|| inferred_timestamps.get(&node.id).copied())
+            .then(|| inferred_timestamps.get(&node.id).map(|info| info.timestamp))
             .flatten();
 
         if node.level.is_lit() {
@@ -2437,30 +2466,52 @@ fn compute_domain_layers(nodes: &[SkillNodeDef]) -> HashMap<&str, u32> {
     memo
 }
 
+/// Derived inference attribution for a skill node: earliest downstream proven `Familiar`+
+/// timestamp and the nearest (shortest-hop, declaration-order tiebreak) downstream proven node ID.
+#[derive(Debug, Clone)]
+struct InferredNodeInfo {
+    timestamp: i64,
+    from_node_id: String,
+}
+
 /// For each node that has at least one transitive successor (any domain) whose proven level is
 /// `Familiar` or above, returns the earliest Unix timestamp when any such successor reached
-/// proven `Familiar`+ (falling back to that successor's `proven_lit_at` if needed).
+/// proven `Familiar`+ (falling back to that successor's `proven_lit_at` if needed), together
+/// with the nearest downstream proven `Familiar`+ node ID.
 fn compute_inferred_timestamps(
     nodes: &[SkillNodeState],
     proven_familiar_map: &HashMap<String, i64>,
     proven_lit_map: &HashMap<String, i64>,
-) -> HashMap<String, i64> {
-    let mut successors: HashMap<&str, Vec<&SkillNodeState>> = HashMap::new();
-    for n in nodes {
+) -> HashMap<String, InferredNodeInfo> {
+    let mut successors: HashMap<&str, Vec<(usize, &SkillNodeState)>> = HashMap::new();
+    for (idx, n) in nodes.iter().enumerate() {
         for pre in &n.prereqs {
-            successors.entry(pre.as_str()).or_default().push(n);
+            successors.entry(pre.as_str()).or_default().push((idx, n));
         }
     }
-    let mut memo: HashMap<&str, Option<i64>> = HashMap::with_capacity(nodes.len());
+
+    type MemoVal<'a> = Option<(Option<i64>, Option<(usize, usize, &'a str)>)>;
+    let mut memo: HashMap<&str, MemoVal<'_>> = HashMap::with_capacity(nodes.len());
+
+    fn pick_nearest<'a>(
+        cur: Option<(usize, usize, &'a str)>,
+        cand: (usize, usize, &'a str),
+    ) -> Option<(usize, usize, &'a str)> {
+        match cur {
+            None => Some(cand),
+            Some(existing) if (cand.0, cand.1) < (existing.0, existing.1) => Some(cand),
+            Some(existing) => Some(existing),
+        }
+    }
 
     fn visit<'a>(
         id: &'a str,
-        successors: &HashMap<&'a str, Vec<&'a SkillNodeState>>,
+        successors: &HashMap<&'a str, Vec<(usize, &'a SkillNodeState)>>,
         proven_familiar_map: &HashMap<String, i64>,
         proven_lit_map: &HashMap<String, i64>,
-        memo: &mut HashMap<&'a str, Option<i64>>,
+        memo: &mut HashMap<&'a str, MemoVal<'a>>,
         visiting: &mut HashSet<&'a str>,
-    ) -> Option<i64> {
+    ) -> MemoVal<'a> {
         if let Some(&v) = memo.get(id) {
             return v;
         }
@@ -2468,16 +2519,19 @@ fn compute_inferred_timestamps(
             return None;
         }
         let mut earliest: Option<i64> = None;
-        for s in successors.get(id).map(Vec::as_slice).unwrap_or_default() {
-            if s.proven_level >= MasteryLevel::Familiar
-                && let Some(ts) = proven_familiar_map
+        let mut nearest: Option<(usize, usize, &'a str)> = None;
+        for &(s_idx, s) in successors.get(id).map(Vec::as_slice).unwrap_or_default() {
+            if s.proven_level >= MasteryLevel::Familiar {
+                nearest = pick_nearest(nearest, (1, s_idx, s.id.as_str()));
+                if let Some(ts) = proven_familiar_map
                     .get(&s.id)
                     .or_else(|| proven_lit_map.get(&s.id))
                     .copied()
-            {
-                earliest = Some(earliest.map_or(ts, |cur| min_known_ts(cur, ts)));
+                {
+                    earliest = Some(earliest.map_or(ts, |cur| min_known_ts(cur, ts)));
+                }
             }
-            if let Some(child_ts) = visit(
+            if let Some((child_ts, child_nearest)) = visit(
                 s.id.as_str(),
                 successors,
                 proven_familiar_map,
@@ -2485,18 +2539,28 @@ fn compute_inferred_timestamps(
                 memo,
                 visiting,
             ) {
-                earliest = Some(earliest.map_or(child_ts, |cur| min_known_ts(cur, child_ts)));
+                if let Some(ts) = child_ts {
+                    earliest = Some(earliest.map_or(ts, |cur| min_known_ts(cur, ts)));
+                }
+                if let Some((depth, ord, src_id)) = child_nearest {
+                    nearest = pick_nearest(nearest, (depth + 1, ord, src_id));
+                }
             }
         }
         visiting.remove(id);
-        memo.insert(id, earliest);
-        earliest
+        let result = if earliest.is_some() || nearest.is_some() {
+            Some((earliest, nearest))
+        } else {
+            None
+        };
+        memo.insert(id, result);
+        result
     }
 
     let mut visiting = HashSet::new();
     let mut out = HashMap::new();
     for n in nodes {
-        if let Some(ts) = visit(
+        if let Some((Some(ts), Some((_, _, src_id)))) = visit(
             n.id.as_str(),
             &successors,
             proven_familiar_map,
@@ -2504,7 +2568,13 @@ fn compute_inferred_timestamps(
             &mut memo,
             &mut visiting,
         ) {
-            out.insert(n.id.clone(), ts);
+            out.insert(
+                n.id.clone(),
+                InferredNodeInfo {
+                    timestamp: ts,
+                    from_node_id: src_id.to_owned(),
+                },
+            );
         }
     }
     out
